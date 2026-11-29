@@ -504,18 +504,20 @@ export type NodeResult<T> =
 
 ### 7.4 LLM Adapter (`packages/llm`)
 
+`@traceai/llm` exports the shared provider contract. A provider accepts the same request and cancellation options for both chat and streaming.
+
 ```ts
 interface LLMProvider {
-  id: 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'mock';
-  chat(req: ChatRequest, opts: { signal: AbortSignal; apiKey?: string }): Promise<ChatResponse>;
-  stream?(req: ChatRequest, opts): AsyncIterable<ChatChunk>;
+  readonly id: LLMProviderId;
+  chat(request: ChatRequest, options: ChatOptions): Promise<ChatResponse>;
+  stream?(request: ChatRequest, options: ChatOptions): AsyncIterable<ChatChunk>;
 }
-// ChatResponse → { content, toolCalls?, usage: {inputTokens, outputTokens}, finishReason, raw }
 ```
 
-- Normalizes messages, tool calls, structured output (JSON schema), and usage across providers.
-- Wraps every call in a `gen_ai` span with `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, and finish reasons.
-- **Mock provider** returns deterministic outputs with configurable latency/error rates — used for load tests, chaos tests, and CI.
+- `ChatRequest` carries the model, role-based messages, generation settings, tool definitions, and an optional text, JSON, or JSON Schema response format. `ChatOptions` carries an `AbortSignal` and an optional API key.
+- `ChatResponse` returns text, any tool calls, input and output token counts, a normalized finish reason, and the raw provider response. A stream can emit text, indexed tool-call fragments, and a final finish chunk.
+- The planned mock provider will return deterministic outputs with configurable latency and error rates for load tests, chaos tests, and CI.
+- Planned `gen_ai` spans will record `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, and finish reason.
 
 ### 7.5 Sandbox
 
