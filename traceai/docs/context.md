@@ -124,7 +124,7 @@ The git root is `TraceAI/`. The project lives in `TraceAI/traceai/`. The CI file
 | `packages/engine` | **Started.** Types, step error helpers, graph compiler, expression resolver, and BullMQ dispatcher |
 | `apps/worker` | **Started.** Step claims, Redis graph cache, guarded run startup, and basic scheduling after step completion |
 | `apps/scheduler`, `apps/ingest` | Not created yet |
-| `packages/llm` | **Started.** Shared TypeScript contract for chat providers |
+| `packages/llm` | **Started.** Shared TypeScript contract and a local mock provider |
 | `clickhouse`, `telemetry`, `sandbox`, `crypto`, `shared` | Folders exist, no code yet |
 
 ---
@@ -228,7 +228,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **3** | 1. `NodeResult`/`ExecContext`/`StepError` types, compiler, compiler tests | Done (tasks 43–45) |
 | | 2. Safe expression resolver and tests | Done (tasks 46–49) |
 | | 3. Run creation, job dispatch, worker claims, graph cache, guarded transitions, and `advance()` | Done through task 57, including final run status and `continueOnError`. |
-| | 4. LLM providers and node executors | Adapter interface complete (task 58). The mock provider (task 59) is next. |
+| | 4. LLM providers and node executors | Adapter interface and mock provider complete (tasks 58–59). The first real provider (task 60) is next. |
 | | Remaining execution work | Node executors and broader scheduling tests are pending. |
 | **4 to 8** | Reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Not started |
 
@@ -283,7 +283,7 @@ When a handler returns a result, `advance()` locks the run, saves the result, an
 - **Run and step transitions:** `transitionRun` and `transitionStep` update a row only if its current status matches the expected status. A successful update returns the row with its new status and timestamps. Stale updates return `undefined`. Invalid transition pairs throw before writing.
 - **`@traceai/nodes`** (source-only, web uses `transpilePackages`): `NodeDefinition` type, 7 node definitions (`manual-trigger`, `llm`, `condition`, `merge`, `delay`, `http`, `javascript`) with Zod config schemas, `commonSettingsSchema`, expression variable and function lists, and the **shared graph validator**.
 - **`@traceai/engine`:** `NodeResult`, `ExecContext`, `StepError` types and `createStepError` / `describeStepError` helpers.
-- **`@traceai/llm`:** `LLMProvider` and its shared chat, optional streaming, structured output, tool call, and token usage types. See [architecture section 7.4](./architecture.md#74-llm-adapter-packagesllm).
+- **`@traceai/llm`:** `LLMProvider` types and `MockProvider`, which simulates latency, retryable failures, and cancellation. Run `pnpm --filter @traceai/llm test` for the mock tests. See [architecture section 7.4](./architecture.md#74-llm-adapter-packagesllm).
 
 ### Shared graph validator (`packages/nodes/src/graph-validator.ts`)
 Used by the web app today and meant to be used by the API on save and publish.
@@ -388,7 +388,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Implement the mock LLM provider** (task 59), then add a real provider and node executors.
+2. **Implement the first real LLM provider** (task 60), then add node executors.
 3. **Run a real workflow end to end** through the API. Then live status on the canvas, the node inspector, tracing, replay, evals, gated publish.
 4. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 

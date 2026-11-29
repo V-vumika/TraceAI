@@ -516,7 +516,8 @@ interface LLMProvider {
 
 - `ChatRequest` carries the model, role-based messages, generation settings, tool definitions, and an optional text, JSON, or JSON Schema response format. `ChatOptions` carries an `AbortSignal` and an optional API key.
 - `ChatResponse` returns text, any tool calls, input and output token counts, a normalized finish reason, and the raw provider response. A stream can emit text, indexed tool-call fragments, and a final finish chunk.
-- The planned mock provider will return deterministic outputs with configurable latency and error rates for load tests, chaos tests, and CI.
+- `MockProvider` implements chat and streaming locally for load tests, chaos tests, and CI. For example, `new MockProvider({ latencyMs: 200, errorRate: 0.05 })` waits 200 ms per call and gives each call a 5% chance of throwing a retryable `MockProviderError`. Both settings default to zero. The request signal cancels the delay.
+- Successful mock replies echo the latest user message with a fixed prefix. JSON and JSON Schema requests use the same `{ text }` fixture regardless of the schema. Token counts are whitespace-delimited estimates, and `maxTokens` can truncate the output. A successful stream emits one text chunk and one finish chunk.
 - Planned `gen_ai` spans will record `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, and finish reason.
 
 ### 7.5 Sandbox

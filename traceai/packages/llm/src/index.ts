@@ -58,3 +58,5 @@ export interface LLMProvider {
   chat(request: ChatRequest, options: ChatOptions): Promise<ChatResponse>;
   stream?(request: ChatRequest, options: ChatOptions): AsyncIterable<ChatChunk>;
 }
+
+export { MockProvider, MockProviderError, type MockProviderOptions } from './mock-provider';
