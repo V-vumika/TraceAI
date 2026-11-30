@@ -60,3 +60,4 @@ export interface LLMProvider {
 }
 
 export { MockProvider, MockProviderError, type MockProviderOptions } from './mock-provider';
+export { OpenAIProvider, OpenAIProviderError } from './openai-provider';

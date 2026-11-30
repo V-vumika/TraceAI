@@ -60,7 +60,7 @@
 - [x] **57.** Final run status + continue-on-error
 - [x] **58.** LLM adapter interface
 - [x] **59.** Mock provider (latency + error rate)
-- [ ] **60.** One real provider (OpenAI or Anthropic)
+- [x] **60.** One real provider (OpenAI or Anthropic)
 - [ ] **61.** Executors: LLM, Condition, HTTP, Merge, JavaScript
 - [ ] **62.** Table-driven tests for advance()
 - [ ] **63.** Optional property test with fast-check

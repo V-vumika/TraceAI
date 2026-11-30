@@ -111,7 +111,7 @@ flowchart TB
 | JS sandbox | **isolated-vm** | Separate V8 isolates with memory and CPU-time limits |
 | Python sandbox *(P2)* | **Docker + gVisor** | Kernel-level isolation for untrusted code |
 | Auth | **Auth.js** (web) + JWT access tokens for API; workspace API keys | OAuth (GitHub/Google) + email |
-| LLM access | Provider SDKs behind an internal **LLM adapter** interface | One interface; easy provider switching; uniform token/cost capture |
+| LLM access | Provider APIs behind an internal **LLM adapter** interface | One interface; easy provider switching; uniform token/cost capture |
 | Testing | **Vitest**, **Playwright**, **k6**, **fast-check** | Unit, E2E, load, property-based |
 | Platform metrics | **prom-client → Prometheus → Grafana** | Monitor the platform itself |
 | Containers / CI | **Docker**, **Docker Compose**, **GitHub Actions**, **Trivy** | Reproducible dev, automated checks |
@@ -518,6 +518,8 @@ interface LLMProvider {
 - `ChatResponse` returns text, any tool calls, input and output token counts, a normalized finish reason, and the raw provider response. A stream can emit text, indexed tool-call fragments, and a final finish chunk.
 - `MockProvider` implements chat and streaming locally for load tests, chaos tests, and CI. For example, `new MockProvider({ latencyMs: 200, errorRate: 0.05 })` waits 200 ms per call and gives each call a 5% chance of throwing a retryable `MockProviderError`. Both settings default to zero. The request signal cancels the delay.
 - Successful mock replies echo the latest user message with a fixed prefix. JSON and JSON Schema requests use the same `{ text }` fixture regardless of the schema. Token counts are whitespace-delimited estimates, and `maxTokens` can truncate the output. A successful stream emits one text chunk and one finish chunk.
+- `OpenAIProvider` implements non-streaming chat through Node's `fetch`. The caller supplies the model, API key, and cancel signal for each request. The adapter maps function tools and tool history, adds a JSON instruction in JSON mode, and requests strict schemas in JSON Schema mode. It normalizes the first completion, using refusal text when content is absent and zero token counts when usage is missing. [OpenAI Chat Completions API](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+- OpenAI transport failures and HTTP 408, 425, 429, and 5xx errors are marked retryable for the caller. HTTP errors expose the status and any `Retry-After` header. The adapter sends one request per call so retry policy can stay in the execution engine.
 - Planned `gen_ai` spans will record `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, and finish reason.
 
 ### 7.5 Sandbox
