@@ -229,7 +229,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | | 2. Safe expression resolver and tests | Done (tasks 46–49) |
 | | 3. Run creation, job dispatch, worker claims, graph cache, guarded transitions, and `advance()` | Done through task 57, including final run status and `continueOnError`. |
 | | 4. LLM providers and node executors | Adapter interface, mock provider, OpenAI chat, and five executors complete (tasks 58–61). |
-| | 5. Scheduling and end-to-end verification | Task 62 adds table-driven tests for `advance()`. Tasks 63 and 64 cover optional property tests and a real workflow run through the API. |
+| | 5. Scheduling and end-to-end verification | Table-driven and fast-check property tests for `advance()` are complete (tasks 62–63). Task 64 runs a real workflow through the API. |
 | **4 to 8** | Reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Not started |
 
 ### Planned order for the demo
@@ -296,7 +296,7 @@ Used by the web app today and meant to be used by the API on save and publish.
 | `apps/api` | Auth integration tests and workflow route tests (create, list, save, read back, overwrite, reject invalid, hide from other workspaces, login required). They run against the real database |
 | `packages/nodes` | Graph validator tests |
 | `packages/engine` | Step error helpers, graph compiler, expression resolver, and BullMQ dispatcher tests |
-| `apps/worker` | Unit tests for node executors and table-driven `advance()` cases covering merges, skip propagation, iterations, failures, and stale completions. PostgreSQL and Redis integration tests check run-row locking, rollback, and job delivery. |
+| `apps/worker` | Unit tests for executors and table-driven `advance()` cases. The fast-check property test checks scheduling and duplicate completions on generated graphs. PostgreSQL and Redis integration tests cover run-row locking, rollback, and job delivery. |
 | `apps/web` | Graph serialize round-trip tests |
 
 ---
@@ -388,9 +388,8 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Optionally add property tests for `advance()`** (task 63).
-3. **Run a real workflow end to end** through the API (task 64). Then live status on the canvas, the node inspector, tracing, replay, evals, gated publish.
-4. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
+2. **Run a real workflow end to end** through the API (task 64). Then live status on the canvas, the node inspector, tracing, replay, evals, gated publish.
+3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
 

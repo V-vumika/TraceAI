@@ -63,7 +63,7 @@
 - [x] **60.** One real provider (OpenAI or Anthropic)
 - [x] **61.** Executors: LLM, Condition, HTTP, Merge, JavaScript
 - [x] **62.** Table-driven tests for advance()
-- [ ] **63.** Optional property test with fast-check
+- [x] **63.** Optional property test with fast-check
 - [ ] **64.** Run a real workflow end to end via API
 - [ ] **65.** Retryable vs non-retryable error classification
 - [ ] **66.** Exponential backoff + jitter + Retry-After

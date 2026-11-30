@@ -6,6 +6,7 @@ import {
   type RunTransaction,
 } from '@traceai/db';
 import { compileGraph, type CompiledGraph, type StepJob } from '@traceai/engine';
+import * as fc from 'fast-check';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { advance, type StepCompletion } from './advance';
 
@@ -88,6 +89,7 @@ const failure: StepCompletion = {
   logs: [],
   durationMs: 10,
 };
+const persisted = {} as NonNullable<Awaited<ReturnType<typeof transitionStep>>>;
 
 type Scenario = {
   name: string;
@@ -271,7 +273,6 @@ it.each(cases)('$name', async (scenario) => {
   const tx = { select } as unknown as RunTransaction;
 
   vi.mocked(lockRun).mockResolvedValue(runStatus === null ? undefined : { status: runStatus });
-  const persisted = {} as NonNullable<Awaited<ReturnType<typeof transitionStep>>>;
   const writes = vi.mocked(transitionStep).mockResolvedValue(persisted);
   if (stale) writes.mockResolvedValueOnce(undefined);
   if (childWriteRejected) writes.mockResolvedValueOnce(persisted).mockResolvedValueOnce(undefined);
@@ -302,5 +303,102 @@ it.each(cases)('$name', async (scenario) => {
   );
   expect(vi.mocked(cancelRemainingSteps).mock.calls).toEqual(
     finishedRun === 'failed' ? [[tx, runId]] : [],
+  );
+});
+
+it('queues each eligible node once and completes generated DAGs', async () => {
+  const choices = fc.array(
+    fc.record({
+      parentChoices: fc.array(fc.nat(7), { minLength: 1, maxLength: 3 }),
+      mode: fc.constantFrom('all' as const, 'any' as const),
+      nextJob: fc.nat(7),
+    }),
+    { minLength: 1, maxLength: 8 },
+  );
+
+  await fc.assert(
+    fc.asyncProperty(choices, async (generated) => {
+      vi.resetAllMocks();
+      const id = (index: number) => (index === 0 ? 'trigger' : `step-${index}`);
+      // Each parent is earlier in the list, so every generated node is reachable and acyclic.
+      const model = generated.map(({ parentChoices, mode }, index) => ({
+        nodeId: id(index + 1),
+        mode,
+        parents: [...new Set(parentChoices.map((choice) => id(choice % (index + 1))))],
+      }));
+      const graph = compileGraph({
+        nodes: [
+          node('trigger', 'manual-trigger'),
+          ...model.map(({ nodeId, mode }) => node(nodeId, 'merge', { mode })),
+        ],
+        edges: model.flatMap(({ nodeId, parents }) =>
+          parents.map((parent) => edge(parent, nodeId)),
+        ),
+      });
+      const rows = new Map(
+        [step('trigger', 'queued'), ...model.map(({ nodeId }) => step(nodeId))].map((row) => [
+          row.nodeId,
+          { ...row, branch: null },
+        ]),
+      );
+      const tx = {
+        select: () => ({
+          from: () => ({ where: async () => [...rows.values()].map((row) => ({ ...row })) }),
+        }),
+      } as unknown as RunTransaction;
+      let runStatus = 'running';
+      vi.mocked(lockRun).mockImplementation(async () => ({ status: runStatus }));
+      vi.mocked(transitionStep).mockImplementation(async (_tx, job, from, to) => {
+        const row = rows.get(job.nodeId);
+        if (!row || row.iteration !== job.iteration || row.status !== from) return undefined;
+        row.status = to;
+        return persisted;
+      });
+      vi.mocked(transitionRun).mockImplementation(async (_tx, _runId, from, to) => {
+        if (runStatus === from) runStatus = to;
+        return undefined;
+      });
+
+      const jobFor = (nodeId: string): StepJob => ({
+        runId: 'run',
+        nodeId,
+        iteration: 0,
+        attempt: 1,
+      });
+      const queue = [jobFor('trigger')];
+      const scheduled = new Set(['trigger']);
+      const completed = new Set<string>();
+      for (const nextJob of [0, ...generated.map((entry) => entry.nextJob)]) {
+        const [current] = queue.splice(nextJob % queue.length, 1);
+        if (!current) throw new Error('The run stopped with incomplete steps.');
+        const row = rows.get(current.nodeId);
+        if (!row || row.status !== 'queued')
+          throw new Error('The scheduler returned an invalid job.');
+        row.status = 'running';
+
+        const ready = await advance(tx, current, graph, success);
+        completed.add(current.nodeId);
+        const expected = model.filter(({ nodeId, mode, parents }) => {
+          if (scheduled.has(nodeId)) return false;
+          return mode === 'any'
+            ? parents.some((parent) => completed.has(parent))
+            : parents.every((parent) => completed.has(parent));
+        });
+        expect(ready).toHaveLength(expected.length);
+        expect(ready).toEqual(expect.arrayContaining(expected.map(({ nodeId }) => jobFor(nodeId))));
+        for (const { nodeId } of expected) scheduled.add(nodeId);
+        queue.push(...ready);
+
+        expect(runStatus).toBe(completed.size === rows.size ? 'succeeded' : 'running');
+        expect(await advance(tx, current, graph, success)).toEqual([]);
+      }
+
+      expect(queue).toEqual([]);
+      expect(completed.size).toBe(rows.size);
+      expect([...rows.values()].every(({ status }) => status === 'succeeded')).toBe(true);
+      expect(transitionRun).toHaveBeenCalledExactlyOnceWith(tx, 'run', 'running', 'succeeded');
+      expect(cancelRemainingSteps).not.toHaveBeenCalled();
+    }),
+    { seed: 63, numRuns: 150 },
   );
 });

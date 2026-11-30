@@ -518,6 +518,7 @@ jobs:
 
 ### D3. Testing Strategy
 - **Unit tests** in `apps/worker/src/advance.test.ts` cover scheduling branches, merge modes, skips, iteration isolation, failures, and duplicate completions. Other unit-test areas include retry classification, expression resolution, and redaction rules.
+- **Property test** in the same file uses fast-check to run 150 small acyclic graphs with seed `63`. It varies completion order and checks that each eligible step is queued once, duplicate completions produce no jobs, and the run finishes exactly once. Run it with `pnpm --filter @traceai/worker test`.
 - **Property-based:** random DAGs plus random failures → invariants hold (every node ends terminal; no step completes twice; run status consistent).
 - **Integration:** each node executor against mocked external APIs (msw / nock).
 - **E2E:** core user journeys A2–A9 in Playwright.
