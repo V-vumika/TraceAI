@@ -517,7 +517,7 @@ jobs:
 ```
 
 ### D3. Testing Strategy
-- **Unit:** scheduler `advance()` with table-driven graph cases (branches, merges, skips, loops, failures); retry classification; expression resolution; redaction regexes.
+- **Unit tests** in `apps/worker/src/advance.test.ts` cover scheduling branches, merge modes, skips, iteration isolation, failures, and duplicate completions. Other unit-test areas include retry classification, expression resolution, and redaction rules.
 - **Property-based:** random DAGs plus random failures → invariants hold (every node ends terminal; no step completes twice; run status consistent).
 - **Integration:** each node executor against mocked external APIs (msw / nock).
 - **E2E:** core user journeys A2–A9 in Playwright.

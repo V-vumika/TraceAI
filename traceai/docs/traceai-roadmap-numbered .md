@@ -62,7 +62,7 @@
 - [x] **59.** Mock provider (latency + error rate)
 - [x] **60.** One real provider (OpenAI or Anthropic)
 - [x] **61.** Executors: LLM, Condition, HTTP, Merge, JavaScript
-- [ ] **62.** Table-driven tests for advance()
+- [x] **62.** Table-driven tests for advance()
 - [ ] **63.** Optional property test with fast-check
 - [ ] **64.** Run a real workflow end to end via API
 - [ ] **65.** Retryable vs non-retryable error classification
