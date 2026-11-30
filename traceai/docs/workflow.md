@@ -526,6 +526,16 @@ jobs:
 - **Chaos:** script kills random worker containers during 10,000 runs → assert zero lost or duplicated steps.
 - **Ingestion benchmark:** synthetic span generator → measure spans/sec and query latency at 10M / 50M rows.
 
+#### Local API-to-worker smoke check
+
+Task 64 verified the Fastify API, PostgreSQL, BullMQ on Redis, and the worker with a five-node workflow.
+
+1. Start PostgreSQL and Redis with `docker compose up -d postgres redis` and apply the migrations with `pnpm db:migrate`. Start the API with `pnpm --filter @traceai/api dev`. Point the API and worker at the same local database and Redis instance.
+2. Sign up and log in through `/auth/signup` and `/auth/login`. Use the bearer token to create a workspace and a workflow.
+3. Use a Manual Trigger followed by a Condition with `{{ input.approved }}`. Connect the `true` branch to an `accepted` JavaScript step that returns `{ total: input.amount * 2 }` and the `false` branch to a `declined` step that returns `{ total: 0 }`. Connect both steps to a Merge in `all` mode. Seed this graph as version `1` in `workflow_versions` while the publish endpoint is still pending.
+4. Send `POST /api/v1/workflows/:workflowId/runs` with the seeded `versionId` and an input such as `{ "approved": true, "amount": 21 }`. Repeat with `approved: false`. Each request returns `202` with a `runId`. With the worker stopped, PostgreSQL records the run and BullMQ holds the Condition job.
+5. Start the worker with `pnpm --filter @traceai/worker start`. Look up both run IDs in `workflow_runs` and `step_runs`. Both runs finish as `succeeded`. The untaken branch is `skipped` and has no queue job. The Merge step saves `{ "accepted": { "total": 42 } }` for `true` and `{ "declined": { "total": 0 } }` for `false`.
+
 ### D4. Release & Environments
 
 | Env | Purpose | Data |

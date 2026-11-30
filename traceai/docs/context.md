@@ -229,7 +229,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | | 2. Safe expression resolver and tests | Done (tasks 46–49) |
 | | 3. Run creation, job dispatch, worker claims, graph cache, guarded transitions, and `advance()` | Done through task 57, including final run status and `continueOnError`. |
 | | 4. LLM providers and node executors | Adapter interface, mock provider, OpenAI chat, and five executors complete (tasks 58–61). |
-| | 5. Scheduling and end-to-end verification | Table-driven and fast-check property tests for `advance()` are complete (tasks 62–63). Task 64 runs a real workflow through the API. |
+| | 5. Scheduling and end-to-end verification | Done (tasks 62–64). Table-driven and fast-check tests cover `advance()`. Both branches of a workflow passed the [local API-to-worker smoke check](./workflow.md#local-api-to-worker-smoke-check). |
 | **4 to 8** | Reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Not started |
 
 ### Planned order for the demo
@@ -388,7 +388,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Run a real workflow end to end** through the API (task 64). Then live status on the canvas, the node inspector, tracing, replay, evals, gated publish.
+2. **Classify retryable and non-retryable errors** (task 65). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

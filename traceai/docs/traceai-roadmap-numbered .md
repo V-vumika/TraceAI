@@ -64,7 +64,7 @@
 - [x] **61.** Executors: LLM, Condition, HTTP, Merge, JavaScript
 - [x] **62.** Table-driven tests for advance()
 - [x] **63.** Optional property test with fast-check
-- [ ] **64.** Run a real workflow end to end via API
+- [x] **64.** Run a real workflow end to end via API
 - [ ] **65.** Retryable vs non-retryable error classification
 - [ ] **66.** Exponential backoff + jitter + Retry-After
 - [ ] **67.** Attempt tracking and delayed re-enqueue
