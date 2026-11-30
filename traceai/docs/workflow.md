@@ -282,16 +282,17 @@ function advance(runId, completedNodeId):
 
 The worker records `StepError.retryable` when a step fails. Node timeouts, temporary HTTP connection failures, provider overload, and HTTP 408, 425, 429, and 5xx are retryable. Invalid settings or expressions, other HTTP client errors, missing HTTP hosts, HTTP certificate failures, malformed responses, sandbox errors, cancellations, and unknown failures are non-retryable. HTTP and OpenAI response errors keep the status and raw `Retry-After` value in `error.details`.
 
-Tasks 66 and 67 add the delay calculation and job scheduling shown below. Until then, the worker saves the error and follows the failure rules in B5.
+`calculateRetryDelayMs` in `packages/engine/src/retry.ts` uses a 1,000 ms base for the first failure and doubles it after each subsequent failure, up to 30,000 ms. It picks a delay at random from the upper half of that range so retries remain spread out at the cap. For retryable HTTP and provider errors, a valid `Retry-After` value in seconds or as an HTTP date sets a minimum wait and can exceed the local cap. Invalid, out-of-range, or past values leave the local delay in effect. [HTTP date formats](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7) · [Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
+
+Task 67 adds attempt tracking and delayed job scheduling. Until then, the worker saves the error and follows the failure rules in B5.
 
 ```text
 on executor error:
     classify error:
         retryable     = transient network errors, timeouts, HTTP 408/425/429/5xx, provider overload
         non-retryable = validation errors, HTTP 4xx (except above), auth errors, sandbox errors, cancellations
-    if retryable and attempt < node.retry.maxAttempts:
-        delay = backoff(type, baseDelay, attempt) + jitter     // exponential: base * 2^attempt, capped
-        if 429 with Retry-After header: delay = max(delay, retryAfter)
+    if retryable and attempt <= node.settings.maxRetries:
+        delay = calculateRetryDelayMs(error, attempt)
         UPDATE step SET status=retrying, attempt=attempt+1, last_error=...
         enqueue job with delay (jobId uses the new attempt number)
         retrying → queued when the job becomes active
