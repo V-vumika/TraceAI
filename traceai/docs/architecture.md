@@ -488,7 +488,7 @@ export type NodeResult<T> =
 | `expression` | Safe template resolver for `{{ }}` (JSONPath-like access + a small whitelisted function set: `json`, `upper`, `lower`, `length`, `default`, `now`); **no `eval`** |
 | `state-machine` (`packages/db`) | Defines allowed run and step transitions and persists each with one status-guarded `UPDATE ... RETURNING`. The helpers accept the database connection or an existing transaction. |
 | `advance` (`apps/worker`) | Locks the run row, saves the step result and branch, and updates child and run status. Returns jobs to dispatch after commit. See `workflow.md` B5. |
-| `retry` | Error classification, backoff with jitter, Retry-After support |
+| Retry policy | The worker and provider adapters classify failures and preserve HTTP status and `Retry-After` metadata. Backoff, jitter, and delayed scheduling are planned. See `workflow.md` B6. |
 | `dispatcher` | Enqueues ready steps after commit; applies workspace concurrency and provider rate limits |
 | `reconciler` | Repairs drift between PostgreSQL state and the queue (called by the scheduler) |
 | `payloads` | Offloads outputs > 256 KB to S3; transparent load on read |

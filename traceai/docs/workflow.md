@@ -280,11 +280,15 @@ function advance(runId, completedNodeId):
 
 ### B6. Retry Flow
 
+The worker records `StepError.retryable` when a step fails. Node timeouts, temporary HTTP connection failures, provider overload, and HTTP 408, 425, 429, and 5xx are retryable. Invalid settings or expressions, other HTTP client errors, missing HTTP hosts, HTTP certificate failures, malformed responses, sandbox errors, cancellations, and unknown failures are non-retryable. HTTP and OpenAI response errors keep the status and raw `Retry-After` value in `error.details`.
+
+Tasks 66 and 67 add the delay calculation and job scheduling shown below. Until then, the worker saves the error and follows the failure rules in B5.
+
 ```text
 on executor error:
     classify error:
-        retryable     = network errors, timeouts, HTTP 408/425/429/5xx, provider overload
-        non-retryable = validation errors, HTTP 4xx (except above), auth errors, sandbox errors
+        retryable     = transient network errors, timeouts, HTTP 408/425/429/5xx, provider overload
+        non-retryable = validation errors, HTTP 4xx (except above), auth errors, sandbox errors, cancellations
     if retryable and attempt < node.retry.maxAttempts:
         delay = backoff(type, baseDelay, attempt) + jitter     // exponential: base * 2^attempt, capped
         if 429 with Retry-After header: delay = max(delay, retryAfter)

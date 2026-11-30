@@ -8,6 +8,21 @@ import ipaddr from 'ipaddr.js';
 import { NodeExecutionError } from './execution-error';
 
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+const retryableConnectionCodes = new Set([
+  'EAI_AGAIN',
+  'ECONNABORTED',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EHOSTDOWN',
+  'EHOSTUNREACH',
+  'ENETDOWN',
+  'ENETUNREACH',
+  'EPIPE',
+  'ETIMEDOUT',
+  'ERR_SOCKET_CONNECTION_TIMEOUT',
+  'ERR_STREAM_PREMATURE_CLOSE',
+  'ERR_TLS_HANDSHAKE_TIMEOUT',
+]);
 const managedHeaders = new Set([
   'host',
   'connection',
@@ -18,6 +33,12 @@ const managedHeaders = new Set([
   'trailer',
   'te',
 ]);
+
+function isRetryableConnectionError(error: unknown): boolean {
+  if (error instanceof AggregateError) return error.errors.some(isRetryableConnectionError);
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === 'string' && retryableConnectionCodes.has(code);
+}
 
 function isPublicAddress(address: string): boolean {
   if (!isIP(address) || address === '168.63.129.16') return false;
@@ -126,7 +147,7 @@ export async function executeHttp(
       throw new NodeExecutionError(
         'http-error',
         `HTTP request failed (${status}).`,
-        status === 408 || status === 425 || status === 429 || status >= 500,
+        status === 408 || status === 425 || status === 429 || (status >= 500 && status < 600),
         { status, retryAfter: response.headers['retry-after'] },
       );
     }
@@ -154,6 +175,10 @@ export async function executeHttp(
   } catch (error) {
     context.signal.throwIfAborted();
     if (error instanceof NodeExecutionError) throw error;
-    throw new NodeExecutionError('http-error', 'The HTTP connection failed.', true);
+    throw new NodeExecutionError(
+      'http-error',
+      'The HTTP connection failed.',
+      isRetryableConnectionError(error),
+    );
   }
 }

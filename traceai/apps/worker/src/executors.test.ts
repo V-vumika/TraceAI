@@ -78,6 +78,38 @@ it('calls OpenAI with the worker credential and honors safe mode', async () => {
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  [401, false],
+  [429, true],
+  [503, true],
+])('preserves OpenAI HTTP %i classification and response metadata', async (status, retryable) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(null, {
+        status,
+        headers: { 'Retry-After': '3' },
+      }),
+    ),
+  );
+  const node = context('llm', { provider: 'openai', model: 'chat-model', prompt: 'Hello' });
+  await expect(executeNode(node, 'example-key')).resolves.toMatchObject({
+    status: 'error',
+    error: { code: 'provider-error', retryable, details: { status, retryAfter: '3' } },
+  });
+});
+
+it.each([
+  [new DOMException('Timed out', 'TimeoutError'), 'timeout', true],
+  [new DOMException('Cancelled', 'AbortError'), 'cancelled', false],
+] as const)('classifies an abort with reason %s', async (reason, code, retryable) => {
+  const node = context('merge', { mode: 'all' }, { signal: AbortSignal.abort(reason) });
+  await expect(executeNode(node)).resolves.toMatchObject({
+    status: 'error',
+    error: { code, retryable },
+  });
+});
+
 it.each([true, false])('routes a %s condition and passes its input through', async (expression) => {
   await expect(executeNode(context('condition', { expression }))).resolves.toMatchObject({
     status: 'success',
@@ -89,7 +121,7 @@ it.each([true, false])('routes a %s condition and passes its input through', asy
 it('rejects a non-boolean condition and forwards merge input', async () => {
   await expect(executeNode(context('condition', { expression: 'yes' }))).resolves.toMatchObject({
     status: 'error',
-    error: { code: 'invalid-config' },
+    error: { code: 'invalid-config', retryable: false },
   });
   await expect(executeNode(context('merge', { mode: 'all' }))).resolves.toMatchObject({
     status: 'success',
@@ -97,7 +129,7 @@ it('rejects a non-boolean condition and forwards merge input', async () => {
   });
 });
 
-function mockHttp(statusCode: number, body: string, address: string) {
+function mockHttp(statusCode: number, body: string, address: string, retryAfter?: string) {
   const connected = vi.fn();
   const send = vi.fn();
   dns.mockImplementation(((
@@ -122,7 +154,10 @@ function mockHttp(statusCode: number, body: string, address: string) {
         }
         connected(address);
         const incoming = Readable.from([Buffer.from(body)]) as unknown as IncomingMessage;
-        Object.assign(incoming, { statusCode, headers: { 'content-type': 'application/json' } });
+        Object.assign(incoming, {
+          statusCode,
+          headers: { 'content-type': 'application/json', 'retry-after': retryAfter },
+        });
         onResponse(incoming);
       });
       return client;
@@ -169,19 +204,57 @@ it('blocks private HTTP addresses and returns a safe-mode fixture without networ
   expect(mock.connected).not.toHaveBeenCalled();
 });
 
-it('classifies HTTP errors and stops on redirects', async () => {
-  mockHttp(503, '{}', '8.8.8.8');
+it.each([
+  [302, false],
+  [400, false],
+  [403, false],
+  [408, true],
+  [425, true],
+  [429, true],
+  [503, true],
+])('classifies HTTP %i and preserves Retry-After', async (status, retryable) => {
+  mockHttp(status, '{}', '8.8.8.8', '2');
   const node = context('http', { url: 'https://example.com' });
   await expect(executeNode(node)).resolves.toMatchObject({
     status: 'error',
-    error: { code: 'http-error', retryable: true },
+    error: { code: 'http-error', retryable, details: { status, retryAfter: '2' } },
   });
-  mockHttp(302, '{}', '8.8.8.8');
-  await expect(executeNode(node)).resolves.toMatchObject({
-    status: 'error',
-    error: { code: 'http-error', retryable: false },
+  expect(http).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['socket reset', { code: 'ECONNRESET' }, true],
+  ['temporary DNS failure', { code: 'EAI_AGAIN' }, true],
+  ['socket timeout', { code: 'ETIMEDOUT' }, true],
+  ['missing host', { code: 'ENOTFOUND' }, false],
+  ['expired certificate', { code: 'CERT_HAS_EXPIRED' }, false],
+  ['unknown error', new Error('Connection failed'), false],
+  ['multiple attempts', new AggregateError([{ code: 'ENETUNREACH' }, { code: 'ETIMEDOUT' }]), true],
+] as const)('classifies HTTP connection failure %s', async (_label, error, retryable) => {
+  http.mockImplementationOnce(() => {
+    const request = new EventEmitter() as ClientRequest;
+    request.end = vi.fn(() => {
+      request.emit('error', error);
+      return request;
+    });
+    return request;
   });
-  expect(http).toHaveBeenCalledTimes(2);
+  await expect(executeNode(context('http', { url: 'https://example.com' }))).resolves.toMatchObject(
+    {
+      status: 'error',
+      error: { code: 'http-error', retryable },
+    },
+  );
+});
+
+it('treats malformed HTTP response JSON as non-retryable', async () => {
+  mockHttp(200, 'not JSON', '8.8.8.8');
+  await expect(executeNode(context('http', { url: 'https://example.com' }))).resolves.toMatchObject(
+    {
+      status: 'error',
+      error: { code: 'http-error', retryable: false },
+    },
+  );
 });
 
 it('runs JavaScript with JSON input and a bounded console in a separate runtime', async () => {
@@ -201,8 +274,8 @@ it('runs JavaScript with JSON input and a bounded console in a separate runtime'
 it('rejects an invalid sandbox result and interrupts an endless calculation', async () => {
   await expect(
     executeNode(context('javascript', { code: 'return undefined;' })),
-  ).resolves.toMatchObject({ status: 'error', error: { code: 'sandbox-error' } });
+  ).resolves.toMatchObject({ status: 'error', error: { code: 'sandbox-error', retryable: false } });
   await expect(
     executeNode(context('javascript', { code: 'while (true) {}' })),
-  ).resolves.toMatchObject({ status: 'error', error: { code: 'timeout' } });
+  ).resolves.toMatchObject({ status: 'error', error: { code: 'timeout', retryable: true } });
 }, 10000);

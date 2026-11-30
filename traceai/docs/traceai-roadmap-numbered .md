@@ -65,7 +65,7 @@
 - [x] **62.** Table-driven tests for advance()
 - [x] **63.** Optional property test with fast-check
 - [x] **64.** Run a real workflow end to end via API
-- [ ] **65.** Retryable vs non-retryable error classification
+- [x] **65.** Retryable vs non-retryable error classification
 - [ ] **66.** Exponential backoff + jitter + Retry-After
 - [ ] **67.** Attempt tracking and delayed re-enqueue
 - [ ] **68.** Per-node timeout via AbortSignal

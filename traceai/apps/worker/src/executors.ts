@@ -1,7 +1,7 @@
 import type { ExecContext, NodeResult } from '@traceai/engine';
 import { MockProvider, MockProviderError, OpenAIProvider, OpenAIProviderError } from '@traceai/llm';
 import { httpConfig, javascriptConfig, llmConfig, mergeConfig } from '@traceai/nodes';
-import { NodeExecutionError } from './execution-error';
+import { classifyExecutionError, NodeExecutionError } from './execution-error';
 import { executeHttp } from './http-executor';
 import { executeJavaScript } from './javascript-executor';
 import type { StepCompletion } from './advance';
@@ -34,13 +34,7 @@ export async function executeNode(context: ExecContext, apiKey?: string): Promis
     context.signal.throwIfAborted();
     return { status: 'success', ...result, logs, durationMs: durationMs() };
   } catch (error) {
-    const failure = context.signal.aborted
-      ? context.signal.reason?.name === 'TimeoutError'
-        ? new NodeExecutionError('timeout', 'The node exceeded its time limit.', true)
-        : new NodeExecutionError('cancelled', 'Execution was cancelled.')
-      : error instanceof NodeExecutionError
-        ? error
-        : new NodeExecutionError('internal', 'The node could not be executed.');
+    const failure = classifyExecutionError(error, context.signal);
     return {
       status: 'error',
       error: {

@@ -169,7 +169,7 @@ Runs inside the step-completion transaction, with `SELECT ... FOR UPDATE` on the
 - `continueOnError = true`: the step is `failed`, its output is `{ error }`, and downstream continues.
 
 ### Retries
-Retryable: network errors, timeouts, HTTP 408/425/429/5xx, provider overload. Not retryable: validation errors, other 4xx, auth errors, sandbox errors. Backoff is exponential with jitter and respects `Retry-After`. Every attempt is its own span.
+The worker classifies failures and saves the result in `StepError.retryable`. Temporary connection failures, timeouts, HTTP 408/425/429/5xx, and provider overload can be retried. Validation errors, authentication errors, certificate failures in HTTP nodes, sandbox errors, and cancellations are non-retryable. Backoff with jitter, `Retry-After` handling, and an individual span for each attempt are planned. See the [retry flow](./workflow.md#b6-retry-flow).
 
 ### Crash recovery (three layers)
 1. BullMQ stalled-job detection
@@ -230,7 +230,8 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | | 3. Run creation, job dispatch, worker claims, graph cache, guarded transitions, and `advance()` | Done through task 57, including final run status and `continueOnError`. |
 | | 4. LLM providers and node executors | Adapter interface, mock provider, OpenAI chat, and five executors complete (tasks 58–61). |
 | | 5. Scheduling and end-to-end verification | Done (tasks 62–64). Table-driven and fast-check tests cover `advance()`. Both branches of a workflow passed the [local API-to-worker smoke check](./workflow.md#local-api-to-worker-smoke-check). |
-| **4 to 8** | Reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Not started |
+| **4** | 1. Retry classification, backoff, attempts, timeouts | Error classification is complete (task 65). Backoff and retry scheduling are pending. |
+| **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
 Finish the core path first: **build, run, trace, replay, eval, gated publish**. These can wait until the core path works end to end: retries and leases (Week 4 Day 1-3), metrics, alerts and Grafana (Week 6), chaos and benchmarks (Week 8), the blog post.
@@ -388,7 +389,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Classify retryable and non-retryable errors** (task 65). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Add exponential backoff with jitter and `Retry-After` support** (task 66). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
