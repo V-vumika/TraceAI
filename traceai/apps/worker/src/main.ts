@@ -1,6 +1,7 @@
 import { client } from '@traceai/db';
 import { StepDispatcher, stepRedisConnection } from '@traceai/engine';
 import { createGraphRedis } from './graph-cache';
+import { executeClaimedStep } from './execute-step';
 import { createStepWorker } from './worker';
 
 const graphRedis = createGraphRedis(process.env);
@@ -10,14 +11,7 @@ const dispatcher = new StepDispatcher({ connection });
 const worker = createStepWorker(
   { connection: { ...connection, maxRetriesPerRequest: null } },
   graphRedis,
-  (step, _job, graph) => {
-    console.info('Claimed queued step', {
-      stepId: step.id,
-      runId: step.runId,
-      nodeId: step.nodeId,
-      parents: graph?.parents.get(step.nodeId),
-    });
-  },
+  (step, job, graph) => executeClaimedStep(step, job, graph, process.env.TRACEAI_OPENAI_API_KEY),
   dispatcher,
 );
 

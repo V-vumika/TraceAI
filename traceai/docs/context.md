@@ -228,8 +228,8 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **3** | 1. `NodeResult`/`ExecContext`/`StepError` types, compiler, compiler tests | Done (tasks 43–45) |
 | | 2. Safe expression resolver and tests | Done (tasks 46–49) |
 | | 3. Run creation, job dispatch, worker claims, graph cache, guarded transitions, and `advance()` | Done through task 57, including final run status and `continueOnError`. |
-| | 4. LLM providers and node executors | Adapter interface, mock provider, and OpenAI chat complete (tasks 58–60). Task 61 covers node executors. |
-| | Remaining execution work | Node executors and broader scheduling tests are pending. |
+| | 4. LLM providers and node executors | Adapter interface, mock provider, OpenAI chat, and five executors complete (tasks 58–61). |
+| | Remaining execution work | Task 62 covers table-driven scheduling tests. |
 | **4 to 8** | Reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Not started |
 
 ### Planned order for the demo
@@ -276,7 +276,7 @@ Editor details:
 
 The worker locks the run before claiming a step by run, node, and iteration. It accepts queued or running runs, loads the compiled graph through Redis, and starts a queued run. A graph load failure rolls the claim back.
 
-When a handler returns a result, `advance()` locks the run, saves the result, and updates child and run status using the [workflow readiness rules](./workflow.md#b5-scheduling-algorithm-advance). An unhandled failure closes the run and cancels outstanding work outside the running steps. A tolerated failure passes `{ error }` downstream. The worker publishes new jobs after commit. The API completes trigger-only runs at creation. The default worker handler logs claims, and task 61 covers node executors.
+The worker saves the step input, resolves templates, and executes LLM, Condition, HTTP, Merge, or JavaScript from the pinned workflow version. The result goes to `advance()`, which updates child and run status. An unhandled failure closes the run and cancels outstanding work outside the running steps. A tolerated failure passes `{ error }` downstream. The worker publishes new jobs after commit. The API completes trigger-only runs at creation. See the [worker execution flow](./workflow.md#b4-step-execution-flow-worker).
 
 ### Packages
 - **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`. Run `pnpm db:migrate` to apply `0006_step_branch`, which adds the nullable branch column to existing databases. Seed script: `pnpm --filter @traceai/db seed`.
@@ -388,7 +388,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Implement node executors** for LLM, Condition, HTTP, Merge, and JavaScript (task 61).
+2. **Add table-driven tests for `advance()`** (task 62).
 3. **Run a real workflow end to end** through the API. Then live status on the canvas, the node inspector, tracing, replay, evals, gated publish.
 4. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 

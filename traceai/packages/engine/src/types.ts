@@ -5,6 +5,7 @@ export type StepErrorCode =
   | 'expression-error'
   | 'http-error'
   | 'provider-error'
+  | 'sandbox-error'
   | 'timeout'
   | 'cancelled'
   | 'internal';

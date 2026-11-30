@@ -6,7 +6,7 @@ import type { NodeDefinition } from './types';
 
 const manualTriggerConfig = z.object({});
 
-const llmConfig = z.object({
+export const llmConfig = z.object({
   provider: z
     .enum(['mock', 'openai', 'anthropic'])
     .default('mock')
@@ -35,7 +35,7 @@ const conditionConfig = z.object({
     .describe('Expression that decides true or false'),
 });
 
-const httpConfig = z.object({
+export const httpConfig = z.object({
   method: z
     .enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
     .default('GET')
@@ -45,11 +45,11 @@ const httpConfig = z.object({
   body: z.string().default('').describe('Request body'),
 });
 
-const javascriptConfig = z.object({
+export const javascriptConfig = z.object({
   code: z.string().min(1).default('return input;').describe('Code to run'),
 });
 
-const mergeConfig = z.object({
+export const mergeConfig = z.object({
   mode: z
     .enum(['all', 'any'])
     .default('all')

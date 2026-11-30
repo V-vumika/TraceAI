@@ -61,7 +61,7 @@
 - [x] **58.** LLM adapter interface
 - [x] **59.** Mock provider (latency + error rate)
 - [x] **60.** One real provider (OpenAI or Anthropic)
-- [ ] **61.** Executors: LLM, Condition, HTTP, Merge, JavaScript
+- [x] **61.** Executors: LLM, Condition, HTTP, Merge, JavaScript
 - [ ] **62.** Table-driven tests for advance()
 - [ ] **63.** Optional property test with fast-check
 - [ ] **64.** Run a real workflow end to end via API

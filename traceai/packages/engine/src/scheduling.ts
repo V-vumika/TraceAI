@@ -2,6 +2,15 @@ import type { CompiledGraph } from './compiler';
 
 type ParentStep = { status: string; branch: string | null };
 
+export function isSelectedEdge(sourceHandle: string | null, step: ParentStep): boolean {
+  return (
+    step.status !== 'succeeded' ||
+    step.branch === null ||
+    sourceHandle === null ||
+    step.branch === sourceHandle
+  );
+}
+
 export function nextPendingStatus(
   graph: CompiledGraph,
   nodeId: string,
@@ -17,13 +26,7 @@ export function nextPendingStatus(
     if (step?.status === 'skipped') continue;
     const toleratedFailure = step?.status === 'failed' && graph.continueOnError.has(source);
     if (step?.status === 'succeeded' || toleratedFailure) {
-      if (
-        step.status === 'succeeded' &&
-        step.branch !== null &&
-        sourceHandle !== null &&
-        step.branch !== sourceHandle
-      )
-        continue;
+      if (!isSelectedEdge(sourceHandle, step)) continue;
       hasSuccess = true;
     } else {
       hasUnresolved = true;

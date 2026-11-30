@@ -20,6 +20,7 @@ import {
   type StepJob,
 } from '@traceai/engine';
 import { advance, type StepCompletion } from './advance';
+import { executeClaimedStep } from './execute-step';
 import { createGraphRedis } from './graph-cache';
 import { processStepJob } from './worker';
 
@@ -27,6 +28,7 @@ const workspaceId = randomUUID();
 const workflowId = randomUUID();
 const versionId = randomUUID();
 const routingVersionId = randomUUID();
+const executionVersionId = randomUUID();
 const runIds: string[] = [];
 const redis = createGraphRedis(process.env);
 const definition = {
@@ -90,6 +92,91 @@ beforeAll(async () => {
   });
 }, 60000);
 
+it('executes a published workflow and persists inputs, the selected branch, and final output', async () => {
+  const trigger = { approved: true, number: 4 };
+  const executable = {
+    nodes: [
+      { id: 'start', data: { nodeType: 'manual-trigger' } },
+      {
+        id: 'condition',
+        data: { nodeType: 'condition', config: { expression: '{{ input.approved }}' } },
+      },
+      {
+        id: 'compute',
+        data: { nodeType: 'javascript', config: { code: 'return { answer: input.number * 2 };' } },
+      },
+      { id: 'unused', data: { nodeType: 'javascript', config: { code: 'throw new Error();' } } },
+      { id: 'llm', data: { nodeType: 'llm', config: { prompt: 'Answer {{ input.answer }}' } } },
+      { id: 'merge', data: { nodeType: 'merge', config: { mode: 'all' } } },
+    ],
+    edges: [
+      { id: 'start-condition', source: 'start', target: 'condition' },
+      { id: 'true', source: 'condition', sourceHandle: 'true', target: 'compute' },
+      { id: 'false', source: 'condition', sourceHandle: 'false', target: 'unused' },
+      { id: 'compute-llm', source: 'compute', target: 'llm' },
+      { id: 'llm-merge', source: 'llm', target: 'merge' },
+      { id: 'unused-merge', source: 'unused', target: 'merge' },
+    ],
+  };
+  const runId = randomUUID();
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(workflowVersions)
+      .values({ id: executionVersionId, workflowId, version: 3, definition: executable });
+    await tx.insert(workflowRuns).values({
+      id: runId,
+      workflowId,
+      workflowVersionId: executionVersionId,
+      status: 'queued',
+      input: trigger,
+    });
+    await tx.insert(stepRuns).values(
+      executable.nodes.map(({ id: nodeId }) => ({
+        runId,
+        nodeId,
+        status: nodeId === 'start' ? 'succeeded' : nodeId === 'condition' ? 'queued' : 'pending',
+        output: nodeId === 'start' ? trigger : undefined,
+        finishedAt: nodeId === 'start' ? new Date() : undefined,
+      })),
+    );
+  });
+  runIds.push(runId);
+
+  const dispatcher = { enqueue: vi.fn().mockResolvedValue(undefined) };
+  for (const nodeId of ['condition', 'compute', 'llm', 'merge']) {
+    await processStepJob(job(runId, nodeId), redis, executeClaimedStep, dispatcher);
+  }
+  expect(dispatcher.enqueue.mock.calls).toEqual([
+    [[job(runId, 'compute')]],
+    [[job(runId, 'llm')]],
+    [[job(runId, 'merge')]],
+  ]);
+  expect(await readSteps(runId)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        nodeId: 'condition',
+        status: 'succeeded',
+        input: trigger,
+        branch: 'true',
+      }),
+      expect.objectContaining({ nodeId: 'unused', status: 'skipped' }),
+      expect.objectContaining({
+        nodeId: 'llm',
+        input: { answer: 8 },
+        output: 'Mock response: Answer 8',
+      }),
+      expect.objectContaining({
+        nodeId: 'merge',
+        status: 'succeeded',
+        output: { llm: 'Mock response: Answer 8' },
+      }),
+    ]),
+  );
+  expect(
+    await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }),
+  ).toMatchObject({ status: 'succeeded' });
+}, 60000);
+
 afterAll(async () => {
   try {
     await db.transaction(async (tx) => {
@@ -99,7 +186,9 @@ afterAll(async () => {
       await tx.delete(workflows).where(eq(workflows.id, workflowId));
       await tx.delete(workspaces).where(eq(workspaces.id, workspaceId));
     });
-    await redis.del(`graph:${versionId}`, `graph:${routingVersionId}`).catch(() => undefined);
+    await redis
+      .del(`graph:${versionId}`, `graph:${routingVersionId}`, `graph:${executionVersionId}`)
+      .catch(() => undefined);
   } finally {
     redis.disconnect();
     await client.end();

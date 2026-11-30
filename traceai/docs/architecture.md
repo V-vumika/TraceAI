@@ -524,7 +524,9 @@ interface LLMProvider {
 
 ### 7.5 Sandbox
 
-**JavaScript (isolated-vm):**
+**JavaScript executor (task 61):** A fresh QuickJS WebAssembly runtime receives a JSON copy of `input` and a small `console.log`. It exposes no Node.js primitives. The worker limits guest memory to 64 MiB, synchronous execution to at most five seconds, and input, code, and output to 1 MiB each. The executor expects a synchronous JSON result. [QuickJS runtime documentation](https://github.com/justjake/quickjs-emscripten#runtime)
+
+**Planned JavaScript isolation (task 81):**
 - A new isolate per execution, with memory limit (default 64 MB) and timeout (default 5 s CPU / 10 s wall).
 - Only the `input` (copied as JSON) and a minimal `console` are exposed — no `require`, no network, no filesystem, no host references.
 - Output must be JSON-serializable and under the size limit.
@@ -534,6 +536,8 @@ interface LLMProvider {
 - Code and input are sent over a local socket; the container is recycled after each run.
 
 ### 7.6 HTTP Node Safety (SSRF)
+
+The HTTP executor uses Node's HTTP/HTTPS client with a guarded DNS lookup. It checks every resolved address and gives the connector only the addresses it validated. It blocks special and private address ranges, URL credentials, and caller-supplied connection headers. The executor reports redirects as errors and caps response bodies at 10 MiB. [Node HTTP request options](https://nodejs.org/api/http.html#httprequestoptions-callback)
 
 - Resolve DNS first, then block private (10/8, 172.16/12, 192.168/16), loopback, link-local (169.254/16, including the cloud metadata endpoint), and IPv6 equivalents.
 - Re-check the resolved IP at connect time (defends against DNS rebinding).

@@ -204,6 +204,14 @@ A trigger-only workflow finishes as `succeeded` in this transaction. It produces
 
 ### B4. Step Execution Flow (worker)
 
+The worker uses the pinned workflow definition and completed steps from the same iteration. It stores the selected input, resolves config expressions, and runs the node before advancing the workflow.
+
+- **LLM** sends the resolved prompt to the mock or OpenAI provider and returns the response text. The optional `TRACEAI_OPENAI_API_KEY` lives in the local worker environment and is shared by that worker's workspaces. Safe mode uses the mock provider.
+- **Condition** evaluates a boolean and passes its input through. Saved edges with `sourceHandle` set to `true` or `false` follow the chosen branch. Edges without a handle stay active for older graphs.
+- **HTTP** returns `{ status, headers, body }`, parsing JSON responses by content type. Safe mode returns a local fixture. See [HTTP safety](./architecture.md#76-http-node-safety-ssrf).
+- **Merge** uses eligible inputs only. `all` returns an object keyed by parent node ID. `any` returns the eligible output with the earliest recorded finish time when the worker claims it.
+- **JavaScript** receives the JSON input and returns JSON from a synchronous sandbox. JavaScript source is passed as code, so `{{ }}` text inside it stays literal. See [sandbox limits](./architecture.md#75-sandbox).
+
 ```mermaid
 sequenceDiagram
     participant Q as BullMQ

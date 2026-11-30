@@ -1,0 +1,188 @@
+import { db, stepRuns, workflowRuns, workflows, workflowVersions } from '@traceai/db';
+import {
+  ExpressionResolutionError,
+  isSelectedEdge,
+  resolveTemplate,
+  type CompiledGraph,
+  type ExpressionContext,
+  type StepJob,
+} from '@traceai/engine';
+import { commonSettingsSchema, type Graph } from '@traceai/nodes';
+import { and, eq } from 'drizzle-orm';
+import type { StepCompletion } from './advance';
+import type { ClaimedStep } from './claim';
+import { executeNode } from './executors';
+
+type FinishedStep = Pick<ClaimedStep, 'nodeId' | 'output' | 'branch' | 'status' | 'finishedAt'>;
+
+export async function executeClaimedStep(
+  step: ClaimedStep,
+  job: StepJob,
+  graph: CompiledGraph | undefined,
+  apiKey?: string,
+): Promise<StepCompletion | undefined> {
+  if (!graph) return invalidStep(job.nodeId, 'The run has no pinned workflow version.');
+  const [run] = await db
+    .select({
+      workflowId: workflowRuns.workflowId,
+      workspaceId: workflows.workspaceId,
+      trigger: workflowRuns.input,
+      definition: workflowVersions.definition,
+    })
+    .from(workflowRuns)
+    .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+    .innerJoin(
+      workflowVersions,
+      and(
+        eq(workflowVersions.id, workflowRuns.workflowVersionId),
+        eq(workflowVersions.workflowId, workflows.id),
+      ),
+    )
+    .where(eq(workflowRuns.id, job.runId));
+  const node = (run?.definition as Graph | undefined)?.nodes.find(({ id }) => id === job.nodeId);
+  const nodeType = node?.data.nodeType;
+  if (!run || !node || typeof nodeType !== 'string')
+    return invalidStep(job.nodeId, 'The node is missing from the pinned workflow version.');
+  const settings = commonSettingsSchema.safeParse(node.data.settings ?? {});
+  if (!settings.success) return invalidStep(job.nodeId, 'The node settings are invalid.');
+
+  const steps = await db
+    .select({
+      nodeId: stepRuns.nodeId,
+      output: stepRuns.output,
+      branch: stepRuns.branch,
+      status: stepRuns.status,
+      finishedAt: stepRuns.finishedAt,
+    })
+    .from(stepRuns)
+    .where(and(eq(stepRuns.runId, job.runId), eq(stepRuns.iteration, job.iteration)));
+  const available = new Map(
+    steps
+      .filter(
+        ({ nodeId, status }) =>
+          status === 'succeeded' || (status === 'failed' && graph.continueOnError.has(nodeId)),
+      )
+      .map((source) => [source.nodeId, source]),
+  );
+  const parents = new Map<string, FinishedStep>();
+  for (const { source, sourceHandle } of graph.dependencies.get(job.nodeId) ?? []) {
+    const parent = available.get(source);
+    if (parent && isSelectedEdge(sourceHandle, parent)) parents.set(source, parent);
+  }
+  const input = selectInput(
+    [...parents.values()],
+    nodeType,
+    graph.mergeAny.has(job.nodeId),
+    run.trigger,
+  );
+  const nodes = Object.fromEntries([...available].map(([id, { output }]) => [id, { output }]));
+
+  const [saved] = await db
+    .update(stepRuns)
+    .set({ input })
+    .where(and(eq(stepRuns.id, step.id), eq(stepRuns.status, 'running')))
+    .returning({ id: stepRuns.id });
+  if (!saved) return;
+
+  let config: Record<string, unknown>;
+  try {
+    config = resolveConfig(
+      node.data.config,
+      nodeType,
+      { input, trigger: run.trigger, nodes },
+      job.nodeId,
+    );
+  } catch (error) {
+    if (!(error instanceof ExpressionResolutionError)) throw error;
+    return {
+      status: 'error',
+      error: {
+        code: error.code,
+        message: error.message,
+        retryable: error.retryable,
+        nodeId: error.nodeId,
+        path: error.path,
+      },
+      logs: [],
+      durationMs: 0,
+    };
+  }
+
+  return executeNode(
+    {
+      runId: job.runId,
+      workflowId: run.workflowId,
+      workspaceId: run.workspaceId,
+      nodeId: job.nodeId,
+      nodeType,
+      attempt: job.attempt,
+      iteration: job.iteration,
+      config,
+      settings: settings.data,
+      input,
+      trigger: run.trigger,
+      safeMode: false,
+      signal: AbortSignal.timeout(settings.data.timeoutSeconds * 1000),
+      log: () => undefined,
+    },
+    apiKey,
+  );
+}
+
+function selectInput(
+  parents: FinishedStep[],
+  nodeType: string,
+  waitForAny: boolean,
+  trigger: unknown,
+): unknown {
+  if (waitForAny) {
+    parents.sort(
+      (left, right) =>
+        (left.finishedAt?.getTime() ?? Infinity) - (right.finishedAt?.getTime() ?? Infinity),
+    );
+    return parents[0] ? parents[0].output : trigger;
+  }
+  if (nodeType === 'merge' || parents.length > 1) {
+    return Object.fromEntries(parents.map(({ nodeId, output }) => [nodeId, output]));
+  }
+  return parents[0] ? parents[0].output : trigger;
+}
+
+function resolveConfig(
+  value: unknown,
+  nodeType: string,
+  context: ExpressionContext,
+  nodeId: string,
+) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).map(([path, field]: [string, unknown]) => {
+      if (typeof field !== 'string' || (nodeType === 'javascript' && path === 'code'))
+        return [path, field];
+      const expression =
+        nodeType === 'condition' && path === 'expression' ? field.trim() : undefined;
+      const template =
+        expression !== undefined && !expression.includes('{{')
+          ? `{{ ${expression} }}`
+          : (expression ?? field);
+      const resolved = resolveTemplate(template, context, { nodeId, path });
+      return [
+        path,
+        nodeType === 'http' &&
+        (path === 'headers' || path === 'body') &&
+        typeof resolved !== 'string'
+          ? JSON.stringify(resolved)
+          : resolved,
+      ];
+    }),
+  );
+}
+
+function invalidStep(nodeId: string, message: string): StepCompletion {
+  return {
+    status: 'error',
+    error: { code: 'invalid-config', message, retryable: false, nodeId },
+    logs: [],
+    durationMs: 0,
+  };
+}
