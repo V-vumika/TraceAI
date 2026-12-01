@@ -83,6 +83,25 @@ async function readSteps(runId: string) {
   return db.select().from(stepRuns).where(eq(stepRuns.runId, runId));
 }
 
+async function seedRetryRun() {
+  const runId = randomUUID();
+  await db.transaction(async (tx) => {
+    await tx.insert(workflowRuns).values({
+      id: runId,
+      workflowId,
+      workflowVersionId: retryVersionId,
+      status: 'queued',
+      input: {},
+    });
+    await tx.insert(stepRuns).values([
+      { runId, nodeId: 'start', status: 'succeeded', output: {} },
+      { runId, nodeId: 'chat', status: 'queued' },
+    ]);
+  });
+  runIds.push(runId);
+  return runId;
+}
+
 beforeAll(async () => {
   await db.transaction(async (tx) => {
     await tx.insert(workspaces).values({ id: workspaceId, name: 'Advance test' });
@@ -102,7 +121,7 @@ beforeAll(async () => {
             data: {
               nodeType: 'llm',
               config: { provider: 'openai', model: 'example', prompt: 'Hello' },
-              settings: { maxRetries: 1 },
+              settings: { maxRetries: 1, timeoutSeconds: 1 },
             },
           },
         ],
@@ -223,21 +242,7 @@ afterAll(async () => {
 it.each(['succeeded', 'failed'] as const)(
   'executes the delayed retry once and leaves the step %s',
   async (expectedStatus) => {
-    const runId = randomUUID();
-    await db.transaction(async (tx) => {
-      await tx.insert(workflowRuns).values({
-        id: runId,
-        workflowId,
-        workflowVersionId: retryVersionId,
-        status: 'queued',
-        input: {},
-      });
-      await tx.insert(stepRuns).values([
-        { runId, nodeId: 'start', status: 'succeeded', output: {} },
-        { runId, nodeId: 'chat', status: 'queued' },
-      ]);
-    });
-    runIds.push(runId);
+    const runId = await seedRetryRun();
 
     const options = {
       prefix: `retry-test-${randomUUID()}`,
@@ -332,6 +337,51 @@ it.each(['succeeded', 'failed'] as const)(
   },
   60000,
 );
+
+it('persists a timed-out node attempt and dispatches its retry', async () => {
+  const runId = await seedRetryRun();
+  const first = job(runId, 'chat');
+  const dispatcher = { enqueue: vi.fn().mockResolvedValue(undefined) };
+  const abort = vi.fn();
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, options) => {
+    const signal = options?.signal;
+    if (!signal) throw new Error('Expected an execution signal');
+    return new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener(
+        'abort',
+        () => {
+          abort(signal.reason);
+          reject(signal.reason);
+        },
+        { once: true },
+      );
+    });
+  });
+  try {
+    await processStepJob(
+      first,
+      redis,
+      (step, data, graph) => executeClaimedStep(step, data, graph, 'example-key'),
+      dispatcher,
+    );
+    expect(abort).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'TimeoutError' }),
+    );
+    const step = (await readSteps(runId)).find(({ nodeId }) => nodeId === 'chat');
+    expect(step).toMatchObject({
+      status: 'retrying',
+      attempt: 2,
+      retryAt: expect.any(Date),
+      output: null,
+      error: { code: 'timeout', retryable: true, nodeId: 'chat' },
+    });
+    expect(dispatcher.enqueue).toHaveBeenCalledExactlyOnceWith([
+      { ...first, attempt: 2, retryAt: step?.retryAt },
+    ]);
+  } finally {
+    fetch.mockRestore();
+  }
+}, 30000);
 
 it('waits for the run row lock before persisting a completion', async () => {
   const runId = await seedRun('running', 'succeeded');

@@ -240,6 +240,8 @@ sequenceDiagram
     end
 ```
 
+Each execution attempt gets a fresh deadline from the published node's `timeoutSeconds` setting (1–3,600 seconds, default 60). The clock starts when executor work begins, after the worker prepares the input and resolves expressions. HTTP requests and LLM calls receive the same `AbortSignal` through response handling. QuickJS also checks the deadline while guest code runs synchronously and retains its five-second execution cap. A result that arrives after the deadline is discarded. The worker records a retryable `timeout` error and applies the retry budget in B6. [Node.js AbortSignal](https://nodejs.org/api/globals.html#class-abortsignal)
+
 ### B5. Scheduling Algorithm ("advance")
 
 `advance()` locks the run before saving a result and checking children in the same iteration. PostgreSQL stores the selected branch in `step_runs.branch` alongside the step output. When a result names a branch, only edges with that `sourceHandle` or without a handle stay active. The stored choice lets later completions recheck a child with multiple parents.

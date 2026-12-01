@@ -14,6 +14,7 @@ const http = vi.mocked(httpsRequest);
 const dns = vi.mocked(lookup);
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   http.mockReset();
@@ -45,11 +46,13 @@ function context(
 }
 
 it('uses the mock LLM by default and returns its text and usage', async () => {
+  vi.useFakeTimers();
   await expect(executeNode(context('llm', { prompt: 'Hello' }))).resolves.toMatchObject({
     status: 'success',
     output: 'Mock response: Hello',
     usage: { inputTokens: 1, outputTokens: 3 },
   });
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('calls OpenAI with the worker credential and honors safe mode', async () => {
@@ -68,7 +71,7 @@ it('calls OpenAI with the worker credential and honors safe mode', async () => {
     expect.any(String),
     expect.objectContaining({
       headers: expect.objectContaining({ Authorization: 'Bearer example-key' }),
-      signal: node.signal,
+      signal: expect.any(AbortSignal),
     }),
   );
   await expect(executeNode({ ...node, safeMode: true })).resolves.toMatchObject({
@@ -77,6 +80,54 @@ it('calls OpenAI with the worker credential and honors safe mode', async () => {
   });
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it.each(['timeout', 'cancelled'] as const)(
+  'aborts an in-flight LLM request on %s',
+  async (code) => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const abort = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, { signal }: { signal: AbortSignal }) =>
+          new Promise<Response>((_resolve, reject) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                abort(signal.reason);
+                reject(signal.reason);
+              },
+              { once: true },
+            );
+          }),
+      ),
+    );
+    const node = context(
+      'llm',
+      { provider: 'openai', model: 'chat-model', prompt: 'Hello' },
+      {
+        signal: controller.signal,
+      },
+    );
+    const pending = executeNode(node, 'example-key');
+    await vi.advanceTimersByTimeAsync(999);
+    expect(abort).not.toHaveBeenCalled();
+    if (code === 'cancelled') controller.abort();
+    else await vi.advanceTimersByTimeAsync(1);
+
+    await expect(pending).resolves.toMatchObject({
+      status: 'error',
+      error: { code, retryable: code === 'timeout' },
+    });
+    expect(abort).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        name: code === 'timeout' ? 'TimeoutError' : 'AbortError',
+      }),
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
 
 it.each([
   [401, false],
@@ -184,9 +235,50 @@ it('sends the configured HTTP method and body through the validated connector', 
   expect(http.mock.calls[0]?.[1]).toMatchObject({
     method: 'POST',
     headers: { 'content-type': 'application/json', 'content-length': '2' },
-    signal: node.signal,
+    signal: expect.any(AbortSignal),
   });
 });
+
+it.each(['headers', 'body'] as const)(
+  'aborts an HTTP response stalled at the %s',
+  async (phase) => {
+    vi.useFakeTimers();
+    const abort = vi.fn();
+    http.mockImplementationOnce(((
+      _url: URL,
+      options: RequestOptions,
+      onResponse: (incoming: IncomingMessage) => void,
+    ) => {
+      const request = new EventEmitter() as ClientRequest;
+      const stream = Object.assign(new Readable({ read() {} }), { statusCode: 200, headers: {} });
+      options.signal?.addEventListener(
+        'abort',
+        () => {
+          abort();
+          const error = new Error('HTTP request aborted');
+          if (phase === 'body') stream.destroy(error);
+          else request.emit('error', error);
+        },
+        { once: true },
+      );
+      request.end = vi.fn(() => {
+        if (phase === 'body') onResponse(stream as unknown as IncomingMessage);
+        return request;
+      });
+      return request;
+    }) as typeof httpsRequest);
+    const pending = executeNode(context('http', { url: 'https://example.com' }));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(abort).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(pending).resolves.toMatchObject({
+      status: 'error',
+      error: { code: 'timeout', retryable: true },
+    });
+    expect(abort).toHaveBeenCalledTimes(1);
+  },
+);
 
 it('blocks private HTTP addresses and returns a safe-mode fixture without networking', async () => {
   const mock = mockHttp(200, '{}', '127.0.0.1');
@@ -269,6 +361,23 @@ it('runs JavaScript with JSON input and a bounded console in a separate runtime'
     logs: ['computed 2'],
     output: { result: 6, host: 'undefined', network: 'undefined', loader: 'undefined' },
   });
+});
+
+it('discards a JavaScript result that crosses the deadline before the timer can run', async () => {
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const node = context(
+    'javascript',
+    { code: "console.log('done'); return 42;" },
+    {
+      log: () => {
+        now = 1001;
+      },
+    },
+  );
+  const result = await executeNode(node);
+  expect(result).toMatchObject({ status: 'error', error: { code: 'timeout', retryable: true } });
+  expect(result).not.toHaveProperty('output');
 });
 
 it('rejects an invalid sandbox result and interrupts an endless calculation', async () => {

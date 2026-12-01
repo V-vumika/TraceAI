@@ -160,8 +160,8 @@ In one transaction: insert the run, insert a `step_runs` row for every node (`pe
 ### Step execution (worker)
 1. Claim: `UPDATE step_runs SET status='running', lease_expires_at=now()+60s WHERE id=$1 AND status='queued' RETURNING *`. Zero rows means someone else owns it.
 2. Load the compiled graph (Redis cache) and upstream outputs. Resolve `{{ }}` expressions into an input snapshot.
-3. Run the executor with a timeout (`AbortSignal`).
-4. In one transaction: mark the step terminal, call `advance()`, commit. Then enqueue newly ready steps and publish live events.
+3. Run the executor with a fresh `AbortSignal` deadline based on the node's `timeoutSeconds`. A timeout is a retryable step error.
+4. Save the result or scheduled retry in `advance()` and commit. Then publish the resulting jobs.
 
 ### `advance()`
 Runs inside the step-completion transaction, with `SELECT ... FOR UPDATE` on the run row so two branches finishing together cannot both schedule a merge node. It marks children `queued` when their parents are satisfied, propagates `skipped` for branches not taken, applies Merge `all`/`any`, and sets the final run status.
@@ -230,7 +230,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | | 3. Run creation, job dispatch, worker claims, graph cache, guarded transitions, and `advance()` | Done through task 57, including final run status and `continueOnError`. |
 | | 4. LLM providers and node executors | Adapter interface, mock provider, OpenAI chat, and five executors complete (tasks 58–61). |
 | | 5. Scheduling and end-to-end verification | Done (tasks 62–64). Table-driven and fast-check tests cover `advance()`. Both branches of a workflow passed the [local API-to-worker smoke check](./workflow.md#local-api-to-worker-smoke-check). |
-| **4** | 1. Retry classification, backoff, attempts, timeouts | Classification, backoff, attempt tracking, and delayed scheduling are complete (tasks 65–67). Per-node timeout verification is next. |
+| **4** | 1. Retry classification, backoff, attempts, timeouts | Done (tasks 65–68). The worker aborts timed-out attempts and uses the retry budget to decide whether to schedule another attempt. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -389,7 +389,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Verify per-node timeouts with `AbortSignal`** (task 68). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Add and renew step leases** (task 69). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

@@ -6,19 +6,29 @@ import { NodeExecutionError } from './execution-error';
 const MAX_PAYLOAD_BYTES = 1024 * 1024;
 let sandboxModule: Promise<QuickJSWASMModule> | undefined;
 
-export async function executeJavaScript(code: string, context: ExecContext): Promise<unknown> {
+export async function executeJavaScript(
+  code: string,
+  context: ExecContext,
+  attemptDeadline: number,
+): Promise<unknown> {
   const input = JSON.stringify(context.input ?? null);
   if (Buffer.byteLength(input) > MAX_PAYLOAD_BYTES || Buffer.byteLength(code) > MAX_PAYLOAD_BYTES) {
     throw new NodeExecutionError('sandbox-error', 'JavaScript input or code exceeds 1 MiB.');
   }
 
   const quickjs = await (sandboxModule ??= newQuickJSWASMModuleFromVariant(release));
-  context.signal.throwIfAborted();
+  // QuickJS runs synchronously, so it also checks the clock while the timer cannot run.
+  const deadline = Math.min(attemptDeadline, performance.now() + 5000);
+  const throwIfInterrupted = () => {
+    context.signal.throwIfAborted();
+    if (performance.now() >= deadline)
+      throw new NodeExecutionError('timeout', 'JavaScript exceeded its time limit.');
+  };
+  throwIfInterrupted();
   const runtime = quickjs.newRuntime();
   try {
     runtime.setMemoryLimit(64 * 1024 * 1024);
     runtime.setMaxStackSize(512 * 1024);
-    const deadline = performance.now() + Math.min(5000, context.settings.timeoutSeconds * 1000);
     runtime.setInterruptHandler(() => context.signal.aborted || performance.now() >= deadline);
     const vm = runtime.newContext();
     try {
@@ -54,15 +64,14 @@ export async function executeJavaScript(code: string, context: ExecContext): Pro
       );
       if (result.error) {
         result.error.dispose();
-        context.signal.throwIfAborted();
-        if (performance.now() >= deadline)
-          throw new NodeExecutionError('timeout', 'JavaScript exceeded its time limit.');
+        throwIfInterrupted();
         throw new NodeExecutionError(
           'sandbox-error',
           'JavaScript failed in the sandbox or returned a value that cannot be serialized as JSON.',
         );
       }
       return result.value.consume((value) => {
+        throwIfInterrupted();
         if (vm.typeof(value) !== 'string')
           throw new NodeExecutionError('sandbox-error', 'JavaScript must return a JSON value.');
         const output = vm.getString(value);

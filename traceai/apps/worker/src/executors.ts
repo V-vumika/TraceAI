@@ -7,6 +7,7 @@ import { executeJavaScript } from './javascript-executor';
 import type { StepCompletion } from './advance';
 
 type NodeOutput = Pick<Extract<NodeResult, { status: 'success' }>, 'output' | 'branch' | 'usage'>;
+type NodeExecutionContext = Omit<ExecContext, 'signal'> & { signal?: AbortSignal };
 const mock = new MockProvider();
 const openai = new OpenAIProvider();
 
@@ -20,8 +21,23 @@ function parseConfig<T>(
   return result.data;
 }
 
-export async function executeNode(context: ExecContext, apiKey?: string): Promise<StepCompletion> {
+export async function executeNode(
+  context: NodeExecutionContext,
+  apiKey?: string,
+): Promise<StepCompletion> {
   const start = performance.now();
+  const timeoutMs = context.settings.timeoutSeconds * 1000;
+  const deadline = start + timeoutMs;
+  const timeout = new AbortController();
+  const signal = context.signal
+    ? AbortSignal.any([context.signal, timeout.signal])
+    : timeout.signal;
+  const abortForTimeout = () => timeout.abort(new DOMException('Node timed out.', 'TimeoutError'));
+  const timer = setTimeout(abortForTimeout, timeoutMs);
+  const markTimeoutIfElapsed = () => {
+    // A result can arrive before the event loop gets to run the timer callback.
+    if (!signal.aborted && performance.now() >= deadline) abortForTimeout();
+  };
   const logs: string[] = [];
   const durationMs = () => Math.round(performance.now() - start);
   const log = (message: string) => {
@@ -29,12 +45,15 @@ export async function executeNode(context: ExecContext, apiKey?: string): Promis
     context.log(message);
   };
   try {
-    context.signal.throwIfAborted();
-    const result = await runNode({ ...context, log }, apiKey);
-    context.signal.throwIfAborted();
+    markTimeoutIfElapsed();
+    signal.throwIfAborted();
+    const result = await runNode({ ...context, signal, log }, apiKey, deadline);
+    markTimeoutIfElapsed();
+    signal.throwIfAborted();
     return { status: 'success', ...result, logs, durationMs: durationMs() };
   } catch (error) {
-    const failure = classifyExecutionError(error, context.signal);
+    markTimeoutIfElapsed();
+    const failure = classifyExecutionError(error, signal);
     return {
       status: 'error',
       error: {
@@ -47,10 +66,16 @@ export async function executeNode(context: ExecContext, apiKey?: string): Promis
       logs,
       durationMs: durationMs(),
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-async function runNode(context: ExecContext, apiKey: string | undefined): Promise<NodeOutput> {
+async function runNode(
+  context: ExecContext,
+  apiKey: string | undefined,
+  deadline: number,
+): Promise<NodeOutput> {
   switch (context.nodeType) {
     case 'llm': {
       const config = parseConfig(llmConfig, context);
@@ -100,7 +125,11 @@ async function runNode(context: ExecContext, apiKey: string | undefined): Promis
       return { output: await executeHttp(parseConfig(httpConfig, context), context) };
     case 'javascript':
       return {
-        output: await executeJavaScript(parseConfig(javascriptConfig, context).code, context),
+        output: await executeJavaScript(
+          parseConfig(javascriptConfig, context).code,
+          context,
+          deadline,
+        ),
       };
     default:
       throw new NodeExecutionError('invalid-config', 'This node type has no executor.');

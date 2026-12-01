@@ -526,7 +526,7 @@ interface LLMProvider {
 
 ### 7.5 Sandbox
 
-**JavaScript executor (task 61):** A fresh QuickJS WebAssembly runtime receives a JSON copy of `input` and a small `console.log`. It exposes no Node.js primitives. The worker limits guest memory to 64 MiB, synchronous execution to at most five seconds, and input, code, and output to 1 MiB each. The executor expects a synchronous JSON result. [QuickJS runtime documentation](https://github.com/justjake/quickjs-emscripten#runtime)
+**JavaScript executor (task 61):** A fresh QuickJS WebAssembly runtime receives a JSON copy of `input` and a small `console.log`. It exposes no Node.js primitives. The worker limits guest memory to 64 MiB and input, code, and output to 1 MiB each. The synchronous interrupt handler checks the attempt's abort signal and stops execution at the earlier of the node deadline or the five-second sandbox cap. The executor expects a synchronous JSON result. [QuickJS runtime documentation](https://github.com/justjake/quickjs-emscripten#runtime)
 
 **Planned JavaScript isolation (task 81):**
 - A new isolate per execution, with memory limit (default 64 MB) and timeout (default 5 s CPU / 10 s wall).

@@ -68,7 +68,7 @@
 - [x] **65.** Retryable vs non-retryable error classification
 - [x] **66.** Exponential backoff + jitter + Retry-After
 - [x] **67.** Attempt tracking and delayed re-enqueue
-- [ ] **68.** Per-node timeout via AbortSignal
+- [x] **68.** Per-node timeout via AbortSignal
 - [ ] **69.** lease_expires_at + extend every 20s
 - [ ] **70.** Scheduler with Redis leader election
 - [ ] **71.** Reconciler every 30s (lost jobs, expired leases, due delays, max duration)

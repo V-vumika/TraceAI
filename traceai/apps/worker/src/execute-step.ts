@@ -128,7 +128,6 @@ export async function executeClaimedStep(
       input,
       trigger: run.trigger,
       safeMode: false,
-      signal: AbortSignal.timeout(settings.data.timeoutSeconds * 1000),
       log: () => undefined,
     },
     apiKey,
