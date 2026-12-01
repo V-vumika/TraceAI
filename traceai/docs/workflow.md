@@ -323,6 +323,8 @@ Three layers:
 
 **Side-effect safety:** a crash *after* an external call but *before* the DB commit can cause a re-execution. Mitigation: side-effect nodes send an idempotency key (`runId:nodeId:iteration`) to APIs that support it (Stripe-style `Idempotency-Key` header, email providers), and expose an "idempotency key" field so users can pass it in custom HTTP calls. Documented as **at-least-once execution, exactly-once state**.
 
+**Scheduler leadership:** start the service with `pnpm --filter @traceai/scheduler start`. It uses `REDIS_URL` when set, or `REDIS_HOST` and `REDIS_PORT`. Each instance tries to acquire `leader:scheduler` and renews its 15-second lease every five seconds while it leads. An instance stops acting as leader when Redis cannot confirm renewal, its local deadline expires, or it shuts down. Shutdown tries to release the lease so a standby can acquire it. Task 71 adds the reconciliation work that runs under this lease.
+
 ### B8. Durable Waits
 
 **Delay node:**

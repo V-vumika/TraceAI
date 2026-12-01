@@ -1,0 +1,53 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { Redis } from 'ioredis';
+import { runLeaderElection } from './leader-election';
+
+async function main() {
+  const envPath = resolve(__dirname, '../../../.env');
+  if (existsSync(envPath)) process.loadEnvFile(envPath);
+
+  const options = {
+    lazyConnect: true,
+    connectTimeout: 3_000,
+    commandTimeout: 3_000,
+    enableOfflineQueue: false,
+    autoResendUnfulfilledCommands: false,
+    maxRetriesPerRequest: 0,
+  };
+  const redis = process.env.REDIS_URL
+    ? new Redis(process.env.REDIS_URL, options)
+    : new Redis({
+        ...options,
+        host: process.env.REDIS_HOST ?? '127.0.0.1',
+        port: Number(process.env.REDIS_PORT ?? 6379),
+      });
+
+  const shutdown = new AbortController();
+  const stop = () => shutdown.abort();
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  try {
+    // Redis retries the connection in the background after an initial failure.
+    await redis.connect().catch(() => undefined);
+    await runLeaderElection(redis, {
+      signal: shutdown.signal,
+      onLeadership: (signal) => {
+        console.info('Scheduler acquired leadership');
+        signal.addEventListener('abort', () => console.info('Scheduler gave up leadership'), {
+          once: true,
+        });
+      },
+      onError: () => console.warn('Scheduler could not confirm its Redis lease'),
+    });
+  } finally {
+    redis.disconnect();
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+  }
+}
+
+void main().catch((error: unknown) => {
+  console.error('Scheduler stopped', error);
+  process.exitCode = 1;
+});

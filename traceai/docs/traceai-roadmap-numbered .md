@@ -70,7 +70,7 @@
 - [x] **67.** Attempt tracking and delayed re-enqueue
 - [x] **68.** Per-node timeout via AbortSignal
 - [x] **69.** lease_expires_at + extend every 20s
-- [ ] **70.** Scheduler with Redis leader election
+- [x] **70.** Scheduler with Redis leader election
 - [ ] **71.** Reconciler every 30s (lost jobs, expired leases, due delays, max duration)
 - [ ] **72.** Durable Delay node
 - [ ] **73.** POST /runs/:id/cancel with Redis flag

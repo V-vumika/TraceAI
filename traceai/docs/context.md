@@ -123,7 +123,8 @@ The git root is `TraceAI/`. The project lives in `TraceAI/traceai/`. The CI file
 | `packages/nodes` | **Built.** Node definitions, config schemas, shared graph validator, expression hints |
 | `packages/engine` | **Started.** Types, step error helpers, graph compiler, expression resolver, and BullMQ dispatcher |
 | `apps/worker` | **Started.** Step claims, Redis graph cache, guarded run startup, and basic scheduling after step completion |
-| `apps/scheduler`, `apps/ingest` | Not created yet |
+| `apps/scheduler` | Runs Redis leader election. Start it with `pnpm --filter @traceai/scheduler start`. Reconciliation is next. |
+| `apps/ingest` | Not created yet |
 | `packages/llm` | **Started.** Shared TypeScript contract, a local mock provider, and OpenAI chat |
 | `clickhouse`, `telemetry`, `sandbox`, `crypto`, `shared` | Folders exist, no code yet |
 
@@ -231,7 +232,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | | 4. LLM providers and node executors | Adapter interface, mock provider, OpenAI chat, and five executors complete (tasks 58–61). |
 | | 5. Scheduling and end-to-end verification | Done (tasks 62–64). Table-driven and fast-check tests cover `advance()`. Both branches of a workflow passed the [local API-to-worker smoke check](./workflow.md#local-api-to-worker-smoke-check). |
 | **4** | 1. Retry classification, backoff, attempts, timeouts | Done (tasks 65–68). The worker aborts timed-out attempts and uses the retry budget to decide whether to schedule another attempt. |
-| **4** | 2. Step leases, scheduler, reconciler | Claims and lease renewal are complete (task 69). Scheduler and reconciliation are next. |
+| **4** | 2. Step leases, scheduler, reconciler | Step leases and Redis scheduler election are complete (tasks 69–70). Reconciliation is next. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -390,7 +391,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add the scheduler with Redis leader election** (task 70). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Add the 30-second reconciler** (task 71). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

@@ -440,6 +440,8 @@ A similar `run_metrics_1m` view (from `span_kind = 'run'`) powers run success ra
 | Scheduler leader election | `SET NX PX` lease | `leader:scheduler` |
 | Expression/graph cache | Hash with TTL | `graph:{versionId}` |
 
+**Scheduler election:** each acquisition uses `SET ... NX PX 15000` with a fresh token. Redis scripts compare the token before extending or deleting the lease. The scheduler provides an `AbortSignal` for the current term so future jobs can stop on lease loss or shutdown. Replicas share one Redis primary and database for election. [Redis single-instance lock pattern](https://redis.io/docs/latest/develop/clients/patterns/distributed-locks/#correct-implementation-with-a-single-instance)
+
 **Persistence:** AOF enabled (`appendfsync everysec`). Losing Redis data is survivable because the reconciler rebuilds queues from PostgreSQL state.
 
 ---
