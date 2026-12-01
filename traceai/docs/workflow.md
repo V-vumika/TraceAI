@@ -309,11 +309,13 @@ The planned tracing records each attempt in its own span with the `attempt` attr
 
 ### B7. Crash Recovery
 
+Each successful claim writes a unique `lease_id` and sets `lease_expires_at` to 60 seconds from the PostgreSQL clock. The worker renews the same lease every 20 seconds while the attempt is active. Input and completion writes require the matching unexpired lease. A retry or terminal transition clears it. If a renewal fails or the worker loses ownership, it aborts the executor and discards its result.
+
 Three layers:
 
 1. **BullMQ stalled-job detection:** each worker holds a lock on its active job and renews it periodically. If the worker dies, the lock expires and BullMQ moves the job back to waiting → another worker picks it up.
-2. **Claim check:** the new worker tries `UPDATE step SET status=running WHERE status IN (queued, running) AND lease_expires_at < now()`. Steps already `succeeded` are never re-run (the claim fails and the job is acked).
-3. **Reconciler (scheduler service, every 30 s):**
+2. **Claim check:** the worker claims a queued first attempt or a due retry. An expired `running` row stays in PostgreSQL until the reconciler resets it. A new lease ID keeps a previous owner from writing after the same attempt is claimed again.
+3. **Planned reconciler (scheduler service, every 30 s):**
    - finds steps `queued` for > 60 s with no BullMQ job → re-enqueues them
    - finds steps `running` with an expired `lease_expires_at` → resets them to `queued` and re-enqueues
    - finds `waiting` delay steps whose `resume_at` < now and that have no job → enqueues them

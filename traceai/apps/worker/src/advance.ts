@@ -28,9 +28,11 @@ export async function advance(
   job: StepJob,
   graph: CompiledGraph | undefined,
   result: StepCompletion,
+  leaseId?: string,
 ): Promise<StepDispatch[]> {
   const run = await lockRun(tx, job.runId);
   if (!run) return [];
+  const step = leaseId === undefined ? job : { ...job, leaseId };
 
   if (
     run.status === 'running' &&
@@ -42,7 +44,7 @@ export async function advance(
     if (delay !== undefined && nowMs + delay <= maxStepDispatchTimestamp) {
       const retryAt = new Date(nowMs + delay);
       const attempt = job.attempt + 1;
-      const scheduled = await transitionStep(tx, job, 'running', 'retrying', {
+      const scheduled = await transitionStep(tx, step, 'running', 'retrying', {
         attempt,
         retryAt,
         error: result.error,
@@ -54,12 +56,12 @@ export async function advance(
 
   const completed =
     result.status === 'success'
-      ? await transitionStep(tx, job, 'running', 'succeeded', {
+      ? await transitionStep(tx, step, 'running', 'succeeded', {
           output: result.output,
           branch: result.branch ?? null,
           ...(job.attempt > 1 && { error: null }),
         })
-      : await transitionStep(tx, job, 'running', 'failed', {
+      : await transitionStep(tx, step, 'running', 'failed', {
           error: result.error,
           branch: null,
           output: graph?.continueOnError.has(job.nodeId) ? { error: result.error } : undefined,

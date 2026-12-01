@@ -267,13 +267,19 @@ it.each(['succeeded', 'failed'] as const)(
           ? Response.json({ choices: [{ message: { role: 'assistant', content: 'Done' } }] })
           : new Response(null, { status: 503 }),
       );
-    const execute = vi.fn(async (...[step, data, graph]: Parameters<typeof executeClaimedStep>) => {
-      if (data.attempt === 2) {
-        // A completion from the previous attempt must not overwrite a newer running attempt.
-        expect(await db.transaction((tx) => advance(tx, first, graph, success))).toEqual([]);
-      }
-      return executeClaimedStep(step, data, graph, 'example-key');
-    });
+    const execute = vi.fn(
+      async (...[step, data, graph, signal]: Parameters<typeof executeClaimedStep>) => {
+        if (data.attempt === 2) {
+          // A completion from the previous attempt must not overwrite a newer running attempt.
+          expect(
+            await db.transaction((tx) =>
+              advance(tx, first, graph, success, step.leaseId ?? undefined),
+            ),
+          ).toEqual([]);
+        }
+        return executeClaimedStep(step, data, graph, signal, 'example-key');
+      },
+    );
     const worker = createStepWorker({ ...options, autorun: false }, redis, execute, dispatcher);
 
     try {
@@ -285,6 +291,8 @@ it.each(['succeeded', 'failed'] as const)(
         status: 'retrying',
         attempt: 2,
         finishedAt: null,
+        leaseId: null,
+        leaseExpiresAt: null,
         error: { code: 'provider-error', retryable: true, details: { status: 429 } },
       });
       expect(step?.retryAt?.getTime()).toBeGreaterThanOrEqual(started + 5000);
@@ -361,7 +369,7 @@ it('persists a timed-out node attempt and dispatches its retry', async () => {
     await processStepJob(
       first,
       redis,
-      (step, data, graph) => executeClaimedStep(step, data, graph, 'example-key'),
+      (step, data, graph, signal) => executeClaimedStep(step, data, graph, signal, 'example-key'),
       dispatcher,
     );
     expect(abort).toHaveBeenCalledExactlyOnceWith(

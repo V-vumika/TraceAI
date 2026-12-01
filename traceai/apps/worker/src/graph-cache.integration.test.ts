@@ -78,6 +78,7 @@ it('loads the pinned graph on a worker miss and serves the compiled maps on a hi
     expect.objectContaining({ status: 'running' }),
     job,
     expected,
+    expect.any(AbortSignal),
   );
   const ttl = await redis.ttl(key);
   expect(ttl).toBeGreaterThan(0);
@@ -110,6 +111,8 @@ it('rolls the claim back when the published graph cannot compile', async () => {
     expect(steps.find((step) => step.nodeId === 'retry')).toMatchObject({
       status: 'queued',
       startedAt: null,
+      leaseId: null,
+      leaseExpiresAt: null,
     });
   } finally {
     await db

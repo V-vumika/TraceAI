@@ -1,18 +1,21 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { lockRun, transitionRun } from '@traceai/db';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db, lockRun, renewStepLease, transitionRun } from '@traceai/db';
 import type { Redis } from 'ioredis';
 import { loadRunGraph } from './run-graph';
 import type { StepJob } from '@traceai/engine';
 import { claimStep, type ClaimedStep } from './claim';
 import { processStepJob } from './worker';
+import { advance, type StepCompletion } from './advance';
 
 vi.mock('@traceai/db', () => ({
   db: { transaction: (fn: (tx: object) => unknown) => fn({}) },
   lockRun: vi.fn(),
+  renewStepLease: vi.fn(),
   transitionRun: vi.fn(),
 }));
 vi.mock('./run-graph', () => ({ loadRunGraph: vi.fn() }));
 vi.mock('./claim', () => ({ claimStep: vi.fn() }));
+vi.mock('./advance', () => ({ advance: vi.fn() }));
 const job: StepJob = { runId: 'run', nodeId: 'step', iteration: 0, attempt: 1 };
 const claimed: ClaimedStep = {
   id: 'row',
@@ -21,6 +24,8 @@ const claimed: ClaimedStep = {
   iteration: job.iteration,
   attempt: job.attempt,
   retryAt: null,
+  leaseId: 'lease',
+  leaseExpiresAt: new Date(),
   status: 'running',
   branch: null,
   startedAt: new Date(),
@@ -34,11 +39,17 @@ const claimed: ClaimedStep = {
 const redis = {} as Redis;
 const dispatcher = { enqueue: vi.fn() };
 const loadGraph = vi.mocked(loadRunGraph);
+const success: StepCompletion = { status: 'success', output: 'done', logs: [], durationMs: 1 };
 
 describe('step job processor', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(lockRun).mockResolvedValue({ status: 'queued' });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('calls the handler with the returned row and waits for its outcome', async () => {
@@ -57,7 +68,7 @@ describe('step job processor', () => {
     await expect(processStepJob(job, redis, handler, dispatcher)).rejects.toBe(failure);
     expect(claimStep).toHaveBeenCalledWith(job, {});
     expect(transitionRun).toHaveBeenCalledExactlyOnceWith({}, job.runId, 'queued', 'running');
-    expect(handler).toHaveBeenCalledExactlyOnceWith(claimed, job, graph);
+    expect(handler).toHaveBeenCalledExactlyOnceWith(claimed, job, graph, expect.any(AbortSignal));
     expect(loadGraph).toHaveBeenCalledWith(redis, job.runId, {});
   });
 
@@ -88,6 +99,67 @@ describe('step job processor', () => {
     await expect(processStepJob(job, redis, handler, dispatcher)).rejects.toBe(failure);
     expect(handler).not.toHaveBeenCalled();
   });
+
+  it('renews every 20 seconds during execution and stops after saving the result', async () => {
+    vi.useFakeTimers();
+    vi.mocked(claimStep).mockResolvedValue(claimed);
+    vi.mocked(renewStepLease).mockResolvedValue(true);
+    vi.mocked(advance).mockResolvedValue([]);
+    let finish: (() => void) | undefined;
+    const handler = () =>
+      new Promise<StepCompletion>((resolve) => {
+        finish = () => resolve(success);
+      });
+    const pending = processStepJob(job, redis, handler, dispatcher);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(renewStepLease).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(20_001);
+    expect(renewStepLease).toHaveBeenCalledTimes(2);
+    expect(renewStepLease).toHaveBeenLastCalledWith(db, {
+      id: claimed.id,
+      attempt: 1,
+      leaseId: 'lease',
+    });
+    finish?.();
+    await pending;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(renewStepLease).toHaveBeenCalledTimes(2);
+    expect(advance).toHaveBeenCalledExactlyOnceWith({}, job, undefined, success, 'lease');
+  });
+
+  it.each([false, true])(
+    'abandons the result when renewal fails (database error: %s)',
+    async (dbError) => {
+      vi.useFakeTimers();
+      vi.mocked(claimStep).mockResolvedValue(claimed);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      if (dbError) vi.mocked(renewStepLease).mockRejectedValue(new Error('database unavailable'));
+      else vi.mocked(renewStepLease).mockResolvedValue(false);
+      const abort = vi.fn();
+      const pending = processStepJob(
+        job,
+        redis,
+        (_step, _job, _graph, signal) =>
+          new Promise<StepCompletion>((resolve) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                abort();
+                resolve(success);
+              },
+              { once: true },
+            );
+          }),
+        dispatcher,
+      );
+      await vi.advanceTimersByTimeAsync(20_000);
+      await pending;
+      expect(abort).toHaveBeenCalledTimes(1);
+      expect(advance).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(dbError ? 1 : 0);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 
   it.each(['succeeded', 'failed', 'cancelled', 'timed_out'])(
     'does not claim jobs from a %s run',

@@ -11,7 +11,8 @@ const dispatcher = new StepDispatcher({ connection });
 const worker = createStepWorker(
   { connection: { ...connection, maxRetriesPerRequest: null } },
   graphRedis,
-  (step, job, graph) => executeClaimedStep(step, job, graph, process.env.TRACEAI_OPENAI_API_KEY),
+  (step, job, graph, signal) =>
+    executeClaimedStep(step, job, graph, signal, process.env.TRACEAI_OPENAI_API_KEY),
   dispatcher,
 );
 

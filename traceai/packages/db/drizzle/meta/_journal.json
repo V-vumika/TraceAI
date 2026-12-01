@@ -57,6 +57,13 @@
       "when": 1796134859901,
       "tag": "0007_step_retry",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796137208689,
+      "tag": "0008_step_lease",
+      "breakpoints": true
     }
   ]
 }

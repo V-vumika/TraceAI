@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { Queue, QueueEvents } from 'bullmq';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   client,
   db,
+  renewStepLease,
   stepRuns,
   transitionRun,
   transitionStep,
@@ -78,7 +79,13 @@ describe('worker claims in PostgreSQL', () => {
     expect(await claimStep({ ...job('classify', 1), runId: randomUUID() })).toBeUndefined();
     expect(await claimStep(job('classify', 0))).toBeUndefined();
     const claimed = await claimStep(job('classify', 1));
-    expect(claimed).toMatchObject({ ...row, status: 'running', startedAt: expect.any(Date) });
+    expect(claimed).toMatchObject({
+      ...row,
+      status: 'running',
+      startedAt: expect.any(Date),
+      leaseId: expect.any(String),
+      leaseExpiresAt: expect.any(Date),
+    });
     expect(await claimStep(job('classify', 1))).toBeUndefined();
     expect(await db.query.stepRuns.findFirst({ where: eq(stepRuns.id, row.id) })).toEqual(claimed);
   });
@@ -86,6 +93,52 @@ describe('worker claims in PostgreSQL', () => {
   it('skips missing steps', async () => {
     expect(await claimStep(job('missing-node'))).toBeUndefined();
   });
+
+  it('extends only the live lease and fences the previous owner of the same attempt', async () => {
+    const data = job('leased');
+    await seedStep(data.nodeId);
+    const first = await claimStep(data);
+    if (!first?.leaseId || !first.leaseExpiresAt) throw new Error('Expected a lease on claim');
+    const original = { id: first.id, attempt: first.attempt, leaseId: first.leaseId };
+    const [shortened] = await db
+      .update(stepRuns)
+      .set({ leaseExpiresAt: sql`clock_timestamp() + interval '30 seconds'` })
+      .where(eq(stepRuns.id, first.id))
+      .returning();
+    expect(await renewStepLease(db, original)).toBe(true);
+    const extended = await db.query.stepRuns.findFirst({ where: eq(stepRuns.id, first.id) });
+    expect(extended?.leaseId).toBe(first.leaseId);
+    expect(extended?.leaseExpiresAt?.getTime()).toBeGreaterThan(
+      (shortened?.leaseExpiresAt?.getTime() ?? 0) + 20_000,
+    );
+
+    await db
+      .update(stepRuns)
+      .set({ leaseExpiresAt: new Date(0) })
+      .where(eq(stepRuns.id, first.id));
+    expect(await renewStepLease(db, original)).toBe(false);
+    expect(await transitionStep(db, first, 'running', 'succeeded')).toBeUndefined();
+
+    // Simulate a future reconciler handing the same attempt back to the queue.
+    await db
+      .update(stepRuns)
+      .set({ status: 'queued', leaseId: null, leaseExpiresAt: null })
+      .where(eq(stepRuns.id, first.id));
+    const second = await claimStep(data);
+    if (!second?.leaseId) throw new Error('Expected a new lease after re-claim');
+    expect(second.leaseId).not.toBe(first.leaseId);
+    expect(await renewStepLease(db, original)).toBe(false);
+    expect(await transitionStep(db, first, 'running', 'succeeded')).toBeUndefined();
+    expect(await transitionStep(db, data, 'running', 'succeeded')).toBeUndefined();
+    expect(await transitionStep(db, second, 'running', 'succeeded')).toMatchObject({
+      status: 'succeeded',
+      leaseId: null,
+      leaseExpiresAt: null,
+    });
+    expect(
+      await renewStepLease(db, { id: second.id, attempt: second.attempt, leaseId: second.leaseId }),
+    ).toBe(false);
+  }, 30000);
 
   it('claims only the matching retry attempt after its deadline', async () => {
     const step = await seedStep('scheduled-retry', 'retrying');
@@ -140,6 +193,7 @@ describe('worker claims in PostgreSQL', () => {
       expect.objectContaining({ id: row.id, status: 'running' }),
       job(row.nodeId),
       undefined,
+      expect.any(AbortSignal),
     );
   });
 
@@ -173,6 +227,7 @@ describe('worker claims in PostgreSQL', () => {
         expect.objectContaining({ id: row.id, status: 'running' }),
         data,
         undefined,
+        expect.any(AbortSignal),
       );
       expect(await queue.getCompletedCount()).toBe(2);
     } finally {

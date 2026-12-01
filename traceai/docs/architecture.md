@@ -251,6 +251,7 @@ step_runs(id uuid pk, run_id fk, node_id text, node_type text,
           input jsonb null,                                          -- resolved input snapshot
           output jsonb null, output_ref text null,                    -- S3 key if large
           error jsonb null,                                          -- {type, message, retryable, details}
+          lease_id uuid null,                                        -- unique to each claim
           lease_expires_at timestamptz null,                          -- worker lease
           resume_at timestamptz null,                                 -- for delays
           span_id char(16) null,
@@ -497,8 +498,8 @@ export type NodeResult<T> =
 ### 7.3 Concurrency & Correctness
 
 - **Per-run serialization:** Worker claims and `advance()` take `SELECT ... FOR UPDATE` on the run row before updating step rows. This prevents duplicate scheduling and prevents a claim from racing with run closure.
-- **Claiming:** `UPDATE step_runs SET status='running', lease_expires_at=now()+interval '60s' WHERE id=$1 AND status='queued' RETURNING *`. Zero rows means another worker owns it, or it's done.
-- **Leases:** workers extend `lease_expires_at` every 20 s for long steps; the reconciler treats an expired lease as a crashed worker.
+- **Claiming:** a status- and attempt-guarded update sets the row to `running`, gives it a fresh `lease_id`, and sets `lease_expires_at` 60 seconds ahead using the PostgreSQL clock.
+- **Leases:** workers extend matching unexpired leases every 20 seconds. The same ownership check protects input and completion writes. Reclaiming expired leases is planned in task 71.
 - **Job IDs:** `runId:nodeId:iteration:attempt` — BullMQ deduplicates identical job IDs, so a double-enqueue is harmless.
 - **Retry claims:** PostgreSQL checks the attempt number on claims and completions. A retry also needs a due `retry_at` value before the worker can claim it.
 - **Outbox-style enqueue:** state is committed first, then jobs are enqueued; the reconciler covers the gap if the process dies in between.

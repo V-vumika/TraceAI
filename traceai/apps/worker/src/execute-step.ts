@@ -1,4 +1,11 @@
-import { db, stepRuns, workflowRuns, workflows, workflowVersions } from '@traceai/db';
+import {
+  db,
+  ownsStepLease,
+  stepRuns,
+  workflowRuns,
+  workflows,
+  workflowVersions,
+} from '@traceai/db';
 import {
   ExpressionResolutionError,
   isSelectedEdge,
@@ -19,8 +26,10 @@ export async function executeClaimedStep(
   step: ClaimedStep,
   job: StepJob,
   graph: CompiledGraph | undefined,
+  signal: AbortSignal,
   apiKey?: string,
 ): Promise<StepCompletion | undefined> {
+  if (!step.leaseId || signal.aborted) return;
   if (!graph) return invalidStep(job.nodeId, 'The run has no pinned workflow version.');
   const [run] = await db
     .select({
@@ -85,6 +94,7 @@ export async function executeClaimedStep(
         eq(stepRuns.id, step.id),
         eq(stepRuns.status, 'running'),
         eq(stepRuns.attempt, job.attempt),
+        ownsStepLease(step.leaseId),
       ),
     )
     .returning({ id: stepRuns.id });
@@ -128,6 +138,7 @@ export async function executeClaimedStep(
       input,
       trigger: run.trigger,
       safeMode: false,
+      signal,
       log: () => undefined,
     },
     apiKey,

@@ -158,7 +158,7 @@ Observability data (spans) lives in **ClickHouse** because it is append-only and
 In one transaction: insert the run, insert a `step_runs` row for every node (`pending`), mark the trigger step `succeeded`, mark nodes whose dependencies are satisfied as `queued`. After `COMMIT`, enqueue BullMQ jobs with `jobId = runId:nodeId:iteration:attempt`. Return `202 { runId }`.
 
 ### Step execution (worker)
-1. Claim: `UPDATE step_runs SET status='running', lease_expires_at=now()+60s WHERE id=$1 AND status='queued' RETURNING *`. Zero rows means someone else owns it.
+1. Claim the matching queued step or due retry and give it a 60-second lease. Renew it every 20 seconds while the attempt is active.
 2. Load the compiled graph (Redis cache) and upstream outputs. Resolve `{{ }}` expressions into an input snapshot.
 3. Run the executor with a fresh `AbortSignal` deadline based on the node's `timeoutSeconds`. A timeout is a retryable step error.
 4. Save the result or scheduled retry in `advance()` and commit. Then publish the resulting jobs.
@@ -231,6 +231,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | | 4. LLM providers and node executors | Adapter interface, mock provider, OpenAI chat, and five executors complete (tasks 58–61). |
 | | 5. Scheduling and end-to-end verification | Done (tasks 62–64). Table-driven and fast-check tests cover `advance()`. Both branches of a workflow passed the [local API-to-worker smoke check](./workflow.md#local-api-to-worker-smoke-check). |
 | **4** | 1. Retry classification, backoff, attempts, timeouts | Done (tasks 65–68). The worker aborts timed-out attempts and uses the retry budget to decide whether to schedule another attempt. |
+| **4** | 2. Step leases, scheduler, reconciler | Claims and lease renewal are complete (task 69). Scheduler and reconciliation are next. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -280,7 +281,7 @@ The worker locks the run before claiming a step by run, node, and iteration. It 
 The worker saves the step input, resolves templates, and executes LLM, Condition, HTTP, Merge, or JavaScript from the pinned workflow version. The result goes to `advance()`, which updates child and run status. An unhandled failure closes the run and cancels outstanding work outside the running steps. A tolerated failure passes `{ error }` downstream. The worker publishes new jobs after commit. The API completes trigger-only runs at creation. See the [worker execution flow](./workflow.md#b4-step-execution-flow-worker).
 
 ### Packages
-- **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at` to `step_runs`. Seed the demo with `pnpm --filter @traceai/db seed`.
+- **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Seed the demo with `pnpm --filter @traceai/db seed`.
 - **Run and step transitions:** `transitionRun` and `transitionStep` update a row only if its current status matches the expected status. A successful update returns the row with its new status and timestamps. Stale updates return `undefined`. Invalid transition pairs throw before writing.
 - **`@traceai/nodes`** (source-only, web uses `transpilePackages`): `NodeDefinition` type, 7 node definitions (`manual-trigger`, `llm`, `condition`, `merge`, `delay`, `http`, `javascript`) with Zod config schemas, `commonSettingsSchema`, expression variable and function lists, and the **shared graph validator**.
 - **`@traceai/engine`:** `NodeResult`, `ExecContext`, `StepError` types and `createStepError` / `describeStepError` helpers.
@@ -389,7 +390,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add and renew step leases** (task 69). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Add the scheduler with Redis leader election** (task 70). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

@@ -92,6 +92,8 @@ import {
   iteration: integer("iteration").notNull().default(0),
   attempt: integer("attempt").notNull().default(1),
   retryAt: timestamp("retry_at", { withTimezone: true }),
+  leaseId: uuid("lease_id"),
+  leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
   status: text("status").notNull(),
   branch: text("branch"),
   input: jsonb("input"),

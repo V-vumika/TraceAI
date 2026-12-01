@@ -1,4 +1,4 @@
-import { and, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { db } from './client';
 import { stepRuns, workflowRuns } from './schema';
 
@@ -27,7 +27,10 @@ const stepTransitions = {
 type RunStatus = keyof typeof runTransitions;
 type StepStatus = keyof typeof stepTransitions;
 type UpdateConnection = Pick<typeof db, 'update'>;
-type StepKey = Pick<typeof stepRuns.$inferSelect, 'runId' | 'nodeId' | 'iteration' | 'attempt'>;
+type StepKey = Pick<typeof stepRuns.$inferSelect, 'runId' | 'nodeId' | 'iteration' | 'attempt'> & {
+  leaseId?: string | null;
+};
+const stepLeaseExpiry = sql`clock_timestamp() + interval '60 seconds'`;
 export type RunTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export async function lockRun(tx: RunTransaction, runId: string) {
@@ -49,6 +52,29 @@ export async function cancelRemainingSteps(tx: RunTransaction, runId: string) {
         inArray(stepRuns.status, ['pending', 'queued', 'retrying', 'waiting']),
       ),
     );
+}
+
+export function ownsStepLease(leaseId: string) {
+  return and(eq(stepRuns.leaseId, leaseId), gt(stepRuns.leaseExpiresAt, sql`clock_timestamp()`));
+}
+
+export async function renewStepLease(
+  connection: UpdateConnection,
+  { id, attempt, leaseId }: { id: string; attempt: number; leaseId: string },
+): Promise<boolean> {
+  const [renewed] = await connection
+    .update(stepRuns)
+    .set({ leaseExpiresAt: stepLeaseExpiry })
+    .where(
+      and(
+        eq(stepRuns.id, id),
+        eq(stepRuns.attempt, attempt),
+        eq(stepRuns.status, 'running'),
+        ownsStepLease(leaseId),
+      ),
+    )
+    .returning({ id: stepRuns.id });
+  return Boolean(renewed);
 }
 
 function checkTransition(allowed: readonly string[] | undefined, from: string, to: string) {
@@ -108,6 +134,8 @@ export async function transitionStep(
       branch,
       attempt,
       retryAt: from === 'retrying' ? null : retryAt,
+      leaseId: to === 'running' ? sql`gen_random_uuid()` : null,
+      leaseExpiresAt: to === 'running' ? stepLeaseExpiry : null,
       startedAt: to === 'running' ? sql`now()` : undefined,
       finishedAt: stepTransitions[to].length === 0 ? sql`now()` : undefined,
     })
@@ -118,6 +146,12 @@ export async function transitionStep(
         eq(stepRuns.iteration, key.iteration),
         eq(stepRuns.status, from),
         eq(stepRuns.attempt, key.attempt),
+        // Unleased running rows can still exist during the additive migration.
+        from === 'running'
+          ? key.leaseId
+            ? ownsStepLease(key.leaseId)
+            : isNull(stepRuns.leaseId)
+          : undefined,
         from === 'retrying' && to === 'running' ? lte(stepRuns.retryAt, new Date()) : undefined,
       ),
     )
