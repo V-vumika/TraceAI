@@ -50,4 +50,31 @@ describe('step dispatch', () => {
     expect(queue.addBulk).toHaveBeenCalledTimes(2);
     await dispatcher.close();
   });
+
+  it('publishes a retry with a distinct ID and the remaining time before its saved deadline', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    const dispatcher = new StepDispatcher({ connection: {} });
+    queue.addBulk.mockReset().mockResolvedValue([]);
+    try {
+      const next = { ...job, attempt: 2 };
+      const retryAt = new Date(5_000);
+      await dispatcher.enqueue([{ ...next, retryAt }]);
+      expect(queue.addBulk).toHaveBeenLastCalledWith([
+        {
+          name: 'step',
+          data: next,
+          opts: { jobId: stepJobId(next), timestamp: 1_000, delay: 4_000 },
+        },
+      ]);
+
+      now.mockReturnValue(6_000);
+      await dispatcher.enqueue([{ ...next, retryAt }]);
+      expect(queue.addBulk).toHaveBeenLastCalledWith([
+        { name: 'step', data: next, opts: { jobId: stepJobId(next), timestamp: 6_000, delay: 0 } },
+      ]);
+    } finally {
+      now.mockRestore();
+      await dispatcher.close();
+    }
+  });
 });

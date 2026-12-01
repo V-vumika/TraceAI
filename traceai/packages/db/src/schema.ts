@@ -90,6 +90,8 @@ import {
   .references(() => workflowRuns.id),
   nodeId: text("node_id").notNull(),
   iteration: integer("iteration").notNull().default(0),
+  attempt: integer("attempt").notNull().default(1),
+  retryAt: timestamp("retry_at", { withTimezone: true }),
   status: text("status").notNull(),
   branch: text("branch"),
   input: jsonb("input"),

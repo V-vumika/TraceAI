@@ -7,5 +7,5 @@ export async function claimStep(
   job: StepJob,
   connection: Pick<typeof db, 'update'> = db,
 ): Promise<ClaimedStep | undefined> {
-  return transitionStep(connection, job, 'queued', 'running');
+  return transitionStep(connection, job, job.attempt === 1 ? 'queued' : 'retrying', 'running');
 }

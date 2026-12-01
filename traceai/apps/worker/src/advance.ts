@@ -8,13 +8,18 @@ import {
   type RunTransaction,
 } from '@traceai/db';
 import {
+  calculateRetryDelayMs,
+  maxStepDispatchTimestamp,
   nextPendingStatus,
   type CompiledGraph,
   type NodeResult,
+  type StepDispatch,
   type StepJob,
 } from '@traceai/engine';
 
-export type StepCompletion = Extract<NodeResult, { status: 'success' | 'error' }>;
+export type StepCompletion =
+  | Extract<NodeResult, { status: 'success' }>
+  | (Extract<NodeResult, { status: 'error' }> & { maxRetries?: number });
 type StepState = Pick<typeof stepRuns.$inferSelect, 'nodeId' | 'iteration' | 'status' | 'branch'>;
 const terminalStepStatuses = new Set(['succeeded', 'failed', 'skipped', 'cancelled']);
 
@@ -23,15 +28,36 @@ export async function advance(
   job: StepJob,
   graph: CompiledGraph | undefined,
   result: StepCompletion,
-): Promise<StepJob[]> {
+): Promise<StepDispatch[]> {
   const run = await lockRun(tx, job.runId);
   if (!run) return [];
+
+  if (
+    run.status === 'running' &&
+    result.status === 'error' &&
+    job.attempt <= (result.maxRetries ?? 0)
+  ) {
+    const nowMs = Date.now();
+    const delay = calculateRetryDelayMs(result.error, job.attempt, { nowMs });
+    if (delay !== undefined && nowMs + delay <= maxStepDispatchTimestamp) {
+      const retryAt = new Date(nowMs + delay);
+      const attempt = job.attempt + 1;
+      const scheduled = await transitionStep(tx, job, 'running', 'retrying', {
+        attempt,
+        retryAt,
+        error: result.error,
+        branch: null,
+      });
+      return scheduled ? [{ ...job, attempt, retryAt }] : [];
+    }
+  }
 
   const completed =
     result.status === 'success'
       ? await transitionStep(tx, job, 'running', 'succeeded', {
           output: result.output,
           branch: result.branch ?? null,
+          ...(job.attempt > 1 && { error: null }),
         })
       : await transitionStep(tx, job, 'running', 'failed', {
           error: result.error,

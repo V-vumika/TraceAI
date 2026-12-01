@@ -155,7 +155,7 @@ stateDiagram-v2
     queued --> running: worker claims job
     running --> succeeded: executor returned output
     running --> retrying: retryable error, attempts left
-    retrying --> queued: backoff delay elapsed
+    retrying --> running: worker claims the due retry
     running --> failed: non-retryable error or attempts exhausted
     running --> waiting: delay / approval node
     waiting --> succeeded: wait resolved (time elapsed / approved)
@@ -222,7 +222,7 @@ sequenceDiagram
     participant PS as Redis Pub/Sub
 
     Q->>W: Job {runId, nodeId, iteration, attempt}
-    W->>PG: Lock run and claim queued step if the run is queued or running
+    W->>PG: Lock active run and claim the matching queued step or due retry
     alt step unavailable or run is inactive
         W->>Q: ack job, do nothing
     else claimed
@@ -234,8 +234,8 @@ sequenceDiagram
         W->>X: execute(input, config, ctx) with timeout
         X-->>W: output | error
         W->>OT: End span (+ child spans for LLM/HTTP)
-        W->>PG: Lock run, save step result, and queue eligible children in one transaction (B5)
-        W->>Q: Enqueue newly ready steps
+        W->>PG: Lock run and save the result with any child or retry scheduling (B5 and B6)
+        W->>Q: Publish jobs after commit
         W->>PS: Publish step/run status events (live UI)
     end
 ```
@@ -284,24 +284,26 @@ The worker records `StepError.retryable` when a step fails. Node timeouts, tempo
 
 `calculateRetryDelayMs` in `packages/engine/src/retry.ts` uses a 1,000 ms base for the first failure and doubles it after each subsequent failure, up to 30,000 ms. It picks a delay at random from the upper half of that range so retries remain spread out at the cap. For retryable HTTP and provider errors, a valid `Retry-After` value in seconds or as an HTTP date sets a minimum wait and can exceed the local cap. Invalid, out-of-range, or past values leave the local delay in effect. [HTTP date formats](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7) · [Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
 
-Task 67 adds attempt tracking and delayed job scheduling. Until then, the worker saves the error and follows the failure rules in B5.
+The `step_runs` row starts at attempt `1`. `maxRetries` counts additional attempts. On a retryable failure with attempts left, the worker saves the next attempt, `retry_at`, and the error in PostgreSQL, then publishes a delayed BullMQ job after commit. The worker checks the attempt number and due time before claiming the retry. Children stay pending where this step is still a required dependency. A successful retry clears the previous error. If publishing fails, the saved retry remains in PostgreSQL for the planned reconciler in B7.
+
+If a requested retry time exceeds BullMQ's timestamp range, the worker applies the final failure rules in B5.
 
 ```text
 on executor error:
     classify error:
         retryable     = transient network errors, timeouts, HTTP 408/425/429/5xx, provider overload
         non-retryable = validation errors, HTTP 4xx (except above), auth errors, sandbox errors, cancellations
-    if retryable and attempt <= node.settings.maxRetries:
+    if run is running and retryable and attempt <= node.settings.maxRetries:
         delay = calculateRetryDelayMs(error, attempt)
-        UPDATE step SET status=retrying, attempt=attempt+1, last_error=...
-        enqueue job with delay (jobId uses the new attempt number)
-        retrying → queued when the job becomes active
+        UPDATE matching running attempt SET status=retrying, attempt=attempt+1, retry_at=now+delay, error=...
+        COMMIT, then enqueue the new attempt with the time remaining until retry_at
+        retrying → running when the matching job is due and claimed
     else:
         UPDATE step SET status=failed, error=...
         advance(run)
 ```
 
-Every attempt is recorded as its own span (`attempt` attribute), so the trace shows all retries.
+The planned tracing records each attempt in its own span with the `attempt` attribute.
 
 ### B7. Crash Recovery
 

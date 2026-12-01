@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, lte, sql } from 'drizzle-orm';
 import type { db } from './client';
 import { stepRuns, workflowRuns } from './schema';
 
@@ -16,7 +16,7 @@ const stepTransitions = {
   pending: ['queued', 'skipped', 'cancelled'],
   queued: ['running', 'cancelled'],
   running: ['succeeded', 'failed', 'retrying', 'waiting', 'cancelled'],
-  retrying: ['queued', 'cancelled'],
+  retrying: ['running', 'cancelled'],
   waiting: ['succeeded', 'failed', 'cancelled'],
   succeeded: [],
   failed: [],
@@ -27,7 +27,7 @@ const stepTransitions = {
 type RunStatus = keyof typeof runTransitions;
 type StepStatus = keyof typeof stepTransitions;
 type UpdateConnection = Pick<typeof db, 'update'>;
-type StepKey = Pick<typeof stepRuns.$inferSelect, 'runId' | 'nodeId' | 'iteration'>;
+type StepKey = Pick<typeof stepRuns.$inferSelect, 'runId' | 'nodeId' | 'iteration' | 'attempt'>;
 export type RunTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export async function lockRun(tx: RunTransaction, runId: string) {
@@ -42,7 +42,7 @@ export async function lockRun(tx: RunTransaction, runId: string) {
 export async function cancelRemainingSteps(tx: RunTransaction, runId: string) {
   await tx
     .update(stepRuns)
-    .set({ status: 'cancelled', finishedAt: sql`now()` })
+    .set({ status: 'cancelled', finishedAt: sql`now()`, retryAt: null })
     .where(
       and(
         eq(stepRuns.runId, runId),
@@ -86,7 +86,16 @@ export async function transitionStep(
     output,
     error,
     branch,
-  }: { input?: unknown; output?: unknown; error?: unknown; branch?: string | null } = {},
+    attempt,
+    retryAt,
+  }: {
+    input?: unknown;
+    output?: unknown;
+    error?: unknown;
+    branch?: string | null;
+    attempt?: number;
+    retryAt?: Date;
+  } = {},
 ) {
   checkTransition(stepTransitions[from], from, to);
   const [row] = await connection
@@ -97,6 +106,8 @@ export async function transitionStep(
       output,
       error,
       branch,
+      attempt,
+      retryAt: from === 'retrying' ? null : retryAt,
       startedAt: to === 'running' ? sql`now()` : undefined,
       finishedAt: stepTransitions[to].length === 0 ? sql`now()` : undefined,
     })
@@ -106,6 +117,8 @@ export async function transitionStep(
         eq(stepRuns.nodeId, key.nodeId),
         eq(stepRuns.iteration, key.iteration),
         eq(stepRuns.status, from),
+        eq(stepRuns.attempt, key.attempt),
+        from === 'retrying' && to === 'running' ? lte(stepRuns.retryAt, new Date()) : undefined,
       ),
     )
     .returning();

@@ -87,6 +87,25 @@ describe('worker claims in PostgreSQL', () => {
     expect(await claimStep(job('missing-node'))).toBeUndefined();
   });
 
+  it('claims only the matching retry attempt after its deadline', async () => {
+    const step = await seedStep('scheduled-retry', 'retrying');
+    const retry = { ...job(step.nodeId), attempt: 2 };
+    await db
+      .update(stepRuns)
+      .set({ attempt: 2, retryAt: new Date(Date.now() + 60_000) })
+      .where(eq(stepRuns.id, step.id));
+    expect(await claimStep(job(step.nodeId))).toBeUndefined();
+    expect(await claimStep(retry)).toBeUndefined();
+
+    await db
+      .update(stepRuns)
+      .set({ retryAt: new Date(0) })
+      .where(eq(stepRuns.id, step.id));
+    expect(await claimStep({ ...retry, attempt: 3 })).toBeUndefined();
+    expect(await claimStep(retry)).toMatchObject({ attempt: 2, status: 'running', retryAt: null });
+    expect(await claimStep(retry)).toBeUndefined();
+  }, 30000);
+
   it.each([
     'pending',
     'running',

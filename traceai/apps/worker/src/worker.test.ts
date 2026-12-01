@@ -19,6 +19,8 @@ const claimed: ClaimedStep = {
   runId: job.runId,
   nodeId: job.nodeId,
   iteration: job.iteration,
+  attempt: job.attempt,
+  retryAt: null,
   status: 'running',
   branch: null,
   startedAt: new Date(),

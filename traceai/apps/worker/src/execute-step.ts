@@ -80,7 +80,13 @@ export async function executeClaimedStep(
   const [saved] = await db
     .update(stepRuns)
     .set({ input })
-    .where(and(eq(stepRuns.id, step.id), eq(stepRuns.status, 'running')))
+    .where(
+      and(
+        eq(stepRuns.id, step.id),
+        eq(stepRuns.status, 'running'),
+        eq(stepRuns.attempt, job.attempt),
+      ),
+    )
     .returning({ id: stepRuns.id });
   if (!saved) return;
 
@@ -108,7 +114,7 @@ export async function executeClaimedStep(
     };
   }
 
-  return executeNode(
+  const result = await executeNode(
     {
       runId: job.runId,
       workflowId: run.workflowId,
@@ -127,6 +133,7 @@ export async function executeClaimedStep(
     },
     apiKey,
   );
+  return result.status === 'error' ? { ...result, maxRetries: settings.data.maxRetries } : result;
 }
 
 function selectInput(

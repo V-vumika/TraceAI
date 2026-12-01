@@ -246,7 +246,8 @@ step_runs(id uuid pk, run_id fk, node_id text, node_type text,
           iteration int default 0,                                    -- loop iteration
           status text,      -- pending|queued|running|retrying|waiting|succeeded|failed|skipped|cancelled
           branch text null,                                          -- selected outgoing handle on success
-          attempt int default 0,
+          attempt int default 1,    -- current or scheduled attempt, one-based
+          retry_at timestamptz null,
           input jsonb null,                                          -- resolved input snapshot
           output jsonb null, output_ref text null,                    -- S3 key if large
           error jsonb null,                                          -- {type, message, retryable, details}
@@ -488,7 +489,7 @@ export type NodeResult<T> =
 | `expression` | Safe template resolver for `{{ }}` (JSONPath-like access + a small whitelisted function set: `json`, `upper`, `lower`, `length`, `default`, `now`); **no `eval`** |
 | `state-machine` (`packages/db`) | Defines allowed run and step transitions and persists each with one status-guarded `UPDATE ... RETURNING`. The helpers accept the database connection or an existing transaction. |
 | `advance` (`apps/worker`) | Locks the run row, saves the step result and branch, and updates child and run status. Returns jobs to dispatch after commit. See `workflow.md` B5. |
-| `retry` | Calculates capped exponential backoff with jitter and uses `Retry-After` metadata from retryable HTTP and provider failures. The worker and provider adapters classify the errors. Delayed scheduling is planned. See `workflow.md` B6. |
+| `retry` | Calculates capped exponential backoff and honors `Retry-After`. The worker saves the next attempt and due time in PostgreSQL before publishing a delayed BullMQ job. See `workflow.md` B6. |
 | `dispatcher` | Enqueues ready steps after commit; applies workspace concurrency and provider rate limits |
 | `reconciler` | Repairs drift between PostgreSQL state and the queue (called by the scheduler) |
 | `payloads` | Offloads outputs > 256 KB to S3; transparent load on read |
@@ -499,6 +500,7 @@ export type NodeResult<T> =
 - **Claiming:** `UPDATE step_runs SET status='running', lease_expires_at=now()+interval '60s' WHERE id=$1 AND status='queued' RETURNING *`. Zero rows means another worker owns it, or it's done.
 - **Leases:** workers extend `lease_expires_at` every 20 s for long steps; the reconciler treats an expired lease as a crashed worker.
 - **Job IDs:** `runId:nodeId:iteration:attempt` — BullMQ deduplicates identical job IDs, so a double-enqueue is harmless.
+- **Retry claims:** PostgreSQL checks the attempt number on claims and completions. A retry also needs a due `retry_at` value before the worker can claim it.
 - **Outbox-style enqueue:** state is committed first, then jobs are enqueued; the reconciler covers the gap if the process dies in between.
 - **Worker concurrency:** each worker process runs N concurrent jobs (default 20; I/O-bound LLM calls); CPU-heavy code nodes run in isolates with their own limits.
 

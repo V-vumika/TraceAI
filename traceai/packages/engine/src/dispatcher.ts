@@ -9,6 +9,11 @@ export type StepJob = {
   attempt: number;
 };
 
+export type StepDispatch = StepJob & { retryAt?: Date };
+
+// BullMQ uses 12 low bits of a Redis sorted-set score to order jobs due at the same time.
+export const maxStepDispatchTimestamp = Math.floor(Number.MAX_SAFE_INTEGER / 4096) - 1;
+
 export function stepJobId({ runId, nodeId, iteration, attempt }: StepJob): string {
   // BullMQ reserves colons in custom IDs. Encode the complete logical key.
   return encodeURIComponent([runId, nodeId, iteration, attempt].join(':'));
@@ -30,12 +35,16 @@ export class StepDispatcher {
     return this.queue;
   }
 
-  async enqueue(steps: StepJob[]): Promise<void> {
+  async enqueue(steps: StepDispatch[]): Promise<void> {
     if (steps.length === 0) return;
-    const jobs = steps.map((data) => ({
+    const timestamp = Date.now();
+    const jobs = steps.map(({ retryAt, ...data }) => ({
       name: 'step',
       data,
-      opts: { jobId: stepJobId(data) },
+      opts: {
+        jobId: stepJobId(data),
+        ...(retryAt && { timestamp, delay: Math.max(0, retryAt.getTime() - timestamp) }),
+      },
     }));
 
     // Retry an uncertain write once with identical IDs. Redis may already

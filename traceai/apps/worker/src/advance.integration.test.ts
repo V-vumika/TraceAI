@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Queue } from 'bullmq';
+import { Queue, QueueEvents } from 'bullmq';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import {
@@ -22,13 +22,14 @@ import {
 import { advance, type StepCompletion } from './advance';
 import { executeClaimedStep } from './execute-step';
 import { createGraphRedis } from './graph-cache';
-import { processStepJob } from './worker';
+import { createStepWorker, processStepJob } from './worker';
 
 const workspaceId = randomUUID();
 const workflowId = randomUUID();
 const versionId = randomUUID();
 const routingVersionId = randomUUID();
 const executionVersionId = randomUUID();
+const retryVersionId = randomUUID();
 const runIds: string[] = [];
 const redis = createGraphRedis(process.env);
 const definition = {
@@ -89,6 +90,25 @@ beforeAll(async () => {
       .insert(workflows)
       .values({ id: workflowId, workspaceId, name: 'Advance test', definition });
     await tx.insert(workflowVersions).values({ id: versionId, workflowId, version: 1, definition });
+    await tx.insert(workflowVersions).values({
+      id: retryVersionId,
+      workflowId,
+      version: 4,
+      definition: {
+        nodes: [
+          { id: 'start', data: { nodeType: 'manual-trigger' } },
+          {
+            id: 'chat',
+            data: {
+              nodeType: 'llm',
+              config: { provider: 'openai', model: 'example', prompt: 'Hello' },
+              settings: { maxRetries: 1 },
+            },
+          },
+        ],
+        edges: [{ id: 'start-chat', source: 'start', target: 'chat' }],
+      },
+    });
   });
 }, 60000);
 
@@ -187,13 +207,131 @@ afterAll(async () => {
       await tx.delete(workspaces).where(eq(workspaces.id, workspaceId));
     });
     await redis
-      .del(`graph:${versionId}`, `graph:${routingVersionId}`, `graph:${executionVersionId}`)
+      .del(
+        `graph:${versionId}`,
+        `graph:${routingVersionId}`,
+        `graph:${executionVersionId}`,
+        `graph:${retryVersionId}`,
+      )
       .catch(() => undefined);
   } finally {
     redis.disconnect();
     await client.end();
   }
 }, 60000);
+
+it.each(['succeeded', 'failed'] as const)(
+  'executes the delayed retry once and leaves the step %s',
+  async (expectedStatus) => {
+    const runId = randomUUID();
+    await db.transaction(async (tx) => {
+      await tx.insert(workflowRuns).values({
+        id: runId,
+        workflowId,
+        workflowVersionId: retryVersionId,
+        status: 'queued',
+        input: {},
+      });
+      await tx.insert(stepRuns).values([
+        { runId, nodeId: 'start', status: 'succeeded', output: {} },
+        { runId, nodeId: 'chat', status: 'queued' },
+      ]);
+    });
+    runIds.push(runId);
+
+    const options = {
+      prefix: `retry-test-${randomUUID()}`,
+      connection: {
+        ...stepRedisConnection(process.env),
+        maxRetriesPerRequest: null,
+        connectTimeout: 3000,
+        retryStrategy: () => null,
+      },
+    };
+    const dispatcher = new StepDispatcher(options);
+    const queue = new Queue<StepJob>(stepQueueName, options);
+    const events = new QueueEvents(stepQueueName, options);
+    const first = job(runId, 'chat');
+    const next = { ...first, attempt: 2 };
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('Unexpected provider request'))
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '5' } }))
+      .mockResolvedValueOnce(
+        expectedStatus === 'succeeded'
+          ? Response.json({ choices: [{ message: { role: 'assistant', content: 'Done' } }] })
+          : new Response(null, { status: 503 }),
+      );
+    const execute = vi.fn(async (...[step, data, graph]: Parameters<typeof executeClaimedStep>) => {
+      if (data.attempt === 2) {
+        // A completion from the previous attempt must not overwrite a newer running attempt.
+        expect(await db.transaction((tx) => advance(tx, first, graph, success))).toEqual([]);
+      }
+      return executeClaimedStep(step, data, graph, 'example-key');
+    });
+    const worker = createStepWorker({ ...options, autorun: false }, redis, execute, dispatcher);
+
+    try {
+      await events.waitUntilReady();
+      const started = Date.now();
+      await processStepJob(first, redis, execute, dispatcher);
+      const step = (await readSteps(runId)).find(({ nodeId }) => nodeId === 'chat');
+      expect(step).toMatchObject({
+        status: 'retrying',
+        attempt: 2,
+        finishedAt: null,
+        error: { code: 'provider-error', retryable: true, details: { status: 429 } },
+      });
+      expect(step?.retryAt?.getTime()).toBeGreaterThanOrEqual(started + 5000);
+      expect(
+        await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }),
+      ).toMatchObject({ status: 'running' });
+
+      const queued = await queue.getJob(stepJobId(next));
+      if (!queued || !step?.retryAt) throw new Error('Expected a saved and queued retry');
+      expect(queued.data).toEqual(next);
+      expect(queued.timestamp + queued.delay).toBe(step.retryAt.getTime());
+      expect(await queued.getState()).toBe('delayed');
+      await processStepJob(first, redis, execute, dispatcher);
+      expect(execute).toHaveBeenCalledTimes(1);
+
+      const running = worker.run();
+      try {
+        await queued.waitUntilFinished(events, 30000);
+        expect((await queue.getJob(stepJobId(next)))?.processedOn).toBeGreaterThanOrEqual(
+          step.retryAt.getTime(),
+        );
+      } finally {
+        await worker.close();
+        await running;
+      }
+
+      expect(execute.mock.calls.map(([, data]) => data.attempt)).toEqual([1, 2]);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(await queue.getJob(stepJobId({ ...next, attempt: 3 }))).toBeUndefined();
+      expect((await readSteps(runId)).find(({ nodeId }) => nodeId === 'chat')).toMatchObject({
+        status: expectedStatus,
+        attempt: 2,
+        retryAt: null,
+        finishedAt: expect.any(Date),
+        ...(expectedStatus === 'succeeded'
+          ? { output: 'Done', error: null }
+          : { error: { code: 'provider-error', details: { status: 503 } } }),
+      });
+      expect(
+        await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }),
+      ).toMatchObject({ status: expectedStatus });
+    } finally {
+      fetch.mockRestore();
+      await worker.close();
+      await events.close();
+      await dispatcher.close();
+      await queue.obliterate({ force: true });
+      await queue.close();
+    }
+  },
+  60000,
+);
 
 it('waits for the run row lock before persisting a completion', async () => {
   const runId = await seedRun('running', 'succeeded');
