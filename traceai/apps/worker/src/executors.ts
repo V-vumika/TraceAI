@@ -1,12 +1,14 @@
 import type { ExecContext, NodeResult } from '@traceai/engine';
 import { MockProvider, MockProviderError, OpenAIProvider, OpenAIProviderError } from '@traceai/llm';
-import { httpConfig, javascriptConfig, llmConfig, mergeConfig } from '@traceai/nodes';
+import { delayConfig, httpConfig, javascriptConfig, llmConfig, mergeConfig } from '@traceai/nodes';
 import { classifyExecutionError, NodeExecutionError } from './execution-error';
 import { executeHttp } from './http-executor';
 import { executeJavaScript } from './javascript-executor';
 import type { StepCompletion } from './advance';
 
-type NodeOutput = Pick<Extract<NodeResult, { status: 'success' }>, 'output' | 'branch' | 'usage'>;
+type NodeOutput =
+  | Omit<Extract<NodeResult, { status: 'success' }>, 'logs' | 'durationMs'>
+  | Omit<Extract<NodeResult, { status: 'waiting' }>, 'logs' | 'durationMs'>;
 type NodeExecutionContext = Omit<ExecContext, 'signal'> & { signal?: AbortSignal };
 const mock = new MockProvider();
 const openai = new OpenAIProvider();
@@ -50,7 +52,7 @@ export async function executeNode(
     const result = await runNode({ ...context, signal, log }, apiKey, deadline);
     markTimeoutIfElapsed();
     signal.throwIfAborted();
-    return { status: 'success', ...result, logs, durationMs: durationMs() };
+    return { ...result, logs, durationMs: durationMs() };
   } catch (error) {
     markTimeoutIfElapsed();
     const failure = classifyExecutionError(error, signal);
@@ -96,7 +98,7 @@ async function runNode(
           },
           { signal: context.signal, apiKey: provider === openai ? apiKey : undefined },
         );
-        return { output: response.content, usage: response.usage };
+        return { status: 'success', output: response.content, usage: response.usage };
       } catch (error) {
         if (error instanceof OpenAIProviderError || error instanceof MockProviderError) {
           const details =
@@ -116,15 +118,30 @@ async function runNode(
           'The condition expression must evaluate to a boolean.',
         );
       }
-      return { output: context.input, branch: result ? 'true' : 'false' };
+      return { status: 'success', output: context.input, branch: result ? 'true' : 'false' };
+    }
+    case 'delay': {
+      const { seconds, until } = parseConfig(delayConfig, context);
+      const now = Date.now();
+      const wakeAt = until ? Date.parse(until) : now + seconds * 1000;
+      if (!Number.isFinite(wakeAt)) {
+        throw new NodeExecutionError('invalid-config', 'The Delay timestamp is invalid.');
+      }
+      return wakeAt <= now
+        ? { status: 'success', output: context.input }
+        : { status: 'waiting', resumeAt: new Date(wakeAt) };
     }
     case 'merge':
       parseConfig(mergeConfig, context);
-      return { output: context.input };
+      return { status: 'success', output: context.input };
     case 'http':
-      return { output: await executeHttp(parseConfig(httpConfig, context), context) };
+      return {
+        status: 'success',
+        output: await executeHttp(parseConfig(httpConfig, context), context),
+      };
     case 'javascript':
       return {
+        status: 'success',
         output: await executeJavaScript(
           parseConfig(javascriptConfig, context).code,
           context,

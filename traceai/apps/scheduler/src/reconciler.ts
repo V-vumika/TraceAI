@@ -81,7 +81,7 @@ async function prepareJob(
         .update(stepRuns)
         .set({
           status,
-          startedAt: null,
+          startedAt: status === 'waiting' ? undefined : null,
           leaseId: null,
           leaseExpiresAt: null,
           retryAt: status === 'retrying' ? clock : null,

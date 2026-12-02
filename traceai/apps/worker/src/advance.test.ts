@@ -11,7 +11,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { advance, type StepCompletion } from './advance';
 
 vi.mock('@traceai/db', async () => {
-  const { integer, pgTable, text } = await import('drizzle-orm/pg-core');
+  const { integer, pgTable, text, timestamp } = await import('drizzle-orm/pg-core');
   return {
     lockRun: vi.fn(),
     transitionStep: vi.fn(),
@@ -23,6 +23,7 @@ vi.mock('@traceai/db', async () => {
       iteration: integer('iteration'),
       status: text('status'),
       branch: text('branch'),
+      resumeAt: timestamp('resume_at'),
     }),
   };
 });
@@ -95,7 +96,7 @@ type Scenario = {
   name: string;
   graph?: CompiledGraph | null;
   finished: string;
-  result?: StepCompletion;
+  result?: Exclude<StepCompletion, { status: 'waiting' }>;
   iteration?: number;
   steps?: ReturnType<typeof step>[];
   updated?: [nodeId: string, status: 'queued' | 'skipped'][];

@@ -38,6 +38,12 @@ export type NodeResult =
       usage?: StepUsage | undefined;
     }
   | {
+      status: 'waiting';
+      resumeAt: Date;
+      logs: string[];
+      durationMs: number;
+    }
+  | {
       status: 'error';
       error: StepError;
       logs: string[];

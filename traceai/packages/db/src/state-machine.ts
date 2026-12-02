@@ -122,6 +122,7 @@ export async function transitionStep(
     branch,
     attempt,
     retryAt,
+    resumeAt,
   }: {
     input?: unknown;
     output?: unknown;
@@ -129,6 +130,7 @@ export async function transitionStep(
     branch?: string | null;
     attempt?: number;
     retryAt?: Date;
+    resumeAt?: Date;
   } = {},
 ) {
   checkTransition(stepTransitions[from], from, to);
@@ -143,10 +145,15 @@ export async function transitionStep(
       attempt,
       retryAt: from === 'retrying' ? null : retryAt,
       queuedAt: to === 'queued' ? sql`clock_timestamp()` : undefined,
-      resumeAt: to === 'running' || to === 'waiting' ? undefined : null,
+      resumeAt: to === 'running' || to === 'waiting' ? resumeAt : null,
       leaseId: to === 'running' ? sql`gen_random_uuid()` : null,
       leaseExpiresAt: to === 'running' ? stepLeaseExpiry : null,
-      startedAt: to === 'running' ? sql`now()` : undefined,
+      startedAt:
+        to === 'running'
+          ? from === 'waiting'
+            ? sql`coalesce(${stepRuns.startedAt}, now())`
+            : sql`now()`
+          : undefined,
       finishedAt: stepTransitions[to].length === 0 ? sql`now()` : undefined,
     })
     .where(

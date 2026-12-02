@@ -330,13 +330,11 @@ Three layers:
 
 **Delay node:**
 
-Task 71 can resume an existing due `waiting` row using its saved input. Task 72 adds the executor path that writes `resume_at` and schedules the initial wake-up.
-```
-step → waiting, resume_at = now + duration
-enqueue delayed BullMQ job (delay = duration)  — worker is freed
-job fires → step succeeded → advance()
-(reconciler covers lost delayed jobs using resume_at)
-```
+Set `seconds` from 0 to 86,400 (default 5) or enter `until` as an ISO 8601 timestamp with a timezone. A nonblank `until` takes precedence. Zero seconds or a timestamp already due passes the input through immediately.
+
+1. The worker saves the input and `resume_at` in PostgreSQL, sets the step to `waiting`, and clears its lease. The run also enters `waiting` when no steps are queued, running, or retrying.
+2. After commit, the worker publishes a delayed BullMQ resume job and can take other work. The scheduler recovers missing wake-ups once they are due, including timestamps beyond BullMQ's delayed-job range.
+3. A worker claims the due step under a fresh lease, returns the saved input as its output, and advances its children. The resume job has a distinct ID and uses the same step attempt. [BullMQ delayed jobs](https://docs.bullmq.io/guide/jobs/delayed)
 
 **Human Approval node:**
 ```

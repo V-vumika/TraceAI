@@ -56,14 +56,18 @@ export const mergeConfig = z.object({
     .describe('Wait for all branches, or continue on the first one'),
 });
 
-const delayConfig = z.object({
-  seconds: z
-    .number()
-    .int()
-    .min(0)
-    .max(86400)
-    .default(5)
-    .describe('How long to wait, in seconds'),
+const delayTimestamp = z.iso.datetime({ offset: true });
+export const delayConfig = z.object({
+  seconds: z.number().int().min(0).max(86400).default(5).describe('How long to wait, in seconds'),
+  until: z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === '' || value.includes('{{') || delayTimestamp.safeParse(value).success,
+      'Use an ISO 8601 timestamp with a timezone',
+    )
+    .default('')
+    .describe('Optional ISO 8601 timestamp with a timezone. Leave blank to use seconds.'),
 });
 
 export const nodeDefinitions: NodeDefinition[] = [

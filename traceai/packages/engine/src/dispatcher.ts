@@ -10,7 +10,7 @@ export type StepJob = {
   resume?: true;
 };
 
-export type StepDispatch = StepJob & { retryAt?: Date };
+export type StepDispatch = StepJob & { retryAt?: Date; resumeAt?: Date };
 
 // BullMQ uses 12 low bits of a Redis sorted-set score to order jobs due at the same time.
 export const maxStepDispatchTimestamp = Math.floor(Number.MAX_SAFE_INTEGER / 4096) - 1;
@@ -41,14 +41,17 @@ export class StepDispatcher {
   async enqueue(steps: StepDispatch[]): Promise<void> {
     if (steps.length === 0) return;
     const timestamp = Date.now();
-    const jobs = steps.map(({ retryAt, ...data }) => ({
-      name: 'step',
-      data,
-      opts: {
-        jobId: stepJobId(data),
-        ...(retryAt && { timestamp, delay: Math.max(0, retryAt.getTime() - timestamp) }),
-      },
-    }));
+    const jobs = steps.map(({ retryAt, resumeAt, ...data }) => {
+      const scheduledAt = resumeAt ?? retryAt;
+      return {
+        name: 'step',
+        data,
+        opts: {
+          jobId: stepJobId(data),
+          ...(scheduledAt && { timestamp, delay: Math.max(0, scheduledAt.getTime() - timestamp) }),
+        },
+      };
+    });
 
     // Retry an uncertain write once with identical IDs. Redis may already
     // have accepted some or all of the batch when the connection failed.

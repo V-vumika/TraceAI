@@ -180,6 +180,41 @@ it('rejects a non-boolean condition and forwards merge input', async () => {
   });
 });
 
+it('returns a durable wake-up time for relative and absolute delays and clears its timer', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+  await expect(executeNode(context('delay', {}))).resolves.toMatchObject({
+    status: 'waiting',
+    resumeAt: new Date('2026-12-02T12:00:05Z'),
+  });
+  await expect(
+    executeNode(context('delay', { seconds: 0, until: '2026-12-02T17:30:12+05:30' })),
+  ).resolves.toMatchObject({ status: 'waiting', resumeAt: new Date('2026-12-02T12:00:12Z') });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([{ seconds: 0 }, { until: '2026-12-02T11:00:00Z' }])(
+  'passes input through immediately when no time remains (%o)',
+  async (config) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+    await expect(executeNode(context('delay', config))).resolves.toMatchObject({
+      status: 'success',
+      output: { number: 2 },
+    });
+  },
+);
+
+it.each([{ seconds: -1 }, { until: '2026-12-02T12:00:00' }, { until: '{{invalid}}' }])(
+  'rejects invalid Delay configuration (%o)',
+  async (config) => {
+    await expect(executeNode(context('delay', config))).resolves.toMatchObject({
+      status: 'error',
+      error: { code: 'invalid-config', retryable: false },
+    });
+  },
+);
+
 function mockHttp(statusCode: number, body: string, address: string, retryAfter?: string) {
   const connected = vi.fn();
   const send = vi.fn();

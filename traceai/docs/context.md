@@ -170,7 +170,7 @@ Runs inside the step-completion transaction, with `SELECT ... FOR UPDATE` on the
 - `continueOnError = true`: the step is `failed`, its output is `{ error }`, and downstream continues.
 
 ### Retries
-The worker classifies failures and saves the result in `StepError.retryable`. Temporary connection failures, timeouts, HTTP 408/425/429/5xx, and provider overload can be retried. Validation errors, authentication errors, certificate failures in HTTP nodes, sandbox errors, and cancellations are non-retryable. The engine calculates exponential backoff with jitter and honors `Retry-After`. The worker saves the next attempt and due time before publishing a delayed job. Tracing each attempt and recovering missing jobs are planned. See the [retry flow](./workflow.md#b6-retry-flow).
+The worker classifies failures and saves the result in `StepError.retryable`. Temporary connection failures, timeouts, HTTP 408/425/429/5xx, and provider overload can be retried. Validation errors, authentication errors, certificate failures in HTTP nodes, sandbox errors, and cancellations are non-retryable. The engine calculates exponential backoff with jitter and honors `Retry-After`. The worker saves the next attempt and due time before publishing a delayed job. The reconciler recovers missing retry jobs when due. Tracing each attempt is planned. See the [retry flow](./workflow.md#b6-retry-flow).
 
 ### Crash recovery (three layers)
 1. BullMQ stalled-job detection
@@ -233,6 +233,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | | 5. Scheduling and end-to-end verification | Done (tasks 62–64). Table-driven and fast-check tests cover `advance()`. Both branches of a workflow passed the [local API-to-worker smoke check](./workflow.md#local-api-to-worker-smoke-check). |
 | **4** | 1. Retry classification, backoff, attempts, timeouts | Done (tasks 65–68). The worker aborts timed-out attempts and uses the retry budget to decide whether to schedule another attempt. |
 | **4** | 2. Step leases, scheduler, reconciler | Done (tasks 69–71). The elected scheduler recovers lost jobs, expired leases, due delays, and overdue runs. |
+| **4** | 3. Durable Delay and cancellation | Durable Delay is complete (task 72). Run cancellation is next. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -277,9 +278,9 @@ Editor details:
 
 ### Worker (`apps/worker`)
 
-The worker locks the run before claiming a step by run, node, and iteration. It accepts queued or running runs, loads the compiled graph through Redis, and starts a queued run. A graph load failure rolls the claim back.
+The worker locks the run before claiming a step by run, node, and iteration. It accepts queued or running runs and claims due Delay resumes on waiting runs. It loads the compiled graph through Redis. A graph load failure rolls the claim back.
 
-The worker saves the step input, resolves templates, and executes LLM, Condition, HTTP, Merge, or JavaScript from the pinned workflow version. The result goes to `advance()`, which updates child and run status. An unhandled failure closes the run and cancels outstanding work outside the running steps. A tolerated failure passes `{ error }` downstream. The worker publishes new jobs after commit. The API completes trigger-only runs at creation. See the [worker execution flow](./workflow.md#b4-step-execution-flow-worker).
+The worker saves the step input, resolves templates, and executes LLM, Condition, HTTP, Merge, JavaScript, or Delay from the pinned workflow version. The result goes to `advance()`, which updates child and run status. Delay saves a wake-up time and returns its saved input when due. An unhandled failure closes the run and cancels outstanding work outside the running steps. A tolerated failure passes `{ error }` downstream. The worker publishes new jobs after commit. The API completes trigger-only runs at creation. See the [worker execution flow](./workflow.md#b4-step-execution-flow-worker).
 
 ### Packages
 - **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Migration `0009_run_recovery` adds `queued_at`, `resume_at`, and `max_duration_ms`. Seed the demo with `pnpm --filter @traceai/db seed`.
@@ -314,7 +315,7 @@ The design docs describe the finished product. The code is earlier and some choi
 | **Node type ids** | `trigger.manual`, `ai.llm`, `logic.condition`, `action.http`, `code.javascript` | `manual-trigger`, `llm`, `condition`, `merge`, `delay`, `http`, `javascript` | Pick one scheme and migrate. Changing later breaks saved graphs |
 | **Node categories** | lowercase `trigger, ai, logic, action, code, data, output` | `Triggers`, `AI`, `Logic`, `Actions` | Align when the node set grows |
 | **`NodeDefinition`** | also has `outputSchema`, `sideEffect`, `credentialTypes`, `defaults`, `execute`, `mock` | `type`, `label`, `description`, `category`, `configSchema` only | Add the rest when executors are written |
-| **`NodeResult`** | `kind: 'success' \| 'wait' \| 'error'`, with `branch` | `status: 'success' \| 'error' \| 'skipped'`, no `wait` | **Align `packages/engine/src/types.ts` with `architecture.md` section 7.1.** The `wait` result is required for Delay and approvals (durable waits) |
+| **`NodeResult`** | `kind: 'success' \| 'wait' \| 'error'`, with `branch` | `status: 'success' \| 'waiting' \| 'error' \| 'skipped'`. Delay uses `waiting` with `resumeAt`. | Extend the waiting result for approvals when they are implemented. |
 | **`ExecContext`** | has `stepId`, `credentials`, `idempotencyKey`, `tracer`, `logger` | has `attempt`, `iteration`, `settings`, `trigger`, `log`, no credentials or tracer | Align with section 7.1 |
 | **Expression variables** | `{{trigger.body.message}}`, `{{nodes.classify.output.category}}` | autocomplete offers `input` and `trigger` only | Extend when the resolver (Week 3 Day 2) is built |
 | **Table names** | `runs`, `step_runs` | `workflow_runs`, `step_runs` | Rename or keep, but update `architecture.md` |
@@ -391,7 +392,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add the durable Delay executor** (task 72). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Add run cancellation with a Redis flag** (task 73). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

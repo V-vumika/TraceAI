@@ -18,10 +18,14 @@ import {
 } from '@traceai/engine';
 
 export type StepCompletion =
-  | Extract<NodeResult, { status: 'success' }>
+  | Extract<NodeResult, { status: 'success' | 'waiting' }>
   | (Extract<NodeResult, { status: 'error' }> & { maxRetries?: number });
-type StepState = Pick<typeof stepRuns.$inferSelect, 'nodeId' | 'iteration' | 'status' | 'branch'>;
+type StepState = Pick<
+  typeof stepRuns.$inferSelect,
+  'nodeId' | 'iteration' | 'status' | 'branch' | 'resumeAt'
+>;
 const terminalStepStatuses = new Set(['succeeded', 'failed', 'skipped', 'cancelled']);
+const runnableStepStatuses = new Set(['queued', 'running', 'retrying']);
 
 export async function advance(
   tx: RunTransaction,
@@ -33,6 +37,11 @@ export async function advance(
   const run = await lockRun(tx, job.runId);
   if (!run) return [];
   const step = leaseId === undefined ? job : { ...job, leaseId };
+
+  if (result.status === 'waiting' && run.status !== 'running') {
+    await transitionStep(tx, step, 'running', 'cancelled');
+    return [];
+  }
 
   if (
     run.status === 'running' &&
@@ -61,11 +70,13 @@ export async function advance(
           branch: result.branch ?? null,
           ...(job.attempt > 1 && { error: null }),
         })
-      : await transitionStep(tx, step, 'running', 'failed', {
-          error: result.error,
-          branch: null,
-          output: graph?.continueOnError.has(job.nodeId) ? { error: result.error } : undefined,
-        });
+      : result.status === 'waiting'
+        ? await transitionStep(tx, step, 'running', 'waiting', { resumeAt: result.resumeAt })
+        : await transitionStep(tx, step, 'running', 'failed', {
+            error: result.error,
+            branch: null,
+            output: graph?.continueOnError.has(job.nodeId) ? { error: result.error } : undefined,
+          });
   if (!completed || run.status !== 'running') return [];
 
   const steps = await tx
@@ -74,6 +85,7 @@ export async function advance(
       iteration: stepRuns.iteration,
       status: stepRuns.status,
       branch: stepRuns.branch,
+      resumeAt: stepRuns.resumeAt,
     })
     .from(stepRuns)
     .where(eq(stepRuns.runId, job.runId));
@@ -85,9 +97,22 @@ export async function advance(
     return [];
   }
 
-  const ready = graph ? await scheduleChildren(tx, job, graph, steps) : [];
+  const ready: StepDispatch[] = [];
+  if (result.status === 'waiting') {
+    // Timestamps outside BullMQ's exact score range can still be picked up by the reconciler.
+    if (result.resumeAt.getTime() <= maxStepDispatchTimestamp) {
+      ready.push({ ...job, resume: true, resumeAt: result.resumeAt });
+    }
+  } else if (graph) {
+    ready.push(...(await scheduleChildren(tx, job, graph, steps)));
+  }
   if (steps.every(({ status }) => terminalStepStatuses.has(status))) {
     await transitionRun(tx, job.runId, 'running', 'succeeded');
+  } else if (
+    steps.some(({ status, resumeAt }) => status === 'waiting' && resumeAt) &&
+    !steps.some(({ status }) => runnableStepStatuses.has(status))
+  ) {
+    await transitionRun(tx, job.runId, 'running', 'waiting');
   }
   return ready;
 }

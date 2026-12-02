@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Queue, QueueEvents } from 'bullmq';
+import { Queue, QueueEvents, Worker } from 'bullmq';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import {
@@ -389,6 +389,111 @@ it('persists a timed-out node attempt and dispatches its retry', async () => {
   } finally {
     fetch.mockRestore();
   }
+}, 30000);
+
+it('persists a Delay and wakes it on a new worker after the first job finishes', async () => {
+  const runId = await seedRun('queued', 'succeeded');
+  const first = job(runId, 'left');
+  const resume = { ...first, resume: true as const };
+  const input = { original: 42 };
+  await db.update(workflowRuns).set({ input }).where(eq(workflowRuns.id, runId));
+  const options = {
+    prefix: `delay-test-${randomUUID()}`,
+    connection: {
+      ...stepRedisConnection(process.env),
+      maxRetriesPerRequest: null,
+      connectTimeout: 3000,
+      retryStrategy: () => null,
+    },
+  };
+  const dispatcher = new StepDispatcher(options);
+  const queue = new Queue<StepJob>(stepQueueName, options);
+  const initialWorker = new Worker<StepJob>(stepQueueName, null, { ...options, autorun: false });
+  let resumeWorker: Worker<StepJob> | undefined;
+  try {
+    await dispatcher.enqueue([first]);
+    const firstToken = randomUUID();
+    const initial = await initialWorker.getNextJob(firstToken, { block: false });
+    if (!initial) throw new Error('Expected the initial Delay job');
+    await processStepJob(initial.data, redis, executeClaimedStep, dispatcher);
+    await initial.moveToCompleted(null, firstToken, false);
+    await initialWorker.close();
+
+    const steps = await readSteps(runId);
+    const waiting = steps.find(({ nodeId }) => nodeId === 'left');
+    expect(waiting).toMatchObject({
+      status: 'waiting',
+      input,
+      output: null,
+      leaseId: null,
+      leaseExpiresAt: null,
+    });
+    expect(
+      steps.find(({ nodeId, iteration }) => nodeId === 'child' && iteration === 0)?.status,
+    ).toBe('pending');
+    expect(
+      await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }),
+    ).toMatchObject({ status: 'waiting' });
+    const wake = await queue.getJob(stepJobId(resume));
+    if (!wake || !waiting?.resumeAt)
+      throw new Error('Expected a saved wake-up time and delayed job');
+    expect(wake.data).toEqual(resume);
+    expect(wake.timestamp + wake.delay).toBe(waiting.resumeAt.getTime());
+    expect(await wake.getState()).toBe('delayed');
+    const completed = await queue.getJob(stepJobId(first));
+    expect(await completed?.getState()).toBe('completed');
+
+    resumeWorker = new Worker<StepJob>(stepQueueName, null, { ...options, autorun: false });
+    const resumeToken = randomUUID();
+    const resumed = await vi.waitFor(
+      async () => {
+        const next = await resumeWorker?.getNextJob(resumeToken, { block: false });
+        if (!next) throw new Error('The wake-up job is not available yet');
+        return next;
+      },
+      { timeout: 15000, interval: 200 },
+    );
+    expect(resumed.processedOn).toBeGreaterThanOrEqual(waiting.resumeAt.getTime());
+    await processStepJob(resumed.data, redis, executeClaimedStep, dispatcher);
+    await resumed.moveToCompleted(null, resumeToken, false);
+    await processStepJob(resume, redis, executeClaimedStep, dispatcher);
+    expect((await readSteps(runId)).find(({ nodeId }) => nodeId === 'left')).toMatchObject({
+      status: 'succeeded',
+      resumeAt: null,
+      attempt: 1,
+      output: input,
+      startedAt: waiting.startedAt,
+    });
+    expect(await queue.getWaitingCount()).toBe(1);
+    expect(await queue.getJob(stepJobId(job(runId, 'child')))).toBeDefined();
+  } finally {
+    await initialWorker.close();
+    await resumeWorker?.close();
+    await dispatcher.close();
+    await queue.obliterate({ force: true });
+    await queue.close();
+  }
+}, 60000);
+
+it('keeps a Delay wake-up in PostgreSQL when publishing fails', async () => {
+  const runId = await seedRun('queued', 'queued');
+  const dispatcher = { enqueue: vi.fn().mockRejectedValueOnce(new Error('Redis unavailable')) };
+  await expect(
+    processStepJob(job(runId, 'left'), redis, executeClaimedStep, dispatcher),
+  ).rejects.toThrow('Redis unavailable');
+  expect((await readSteps(runId)).find(({ nodeId }) => nodeId === 'left')).toMatchObject({
+    status: 'waiting',
+    resumeAt: expect.any(Date),
+    leaseId: null,
+  });
+  expect(
+    await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }),
+  ).toMatchObject({ status: 'running' });
+  await processStepJob(job(runId, 'right'), redis, () => success, dispatcher);
+  expect(
+    await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }),
+  ).toMatchObject({ status: 'waiting' });
+  expect(dispatcher.enqueue).toHaveBeenCalledTimes(1);
 }, 30000);
 
 it('resumes a due Delay with the saved input and schedules its child once', async () => {
