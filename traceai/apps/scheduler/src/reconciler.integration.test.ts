@@ -17,6 +17,10 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
     );
     const active = randomUUID();
     const overdue = randomUUID();
+    const overdueDelay = randomUUID();
+    const overdueQueue = randomUUID();
+    const completed = randomUUID();
+    const withinBudget = randomUUID();
     const cancelled = randomUUID();
     const workflowId = randomUUID();
     const old = new Date(Date.now() - 120_000);
@@ -24,6 +28,10 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
     await tx.insert(workflowRuns).values([
       { id: active, workflowId, status: 'running', createdAt: old },
       { id: overdue, workflowId, status: 'running', maxDurationMs: 60_000, createdAt: old },
+      { id: overdueDelay, workflowId, status: 'waiting', maxDurationMs: 60_000, createdAt: old },
+      { id: overdueQueue, workflowId, status: 'queued', maxDurationMs: 60_000, createdAt: old },
+      { id: completed, workflowId, status: 'succeeded', maxDurationMs: 60_000, createdAt: old },
+      { id: withinBudget, workflowId, status: 'waiting', maxDurationMs: 900_000, createdAt: old },
       { id: cancelled, workflowId, status: 'cancelled', finishedAt: old },
     ]);
     await tx.insert(stepRuns).values([
@@ -69,6 +77,10 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
       },
       { runId: overdue, nodeId: 'overdue-queued', status: 'queued', queuedAt: old },
       { runId: overdue, nodeId: 'finished', status: 'succeeded' },
+      { runId: overdueDelay, nodeId: 'overdue-delay', status: 'waiting', resumeAt: future },
+      { runId: overdue, nodeId: 'overdue-retry', status: 'retrying', retryAt: future },
+      { runId: overdueQueue, nodeId: 'overdue-first-job', status: 'queued', queuedAt: old },
+      { runId: withinBudget, nodeId: 'waiting-with-budget', status: 'waiting', resumeAt: future },
       {
         runId: cancelled,
         nodeId: 'cancelled-expired',
@@ -100,7 +112,11 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
     expect(await tx.select().from(workflowRuns)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: active, status: 'running' }),
-        expect.objectContaining({ id: overdue, status: 'timed_out', finishedAt: expect.any(Date) }),
+        ...[overdue, overdueDelay, overdueQueue].map((id) =>
+          expect.objectContaining({ id, status: 'timed_out', finishedAt: expect.any(Date) }),
+        ),
+        expect.objectContaining({ id: completed, status: 'succeeded' }),
+        expect.objectContaining({ id: withinBudget, status: 'waiting' }),
       ]),
     );
     expect(await tx.select().from(stepRuns)).toEqual(
@@ -125,6 +141,10 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
           leaseExpiresAt: null,
         }),
         expect.objectContaining({ nodeId: 'overdue-queued', status: 'cancelled' }),
+        expect.objectContaining({ nodeId: 'overdue-delay', status: 'cancelled', resumeAt: null }),
+        expect.objectContaining({ nodeId: 'overdue-retry', status: 'cancelled', retryAt: null }),
+        expect.objectContaining({ nodeId: 'overdue-first-job', status: 'cancelled' }),
+        expect.objectContaining({ nodeId: 'waiting-with-budget', status: 'waiting' }),
         expect.objectContaining({ nodeId: 'finished', status: 'succeeded' }),
         expect.objectContaining({
           nodeId: 'cancelled-expired',

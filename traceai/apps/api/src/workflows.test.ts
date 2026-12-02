@@ -274,13 +274,22 @@ describe("Workflow routes", () => {
   }
 
   it("accepts an optional run duration and rejects an invalid duration", async () => {
-    const versionId = await storeVersion(90, { nodes: [triggerNode], edges: [] });
-    const response = await startRun(versionId, {}, owner, 60_000);
+    const versionId = await storeVersion(90, fullGraph);
+    const enqueue = vi.spyOn(StepDispatcher.prototype, "enqueue").mockResolvedValue(undefined);
+    const response = await startRun(versionId, {}, owner, 2_147_483_647);
     expect(response.statusCode).toBe(202);
     const { runId } = response.json<{ runId: string }>();
     expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }))
-      .toMatchObject({ maxDurationMs: 60_000 });
-    expect((await startRun(versionId, {}, owner, 0)).statusCode).toBe(400);
+      .toMatchObject({ status: "queued", maxDurationMs: 2_147_483_647 });
+    const unlimited = await startRun(versionId, {});
+    expect(unlimited.statusCode).toBe(202);
+    const unlimitedId = unlimited.json<{ runId: string }>().runId;
+    expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, unlimitedId) }))
+      .toMatchObject({ status: "queued", maxDurationMs: null });
+    for (const invalid of [0, -1, 1.5, 2_147_483_648]) {
+      expect((await startRun(versionId, {}, owner, invalid)).statusCode).toBe(400);
+    }
+    expect(enqueue).toHaveBeenCalledTimes(2);
   });
 
   it("creates a run and initializes every step from the requested version", async () => {

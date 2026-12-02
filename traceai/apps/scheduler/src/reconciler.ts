@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { cancelRemainingSteps, db, lockRun, stepRuns, workflowRuns } from '@traceai/db';
+import { db, lockRun, overdueRun, stepRuns, timeOutRun, workflowRuns } from '@traceai/db';
 import type { StepDispatcher, StepJob } from '@traceai/engine';
 import { and, eq, gt, inArray, lte, or, sql } from 'drizzle-orm';
 
@@ -7,10 +7,6 @@ const batchSize = 100;
 const runStatuses = ['queued', 'running', 'waiting'];
 type RecoveryDatabase = Pick<typeof db, 'select' | 'transaction'>;
 const clock = sql`clock_timestamp()`;
-const overdueRun = and(
-  inArray(workflowRuns.status, runStatuses),
-  sql`(${workflowRuns.createdAt} AT TIME ZONE 'UTC') + ${workflowRuns.maxDurationMs} * interval '1 millisecond' <= ${clock}`,
-);
 const expiredLease = and(
   eq(stepRuns.status, 'running'),
   sql`coalesce(${stepRuns.leaseExpiresAt}, (coalesce(${stepRuns.startedAt}, ${stepRuns.createdAt}) AT TIME ZONE 'UTC') + interval '60 seconds') <= ${clock}`,
@@ -37,14 +33,8 @@ async function timeOutRuns(database: RecoveryDatabase, signal: AbortSignal) {
     for (const { id } of rows) {
       signal.throwIfAborted();
       await database.transaction(async (tx) => {
-        // Updating the run first uses the same lock order as the worker.
-        const [run] = await tx
-          .update(workflowRuns)
-          .set({ status: 'timed_out', finishedAt: sql`now()` })
-          .where(and(eq(workflowRuns.id, id), overdueRun))
-          .returning({ id: workflowRuns.id });
+        await timeOutRun(tx, id);
         signal.throwIfAborted();
-        if (run) await cancelRemainingSteps(tx, run.id, true);
       });
     }
     if (rows.length < batchSize) return;
@@ -76,6 +66,7 @@ async function prepareJob(
       return;
     }
     if (!run || !runStatuses.includes(run.status)) return;
+    if (run.maxDurationMs !== null && (await timeOutRun(tx, runId))) return;
     const [step] = await tx
       .select({
         nodeId: stepRuns.nodeId,

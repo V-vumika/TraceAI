@@ -244,6 +244,8 @@ sequenceDiagram
 
 Each execution attempt gets a fresh deadline from the published node's `timeoutSeconds` setting (1–3,600 seconds, default 60). The clock starts when executor work begins, after the worker prepares the input and resolves expressions. HTTP requests and LLM calls receive the same `AbortSignal` through response handling. QuickJS also checks the deadline while guest code runs synchronously and retains its five-second execution cap. A result that arrives after the deadline is discarded. The worker records a retryable `timeout` error and applies the retry budget in B6. [Node.js AbortSignal](https://nodejs.org/api/globals.html#class-abortsignal)
 
+**Run deadline.** Include `maxDurationMs` in the body of `POST /api/v1/workflows/:workflowId/runs` to set a run-wide limit of 1 to 2,147,483,647 milliseconds. Omitting the field leaves the run without a time limit. The budget starts at run creation and includes queueing, retries, and Delay waits. The worker checks the PostgreSQL deadline before claiming work and before accepting a result. It passes the remaining budget to active executors through an abort signal. A run that reaches its deadline becomes `timed_out`, cancels its open steps, and stops scheduling work.
+
 ### B5. Scheduling Algorithm ("advance")
 
 `advance()` locks the run before saving a result and checking children in the same iteration. PostgreSQL stores the selected branch in `step_runs.branch` alongside the step output. When a result names a branch, only edges with that `sourceHandle` or without a handle stay active. The stored choice lets later completions recheck a child with multiple parents.
@@ -320,7 +322,7 @@ Three layers:
 3. **Reconciler (elected scheduler, every 30 seconds):**
    - Re-publishes missing jobs for steps queued for at least 60 seconds, due retries, and due Delay rows. It can also requeue a retained failed or completed BullMQ job when PostgreSQL still requires delivery.
    - Clears expired step leases and restores the same attempt to its claimable state. Job IDs deduplicate delivery, and PostgreSQL guards claims and completions.
-   - Sets overdue runs to `timed_out` and cancels their open steps in the same transaction. Run creation accepts optional `maxDurationMs` as a positive integer in milliseconds. The budget starts at run creation and includes queueing and waits.
+   - Closes overdue runs that have no active worker, including queued and waiting runs, using the same deadline check as the worker. The run status and cancellation of open steps commit together.
 
 **Side-effect safety:** a crash *after* an external call but *before* the DB commit can cause a re-execution. Mitigation: side-effect nodes send an idempotency key (`runId:nodeId:iteration`) to APIs that support it (Stripe-style `Idempotency-Key` header, email providers), and expose an "idempotency key" field so users can pass it in custom HTTP calls. Documented as **at-least-once execution, exactly-once state**.
 

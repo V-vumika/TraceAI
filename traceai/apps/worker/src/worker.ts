@@ -1,5 +1,12 @@
 import { Worker, type WorkerOptions } from 'bullmq';
-import { db, lockRun, renewStepLease, transitionRun } from '@traceai/db';
+import {
+  db,
+  lockRun,
+  remainingRunDurationMs,
+  renewStepLease,
+  timeOutRun,
+  transitionRun,
+} from '@traceai/db';
 import type { Redis } from 'ioredis';
 import { loadRunGraph } from './run-graph';
 import {
@@ -37,17 +44,30 @@ export async function processStepJob(
         !(job.resume && run.status === 'waiting'))
     )
       return;
+    if (run.maxDurationMs !== null && (await timeOutRun(tx, job.runId))) return;
     const step = await claimStep(job, tx);
     if (!step) return;
     // A failed source load rolls the claim back. Duplicate jobs never touch the cache.
     const graph = await loadRunGraph(redis, step.runId, tx);
+    const remainingMs =
+      run.maxDurationMs === null ? null : await remainingRunDurationMs(tx, job.runId);
+    if (remainingMs !== null && remainingMs <= 0) {
+      await timeOutRun(tx, job.runId);
+      return;
+    }
+    const deadlineAt = remainingMs === null ? null : performance.now() + remainingMs;
     if (run.status === 'queued' || run.status === 'waiting') {
       await transitionRun(tx, step.runId, run.status, 'running');
     }
-    return { step, graph };
+    return { step, graph, deadlineAt };
   });
   const leaseId = claimed?.step.leaseId;
   if (!claimed || !leaseId) return;
+  const remainingMs = claimed.deadlineAt === null ? null : claimed.deadlineAt - performance.now();
+  if (remainingMs !== null && remainingMs <= 0) {
+    await db.transaction((tx) => timeOutRun(tx, job.runId));
+    return;
+  }
 
   const ownership = new AbortController();
   let renewal: Promise<void> | undefined;
@@ -72,7 +92,16 @@ export async function processStepJob(
   timer.unref();
 
   const cancellation = new AbortController();
-  const signal = AbortSignal.any([ownership.signal, cancellation.signal]);
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([ownership.signal, cancellation.signal, deadline.signal]);
+  const deadlineTimer =
+    remainingMs === null
+      ? undefined
+      : setTimeout(
+          () =>
+            deadline.abort(new DOMException('Run exceeded its maximum duration.', 'TimeoutError')),
+          Math.ceil(remainingMs),
+        ).unref();
   let checking = false;
   let finished = false;
   const checkCancellation = async () => {
@@ -103,12 +132,17 @@ export async function processStepJob(
         durationMs: 0,
       };
     }
-    if (!result || ownership.signal.aborted) return;
+    if (ownership.signal.aborted) return;
+    if (!result) {
+      if (deadline.signal.aborted) await db.transaction((tx) => timeOutRun(tx, job.runId));
+      return;
+    }
     ready = await db.transaction((tx) => advance(tx, job, claimed.graph, result, leaseId), {
       isolationLevel: 'read committed',
     });
   } finally {
     finished = true;
+    clearTimeout(deadlineTimer);
     clearInterval(cancellationTimer);
     clearInterval(timer);
     await renewal;

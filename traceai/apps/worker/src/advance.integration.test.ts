@@ -393,6 +393,130 @@ it('persists a timed-out node attempt and dispatches its retry', async () => {
   }
 }, 30000);
 
+it.each(['queued', 'retrying', 'waiting'])(
+  'closes an overdue run before executing its %s job',
+  async (status) => {
+    const runId = await seedRun(status, 'succeeded', status === 'retrying' ? 'running' : status);
+    const past = new Date(Date.now() - 60_000);
+    await db
+      .update(workflowRuns)
+      .set({ createdAt: past, maxDurationMs: 100 })
+      .where(eq(workflowRuns.id, runId));
+    const work = {
+      ...job(runId, 'left'),
+      attempt: status === 'retrying' ? 2 : 1,
+      ...(status === 'waiting' && { resume: true as const }),
+    };
+    await db
+      .update(stepRuns)
+      .set({ attempt: work.attempt, retryAt: past, resumeAt: past })
+      .where(and(eq(stepRuns.runId, runId), eq(stepRuns.nodeId, work.nodeId)));
+    const handler = vi.fn(() => success);
+    const enqueue = vi.fn();
+
+    await processStepJob(work, redis, handler, { enqueue });
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(
+      await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }),
+    ).toMatchObject({ status: 'timed_out', finishedAt: expect.any(Date) });
+    expect(await readSteps(runId)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ nodeId: 'right', status: 'succeeded' }),
+        expect.objectContaining({
+          nodeId: work.nodeId,
+          status: 'cancelled',
+          retryAt: null,
+          resumeAt: null,
+          startedAt: null,
+        }),
+        expect.objectContaining({ nodeId: 'child', status: 'cancelled' }),
+      ]),
+    );
+  },
+  30000,
+);
+
+it('aborts an in-flight step at the run deadline and discards its late success', async () => {
+  const runId = await seedRun('queued', 'queued', 'queued');
+  const budget = 3000;
+  const [run] = await db
+    .update(workflowRuns)
+    .set({ maxDurationMs: budget, createdAt: sql`clock_timestamp() AT TIME ZONE 'UTC'` })
+    .where(eq(workflowRuns.id, runId))
+    .returning();
+  if (!run) throw new Error('Expected a test run.');
+  const aborted = vi.fn();
+  const enqueue = vi.fn();
+
+  await processStepJob(
+    job(runId, 'left'),
+    redis,
+    (_step, _job, _graph, signal) =>
+      new Promise<StepCompletion>((resolve) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            aborted(signal.reason);
+            resolve(success);
+          },
+          { once: true },
+        );
+      }),
+    { enqueue },
+  );
+
+  expect(aborted).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ name: 'TimeoutError' }),
+  );
+  const saved = await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) });
+  expect(saved?.status).toBe('timed_out');
+  expect(saved?.finishedAt?.getTime()).toBeGreaterThanOrEqual(run.createdAt.getTime() + budget);
+  expect(await readSteps(runId)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        nodeId: 'left',
+        status: 'cancelled',
+        leaseId: null,
+        leaseExpiresAt: null,
+        output: null,
+      }),
+      expect.objectContaining({ nodeId: 'right', status: 'cancelled' }),
+      expect.objectContaining({ nodeId: 'child', status: 'cancelled' }),
+    ]),
+  );
+  expect(enqueue).not.toHaveBeenCalled();
+}, 30000);
+
+it('closes an overdue run when a retryable result reaches advance before the scheduler', async () => {
+  const runId = await seedRun('running', 'succeeded');
+  await db
+    .update(workflowRuns)
+    .set({ maxDurationMs: 100, createdAt: new Date(Date.now() - 60_000) })
+    .where(eq(workflowRuns.id, runId));
+  const result: StepCompletion = {
+    status: 'error',
+    error: { code: 'timeout', message: 'Node timed out.', retryable: true },
+    maxRetries: 2,
+    logs: [],
+    durationMs: 100,
+  };
+
+  expect(await db.transaction((tx) => advance(tx, job(runId, 'left'), graph, result))).toEqual([]);
+  expect(
+    await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }),
+  ).toMatchObject({ status: 'timed_out' });
+  expect(await readSteps(runId)).toContainEqual(
+    expect.objectContaining({
+      nodeId: 'left',
+      attempt: 1,
+      status: 'cancelled',
+      retryAt: null,
+    }),
+  );
+}, 30000);
+
 it('aborts an in-flight step on the Redis flag and saves it as cancelled without retrying', async () => {
   const runId = await seedRun('queued', 'queued');
   const dispatcher = new StepDispatcher({ connection: stepRedisConnection(process.env) });

@@ -3,6 +3,7 @@ import {
   cancelRemainingSteps,
   lockRun,
   stepRuns,
+  timeOutRun,
   transitionRun,
   transitionStep,
   type RunTransaction,
@@ -35,7 +36,10 @@ export async function advance(
   leaseId?: string,
 ): Promise<StepDispatch[]> {
   const run = await lockRun(tx, job.runId);
-  if (!run) return [];
+  if (!run || run.status === 'timed_out') return [];
+  if (run.status === 'running' && run.maxDurationMs !== null && (await timeOutRun(tx, job.runId))) {
+    return [];
+  }
   const step = leaseId === undefined ? job : { ...job, leaseId };
 
   if (run.status === 'cancelled') {

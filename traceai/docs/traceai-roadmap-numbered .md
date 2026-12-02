@@ -74,7 +74,7 @@
 - [x] **71.** Reconciler every 30s (lost jobs, expired leases, due delays, max duration)
 - [x] **72.** Durable Delay node
 - [x] **73.** POST /runs/:id/cancel with Redis flag
-- [ ] **74.** Per-run max duration
+- [x] **74.** Per-run max duration
 - [ ] **75.** Idempotency keys on context and HTTP node
 - [ ] **76.** Per-workspace concurrency limit
 - [ ] **77.** Envelope encryption (AES-256-GCM) in packages/crypto

@@ -233,7 +233,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | | 5. Scheduling and end-to-end verification | Done (tasks 62–64). Table-driven and fast-check tests cover `advance()`. Both branches of a workflow passed the [local API-to-worker smoke check](./workflow.md#local-api-to-worker-smoke-check). |
 | **4** | 1. Retry classification, backoff, attempts, timeouts | Done (tasks 65–68). The worker aborts timed-out attempts and uses the retry budget to decide whether to schedule another attempt. |
 | **4** | 2. Step leases, scheduler, reconciler | Done (tasks 69–71). The elected scheduler recovers lost jobs, expired leases, due delays, and overdue runs. |
-| **4** | 3. Durable Delay and cancellation | Durable Delay and run cancellation are complete (tasks 72 and 73). Per-run max duration is next. |
+| **4** | 3. Durable Delay, cancellation, run deadline | Done (tasks 72–74). The worker and scheduler enforce the optional run duration. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -283,6 +283,8 @@ The worker locks the run before claiming a step by run, node, and iteration. It 
 The worker saves the step input, resolves templates, and executes LLM, Condition, HTTP, Merge, JavaScript, or Delay from the pinned workflow version. The result goes to `advance()`, which updates child and run status. Delay saves a wake-up time and returns its saved input when due. An unhandled failure closes the run and cancels outstanding work outside the running steps. A tolerated failure passes `{ error }` downstream. The worker publishes new jobs after commit. The API completes trigger-only runs at creation. See the [worker execution flow](./workflow.md#b4-step-execution-flow-worker).
 
 Workspace owners and members can cancel runs through the API. PostgreSQL immediately closes the run and its unclaimed steps. A Redis flag signals running workers to abort. Steps that finish after cancellation are marked cancelled, and the reconciler closes steps whose workers lost their leases. See the [cancellation flow](./workflow.md#b10-cancellation).
+
+Run creation accepts optional `maxDurationMs`. The deadline starts at creation and includes queueing, retry delays, and Delay waits. Workers enforce it before executing jobs and accepting results. The reconciler closes overdue runs without an active worker.
 
 ### Packages
 - **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Migration `0009_run_recovery` adds `queued_at`, `resume_at`, and `max_duration_ms`. Seed the demo with `pnpm --filter @traceai/db seed`.
@@ -394,7 +396,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Verify per-run max duration end to end** (task 74). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Add idempotency keys to execution context and the HTTP node** (task 75). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

@@ -368,7 +368,11 @@ app.post(
         .status(400)
         .type("application/problem+json")
         .send(
-          problem(400, "A valid workflow ID, versionId and JSON input are required.", request.url),
+          problem(
+            400,
+            "A valid workflow ID, versionId and JSON input are required. If provided, maxDurationMs must be an integer between 1 and 2147483647.",
+            request.url,
+          ),
         );
     }
 

@@ -497,6 +497,7 @@ export type NodeResult<T> =
 | `reconciler` (`apps/scheduler`) | Runs every 30 seconds under the Redis leader lease. Repairs lost jobs and expired leases, resumes due Delay rows, closes expired running steps on cancelled runs, and cancels open steps when a run times out. |
 | Durable Delay | The executor returns `status: 'waiting'` with a wake-up time. The worker saves it in `step_runs.resume_at`, clears the lease, and dispatches a separate resume job after commit. The due resume returns the saved input and advances the same attempt. |
 | Run cancellation | The API records cancellation and closes unclaimed steps in one PostgreSQL transaction. Running workers poll the Redis flag and pass an abort signal to their executors. The worker checks the run status under lock before finalizing the step or scheduling downstream work. |
+| Per-run deadline | The worker and reconciler share a PostgreSQL check against `created_at + max_duration_ms`. The worker checks at claim and completion and uses the remaining budget to signal active executors. When the deadline is reached, one transaction records `timed_out` and cancels open steps. |
 | `payloads` | Offloads outputs > 256 KB to S3; transparent load on read |
 
 ### 7.3 Concurrency & Correctness

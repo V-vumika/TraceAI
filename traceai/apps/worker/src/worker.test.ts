@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db, lockRun, renewStepLease, transitionRun } from '@traceai/db';
+import {
+  db,
+  lockRun,
+  remainingRunDurationMs,
+  renewStepLease,
+  timeOutRun,
+  transitionRun,
+} from '@traceai/db';
 import type { Redis } from 'ioredis';
 import { loadRunGraph } from './run-graph';
 import type { StepJob } from '@traceai/engine';
@@ -10,7 +17,9 @@ import { advance, type StepCompletion } from './advance';
 vi.mock('@traceai/db', () => ({
   db: { transaction: (fn: (tx: object) => unknown) => fn({}) },
   lockRun: vi.fn(),
+  remainingRunDurationMs: vi.fn(),
   renewStepLease: vi.fn(),
+  timeOutRun: vi.fn(),
   transitionRun: vi.fn(),
 }));
 vi.mock('./run-graph', () => ({ loadRunGraph: vi.fn() }));
@@ -48,7 +57,7 @@ describe('step job processor', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     get.mockResolvedValue(null);
-    vi.mocked(lockRun).mockResolvedValue({ status: 'queued' });
+    vi.mocked(lockRun).mockResolvedValue({ status: 'queued', maxDurationMs: null });
   });
 
   afterEach(() => {
@@ -168,11 +177,30 @@ describe('step job processor', () => {
   it.each(['succeeded', 'failed', 'cancelled', 'timed_out'])(
     'does not claim jobs from a %s run',
     async (status) => {
-      vi.mocked(lockRun).mockResolvedValue({ status });
+      vi.mocked(lockRun).mockResolvedValue({ status, maxDurationMs: null });
       const handler = vi.fn();
       await processStepJob(job, redis, handler, dispatcher);
       expect(claimStep).not.toHaveBeenCalled();
       expect(handler).not.toHaveBeenCalled();
     },
   );
+
+  it('persists a run timeout when the executor returns without a result after abort', async () => {
+    vi.useFakeTimers();
+    vi.mocked(lockRun).mockResolvedValue({ status: 'running', maxDurationMs: 100 });
+    vi.mocked(claimStep).mockResolvedValue(claimed);
+    vi.mocked(remainingRunDurationMs).mockResolvedValue(50);
+    vi.mocked(timeOutRun).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const handler = (_step: ClaimedStep, _job: StepJob, _graph: unknown, signal: AbortSignal) =>
+      new Promise<void>((resolve) =>
+        signal.addEventListener('abort', () => resolve(), { once: true }),
+      );
+    const pending = processStepJob(job, redis, handler, dispatcher);
+    await vi.advanceTimersByTimeAsync(50);
+    await pending;
+    expect(timeOutRun).toHaveBeenCalledTimes(2);
+    expect(advance).not.toHaveBeenCalled();
+    expect(dispatcher.enqueue).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

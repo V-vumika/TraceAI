@@ -3,7 +3,7 @@ import type { db } from './client';
 import { stepRuns, workflowRuns } from './schema';
 
 const runTransitions = {
-  queued: ['running', 'cancelled'],
+  queued: ['running', 'cancelled', 'timed_out'],
   running: ['waiting', 'succeeded', 'failed', 'cancelled', 'timed_out'],
   waiting: ['running', 'cancelled', 'timed_out'],
   succeeded: [],
@@ -31,15 +31,44 @@ type StepKey = Pick<typeof stepRuns.$inferSelect, 'runId' | 'nodeId' | 'iteratio
   leaseId?: string | null;
 };
 const stepLeaseExpiry = sql`clock_timestamp() + interval '60 seconds'`;
+const runDeadline = sql`(${workflowRuns.createdAt} AT TIME ZONE 'UTC') + ${workflowRuns.maxDurationMs} * interval '1 millisecond'`;
+export const overdueRun = and(
+  inArray(workflowRuns.status, ['queued', 'running', 'waiting']),
+  sql`${runDeadline} <= clock_timestamp()`,
+);
 export type RunTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export async function lockRun(tx: RunTransaction, runId: string) {
   const [run] = await tx
-    .select({ status: workflowRuns.status })
+    .select({ status: workflowRuns.status, maxDurationMs: workflowRuns.maxDurationMs })
     .from(workflowRuns)
     .where(eq(workflowRuns.id, runId))
     .for('update');
   return run;
+}
+
+export async function remainingRunDurationMs(tx: RunTransaction, runId: string) {
+  const [run] = await tx
+    .select({
+      remaining: sql<number | null>`
+        (extract(epoch FROM (${runDeadline} - clock_timestamp())) * 1000)::double precision
+      `,
+    })
+    .from(workflowRuns)
+    .where(eq(workflowRuns.id, runId));
+  return run?.remaining ?? null;
+}
+
+export async function timeOutRun(tx: RunTransaction, runId: string): Promise<boolean> {
+  // Mark the run first to keep the same lock order as claims and advancement.
+  const [run] = await tx
+    .update(workflowRuns)
+    .set({ status: 'timed_out', finishedAt: sql`clock_timestamp() AT TIME ZONE 'UTC'` })
+    .where(and(eq(workflowRuns.id, runId), overdueRun))
+    .returning({ id: workflowRuns.id });
+  if (!run) return false;
+  await cancelRemainingSteps(tx, runId, true);
+  return true;
 }
 
 export async function cancelRemainingSteps(

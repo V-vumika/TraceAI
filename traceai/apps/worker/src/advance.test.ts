@@ -274,7 +274,9 @@ it.each(cases)('$name', async (scenario) => {
   const select = vi.fn(() => ({ from: () => ({ where: async () => rows }) }));
   const tx = { select } as unknown as RunTransaction;
 
-  vi.mocked(lockRun).mockResolvedValue(runStatus === null ? undefined : { status: runStatus });
+  vi.mocked(lockRun).mockResolvedValue(
+    runStatus === null ? undefined : { status: runStatus, maxDurationMs: null },
+  );
   const writes = vi.mocked(transitionStep).mockResolvedValue(persisted);
   if (stale) writes.mockResolvedValueOnce(undefined);
   if (childWriteRejected) writes.mockResolvedValueOnce(persisted).mockResolvedValueOnce(undefined);
@@ -355,7 +357,10 @@ it('queues each eligible node once and completes generated DAGs', async () => {
         }),
       } as unknown as RunTransaction;
       let runStatus = 'running';
-      vi.mocked(lockRun).mockImplementation(async () => ({ status: runStatus }));
+      vi.mocked(lockRun).mockImplementation(async () => ({
+        status: runStatus,
+        maxDurationMs: null,
+      }));
       vi.mocked(transitionStep).mockImplementation(async (_tx, job, from, to) => {
         const row = rows.get(job.nodeId);
         if (!row || row.iteration !== job.iteration || row.status !== from) return undefined;
