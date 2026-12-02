@@ -17,12 +17,14 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
     );
     const active = randomUUID();
     const overdue = randomUUID();
+    const cancelled = randomUUID();
     const workflowId = randomUUID();
     const old = new Date(Date.now() - 120_000);
     const future = new Date(Date.now() + 600_000);
     await tx.insert(workflowRuns).values([
       { id: active, workflowId, status: 'running', createdAt: old },
       { id: overdue, workflowId, status: 'running', maxDurationMs: 60_000, createdAt: old },
+      { id: cancelled, workflowId, status: 'cancelled', finishedAt: old },
     ]);
     await tx.insert(stepRuns).values([
       { runId: active, nodeId: 'lost', status: 'queued', createdAt: old },
@@ -67,6 +69,20 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
       },
       { runId: overdue, nodeId: 'overdue-queued', status: 'queued', queuedAt: old },
       { runId: overdue, nodeId: 'finished', status: 'succeeded' },
+      {
+        runId: cancelled,
+        nodeId: 'cancelled-expired',
+        status: 'running',
+        leaseId: randomUUID(),
+        leaseExpiresAt: old,
+      },
+      {
+        runId: cancelled,
+        nodeId: 'cancelled-live',
+        status: 'running',
+        leaseId: randomUUID(),
+        leaseExpiresAt: future,
+      },
     ]);
 
     const recoverJob = vi.fn();
@@ -110,6 +126,18 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
         }),
         expect.objectContaining({ nodeId: 'overdue-queued', status: 'cancelled' }),
         expect.objectContaining({ nodeId: 'finished', status: 'succeeded' }),
+        expect.objectContaining({
+          nodeId: 'cancelled-expired',
+          status: 'cancelled',
+          leaseId: null,
+          leaseExpiresAt: null,
+          finishedAt: expect.any(Date),
+        }),
+        expect.objectContaining({
+          nodeId: 'cancelled-live',
+          status: 'running',
+          leaseExpiresAt: future,
+        }),
       ]),
     );
   });

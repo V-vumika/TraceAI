@@ -4,6 +4,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import {
   client,
+  cancelRemainingSteps,
   db,
   stepRuns,
   workflowRuns,
@@ -14,6 +15,7 @@ import {
 import {
   compileGraph,
   StepDispatcher,
+  runCancellationKey,
   stepJobId,
   stepQueueName,
   stepRedisConnection,
@@ -391,6 +393,70 @@ it('persists a timed-out node attempt and dispatches its retry', async () => {
   }
 }, 30000);
 
+it('aborts an in-flight step on the Redis flag and saves it as cancelled without retrying', async () => {
+  const runId = await seedRun('queued', 'queued');
+  const dispatcher = new StepDispatcher({ connection: stepRedisConnection(process.env) });
+  const enqueue = vi.fn();
+  const error = {
+    code: 'cancelled',
+    message: 'Execution was cancelled.',
+    retryable: false,
+  } as const;
+  let finish: (() => void) | undefined;
+  const onAbort = vi.fn();
+  const handler = vi.fn(
+    (...[, , , signal]: Parameters<typeof executeClaimedStep>) =>
+      new Promise<StepCompletion>((resolve) => {
+        finish = () => resolve({ status: 'error', error, logs: [], durationMs: 0 });
+        signal.addEventListener(
+          'abort',
+          () => {
+            onAbort(signal.reason);
+            finish?.();
+          },
+          { once: true },
+        );
+      }),
+  );
+  const processing = processStepJob(job(runId, 'left'), redis, handler, { enqueue });
+  try {
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce(), { timeout: 5000 });
+    await db.transaction(async (tx) => {
+      await tx.update(workflowRuns).set({ status: 'cancelled' }).where(eq(workflowRuns.id, runId));
+      await cancelRemainingSteps(tx, runId);
+    });
+    await dispatcher.signalRunCancellation(runId);
+    const key = runCancellationKey(runId);
+    expect(await redis.get(key)).toBe('1');
+    expect(await redis.ttl(key)).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(onAbort).toHaveBeenCalledOnce(), { timeout: 5000 });
+    await processing;
+    expect(await readSteps(runId)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          nodeId: 'left',
+          status: 'cancelled',
+          error,
+          leaseId: null,
+          finishedAt: expect.any(Date),
+        }),
+        expect.objectContaining({ nodeId: 'right', status: 'cancelled' }),
+        expect.objectContaining({ nodeId: 'child', status: 'cancelled' }),
+      ]),
+    );
+    await processStepJob(job(runId, 'right'), redis, handler, { enqueue });
+    expect(handler).toHaveBeenCalledOnce();
+    expect(enqueue).not.toHaveBeenCalled();
+  } finally {
+    finish?.();
+    await Promise.allSettled([
+      processing,
+      dispatcher.close(),
+      redis.del(runCancellationKey(runId)),
+    ]);
+  }
+}, 30000);
+
 it('persists a Delay and wakes it on a new worker after the first job finishes', async () => {
   const runId = await seedRun('queued', 'succeeded');
   const first = job(runId, 'left');
@@ -618,7 +684,7 @@ it('fails the run and cancels outstanding steps while saving in-flight results',
   expect(await readSteps(cancelledId)).toEqual(
     expect.arrayContaining([
       pending,
-      expect.objectContaining({ nodeId: 'left', status: 'succeeded' }),
+      expect.objectContaining({ nodeId: 'left', status: 'cancelled', output: success.output }),
     ]),
   );
   expect(await readSteps(failedId)).toEqual(

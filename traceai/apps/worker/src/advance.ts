@@ -38,6 +38,15 @@ export async function advance(
   if (!run) return [];
   const step = leaseId === undefined ? job : { ...job, leaseId };
 
+  if (run.status === 'cancelled') {
+    await transitionStep(tx, step, 'running', 'cancelled', {
+      branch: null,
+      output: result.status === 'success' ? result.output : undefined,
+      error: result.status === 'error' ? result.error : null,
+    });
+    return [];
+  }
+
   if (result.status === 'waiting' && run.status !== 'running') {
     await transitionStep(tx, step, 'running', 'cancelled');
     return [];

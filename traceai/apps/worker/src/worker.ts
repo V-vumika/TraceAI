@@ -3,6 +3,7 @@ import { db, lockRun, renewStepLease, transitionRun } from '@traceai/db';
 import type { Redis } from 'ioredis';
 import { loadRunGraph } from './run-graph';
 import {
+  runCancellationKey,
   stepQueueName,
   type CompiledGraph,
   type StepDispatcher,
@@ -70,14 +71,45 @@ export async function processStepJob(
   }, 20_000);
   timer.unref();
 
+  const cancellation = new AbortController();
+  const signal = AbortSignal.any([ownership.signal, cancellation.signal]);
+  let checking = false;
+  let finished = false;
+  const checkCancellation = async () => {
+    if (checking || signal.aborted) return;
+    checking = true;
+    try {
+      if ((await redis.get(runCancellationKey(job.runId))) === '1' && !finished) {
+        cancellation.abort();
+      }
+    } catch {
+      // PostgreSQL still closes the run to further scheduling if Redis is unavailable.
+    } finally {
+      checking = false;
+    }
+  };
+  void checkCancellation();
+  const cancellationTimer = setInterval(() => void checkCancellation(), 1000);
+  cancellationTimer.unref();
+
   let ready;
   try {
-    const result = await onClaimed(claimed.step, job, claimed.graph, ownership.signal);
+    let result = await onClaimed(claimed.step, job, claimed.graph, signal);
+    if (!result && cancellation.signal.aborted) {
+      result = {
+        status: 'error',
+        error: { code: 'cancelled', message: 'Execution was cancelled.', retryable: false },
+        logs: [],
+        durationMs: 0,
+      };
+    }
     if (!result || ownership.signal.aborted) return;
     ready = await db.transaction((tx) => advance(tx, job, claimed.graph, result, leaseId), {
       isolationLevel: 'read committed',
     });
   } finally {
+    finished = true;
+    clearInterval(cancellationTimer);
     clearInterval(timer);
     await renewal;
   }

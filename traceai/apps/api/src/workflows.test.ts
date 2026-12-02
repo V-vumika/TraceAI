@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db, stepRuns, workflowRuns, workflowVersions } from "@traceai/db";
@@ -410,6 +411,70 @@ describe("Workflow routes", () => {
     const { runId } = response.json<{ runId: string }>();
     const steps = await db.select().from(stepRuns).where(eq(stepRuns.runId, runId)).orderBy(stepRuns.nodeId);
     expect(steps.map(({ nodeId, status }) => [nodeId, status])).toEqual([["a", "succeeded"], ["b", "queued"]]);
+  });
+
+  function cancel(id: string, headers?: AuthHeaders) {
+    return app.inject({ method: "POST", url: `/api/v1/runs/${id}/cancel`, headers });
+  }
+
+  it.each(["queued", "running", "waiting"])("cancels a %s run before signalling Redis", async (status) => {
+    const [run] = await db.insert(workflowRuns).values({ workflowId, status }).returning();
+    if (!run) throw new Error("Expected a test run.");
+    const open = ["pending", "queued", "retrying", "waiting"];
+    const future = new Date(Date.now() + 60_000);
+    const leaseId = randomUUID();
+    await db.insert(stepRuns).values([
+      ...open.map((status) => ({
+        runId: run.id,
+        nodeId: status,
+        status,
+        retryAt: status === "retrying" ? future : undefined,
+        resumeAt: status === "waiting" ? future : undefined,
+      })),
+      { runId: run.id, nodeId: "running", status: "running", leaseId, leaseExpiresAt: future },
+      { runId: run.id, nodeId: "succeeded", status: "succeeded", output: "done" },
+    ]);
+    const signal = vi.spyOn(StepDispatcher.prototype, "signalRunCancellation")
+      .mockImplementationOnce(async (id) => {
+        const saved = await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, id) });
+        expect(saved).toMatchObject({ status: "cancelled", finishedAt: expect.any(Date) });
+        const steps = await db.query.stepRuns.findMany({ where: eq(stepRuns.runId, id) });
+        expect(steps).toEqual(expect.arrayContaining([
+          ...open.map((nodeId) => expect.objectContaining({
+            nodeId, status: "cancelled", finishedAt: expect.any(Date), retryAt: null, resumeAt: null,
+          })),
+          expect.objectContaining({ nodeId: "running", status: "running", leaseId }),
+          expect.objectContaining({ nodeId: "succeeded", status: "succeeded", output: "done" }),
+        ]));
+      });
+    const unauthorized = await cancel(run.id);
+    expect(unauthorized.statusCode).toBe(401);
+    expect(unauthorized.headers["content-type"]).toContain("application/problem+json");
+    expect((await cancel("missing", owner)).statusCode).toBe(400);
+    expect((await cancel(run.id, stranger)).statusCode).toBe(404);
+    expect(signal).not.toHaveBeenCalled();
+    const response = await cancel(run.id.toUpperCase(), owner);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ runId: run.id, status: "cancelled" });
+    expect(signal).toHaveBeenCalledExactlyOnceWith(run.id);
+    // Assert outside the route's best-effort Redis error handler as well.
+    await expect(signal.mock.results[0]?.value).resolves.toBeUndefined();
+
+    const before = await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, run.id) });
+    signal.mockRejectedValueOnce(new Error("Redis unavailable"));
+    const repeated = await cancel(run.id, owner);
+    expect(repeated.statusCode).toBe(200);
+    expect(repeated.json()).toEqual(response.json());
+    expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, run.id) })).toEqual(before);
+  });
+
+  it("leaves a finished run unchanged without signalling Redis", async () => {
+    const { runId } = await persistRun(workflowId, await storeVersion(8, smallGraph), smallGraph, {});
+    const signal = vi.spyOn(StepDispatcher.prototype, "signalRunCancellation");
+    const response = await cancel(runId, owner);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ runId, status: "succeeded" });
+    expect(signal).not.toHaveBeenCalled();
   });
 
   it("rolls back the run when PostgreSQL rejects a step insert", async () => {

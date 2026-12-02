@@ -264,7 +264,8 @@ it.each(cases)('$name', async (scenario) => {
   } = scenario;
   const runId = 'run';
   const job: StepJob = { runId, nodeId: finished, iteration, attempt: 1 };
-  const persistedStatus = result.status === 'success' ? 'succeeded' : 'failed';
+  const persistedStatus =
+    runStatus === 'cancelled' ? 'cancelled' : result.status === 'success' ? 'succeeded' : 'failed';
   const branch = result.status === 'success' ? (result.branch ?? null) : null;
   const rows = [
     { ...step(finished, persistedStatus, iteration), branch },
@@ -281,9 +282,15 @@ it.each(cases)('$name', async (scenario) => {
   const ready = await advance(tx, job, graph ?? undefined, result);
   expect(lockRun).toHaveBeenCalledExactlyOnceWith(tx, runId);
   const payload =
-    result.status === 'success'
-      ? { output: result.output, branch }
-      : { error: result.error, branch, output: tolerated ? { error: result.error } : undefined };
+    runStatus === 'cancelled'
+      ? {
+          output: result.status === 'success' ? result.output : undefined,
+          branch: null,
+          error: null,
+        }
+      : result.status === 'success'
+        ? { output: result.output, branch }
+        : { error: result.error, branch, output: tolerated ? { error: result.error } : undefined };
   const childWrites = updated.map(([nodeId, status]) => [
     tx,
     { ...job, nodeId },

@@ -433,7 +433,7 @@ A similar `run_metrics_1m` view (from `span_kind = 'run'`) powers run success ra
 | KB ingestion queue | BullMQ queue | `bull:kb-ingest:*` |
 | Live run events | Pub/Sub channel | `run:{runId}` |
 | Span buffer | Stream + consumer group `writers` | `spans:stream`, `spans:dlq` |
-| Run cancellation flags | String with TTL | `cancel:{runId}` |
+| Run cancellation flags | String with one-hour TTL. The API sets it after the PostgreSQL commit. | `cancel:{runId}` |
 | Workspace concurrency semaphore | Sorted set (token per active step, scored by expiry) | `sem:ws:{workspaceId}` |
 | Provider rate limiting | Token bucket (Lua script) | `rl:cred:{credentialId}` |
 | API rate limiting | Sliding window | `rl:api:{apiKeyId}`, `rl:hook:{token}` |
@@ -494,8 +494,9 @@ export type NodeResult<T> =
 | `advance` (`apps/worker`) | Locks the run row, saves the step result and branch, and updates child and run status. Returns jobs to dispatch after commit. See `workflow.md` B5. |
 | `retry` | Calculates capped exponential backoff and honors `Retry-After`. The worker saves the next attempt and due time in PostgreSQL before publishing a delayed BullMQ job. See `workflow.md` B6. |
 | `dispatcher` | Enqueues ready steps after commit; applies workspace concurrency and provider rate limits |
-| `reconciler` (`apps/scheduler`) | Runs every 30 seconds under the Redis leader lease. Repairs lost jobs and expired leases, resumes due Delay rows, and cancels open steps when a run times out. |
+| `reconciler` (`apps/scheduler`) | Runs every 30 seconds under the Redis leader lease. Repairs lost jobs and expired leases, resumes due Delay rows, closes expired running steps on cancelled runs, and cancels open steps when a run times out. |
 | Durable Delay | The executor returns `status: 'waiting'` with a wake-up time. The worker saves it in `step_runs.resume_at`, clears the lease, and dispatches a separate resume job after commit. The due resume returns the saved input and advances the same attempt. |
+| Run cancellation | The API records cancellation and closes unclaimed steps in one PostgreSQL transaction. Running workers poll the Redis flag and pass an abort signal to their executors. The worker checks the run status under lock before finalizing the step or scheduling downstream work. |
 | `payloads` | Offloads outputs > 256 KB to S3; transparent load on read |
 
 ### 7.3 Concurrency & Correctness

@@ -28,6 +28,10 @@ export function stepRedisConnection(env: NodeJS.ProcessEnv) {
     : { host: env.REDIS_HOST ?? '127.0.0.1', port: Number(env.REDIS_PORT ?? 6379) };
 }
 
+export function runCancellationKey(runId: string): string {
+  return 'cancel:' + runId;
+}
+
 export class StepDispatcher {
   private queue?: Queue<StepJob>;
 
@@ -36,6 +40,17 @@ export class StepDispatcher {
   private getQueue(): Queue<StepJob> {
     if (!this.queue) this.queue = new Queue<StepJob>(stepQueueName, this.options);
     return this.queue;
+  }
+
+  async signalRunCancellation(runId: string): Promise<void> {
+    const queue = this.getQueue();
+    try {
+      const redis = await queue.client;
+      await redis.set(runCancellationKey(runId), '1', { EX: 3600 });
+    } catch (error) {
+      if (this.queue === queue) await this.close();
+      throw error;
+    }
   }
 
   async enqueue(steps: StepDispatch[]): Promise<void> {

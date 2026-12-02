@@ -15,7 +15,7 @@ import {
   workflowVersions,
 } from "@traceai/db";
 import { GraphCompilationError, StepDispatcher, stepRedisConnection } from "@traceai/engine";
-import { persistRun } from "./runs";
+import { cancelRun, persistRun } from "./runs";
 import argon2 from "argon2";
 import jwt from "jsonwebtoken";
 import fastifyCors from "@fastify/cors";
@@ -425,6 +425,37 @@ app.post(
         .type("application/problem+json")
         .send({ ...problem(422, error.message, request.url), problems: error.problems });
     }
+  },
+);
+
+app.post<{ Params: { runId: string } }>(
+  "/api/v1/runs/:runId/cancel",
+  { preHandler: async (request) => { await request.jwtVerify(); } },
+  async (request, reply) => {
+    const parsed = uuidSchema.safeParse(request.params.runId);
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .type("application/problem+json")
+        .send(problem(400, "Invalid run ID.", request.url));
+    }
+
+    const runId = parsed.data.toLowerCase();
+    const run = await cancelRun(runId, request.user.sub);
+    if (!run) {
+      return reply
+        .status(404)
+        .type("application/problem+json")
+        .send(problem(404, "Run not found.", request.url));
+    }
+    if (run.status === "cancelled") {
+      try {
+        await stepDispatcher.signalRunCancellation(runId);
+      } catch (err) {
+        request.log.error({ err, runId }, "Redis cancellation signal failed after run commit");
+      }
+    }
+    return reply.send({ runId, status: run.status });
   },
 );
 

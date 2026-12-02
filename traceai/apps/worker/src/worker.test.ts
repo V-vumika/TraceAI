@@ -38,7 +38,8 @@ const claimed: ClaimedStep = {
   error: null,
 };
 
-const redis = {} as Redis;
+const get = vi.fn();
+const redis = { get } as unknown as Redis;
 const dispatcher = { enqueue: vi.fn() };
 const loadGraph = vi.mocked(loadRunGraph);
 const success: StepCompletion = { status: 'success', output: 'done', logs: [], durationMs: 1 };
@@ -46,6 +47,7 @@ const success: StepCompletion = { status: 'success', output: 'done', logs: [], d
 describe('step job processor', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    get.mockResolvedValue(null);
     vi.mocked(lockRun).mockResolvedValue({ status: 'queued' });
   });
 

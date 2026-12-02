@@ -1,6 +1,15 @@
-import { db, stepRuns, workflowRuns } from "@traceai/db";
+import {
+  cancelRemainingSteps,
+  db,
+  memberships,
+  stepRuns,
+  transitionRun,
+  workflowRuns,
+  workflows,
+} from "@traceai/db";
 import { compileGraph, GraphCompilationError, nextPendingStatus, type StepJob } from "@traceai/engine";
 import type { Graph } from "@traceai/nodes";
+import { and, eq, inArray } from "drizzle-orm";
 
 export async function persistRun(
   workflowId: string,
@@ -62,5 +71,30 @@ export async function persistRun(
     );
 
     return { runId: run.id, readySteps };
+  });
+}
+
+export async function cancelRun(runId: string, userId: string) {
+  return db.transaction(async (tx) => {
+    const [run] = await tx
+      .select({ status: workflowRuns.status })
+      .from(workflowRuns)
+      .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+      .innerJoin(memberships, eq(memberships.workspaceId, workflows.workspaceId))
+      .where(
+        and(
+          eq(workflowRuns.id, runId),
+          eq(memberships.userId, userId),
+          inArray(memberships.role, ["owner", "member"]),
+        ),
+      )
+      .for("update", { of: workflowRuns });
+    if (!run) return;
+    const { status } = run;
+    if (status !== "queued" && status !== "running" && status !== "waiting") return run;
+
+    await transitionRun(tx, runId, status, "cancelled");
+    await cancelRemainingSteps(tx, runId);
+    return { status: "cancelled" };
   });
 }

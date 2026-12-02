@@ -61,6 +61,20 @@ async function prepareJob(
   return database.transaction(async (tx) => {
     const run = await lockRun(tx, runId);
     signal.throwIfAborted();
+    if (run?.status === 'cancelled') {
+      await tx
+        .update(stepRuns)
+        .set({
+          status: 'cancelled',
+          finishedAt: clock,
+          retryAt: null,
+          resumeAt: null,
+          leaseId: null,
+          leaseExpiresAt: null,
+        })
+        .where(and(eq(stepRuns.id, id), expiredLease));
+      return;
+    }
     if (!run || !runStatuses.includes(run.status)) return;
     const [step] = await tx
       .select({
@@ -110,8 +124,10 @@ export async function reconcileOnce(
       .innerJoin(workflowRuns, eq(stepRuns.runId, workflowRuns.id))
       .where(
         and(
-          inArray(workflowRuns.status, runStatuses),
-          recoverableStep,
+          or(
+            and(inArray(workflowRuns.status, runStatuses), recoverableStep),
+            and(eq(workflowRuns.status, 'cancelled'), expiredLease),
+          ),
           after ? gt(stepRuns.id, after) : undefined,
         ),
       )

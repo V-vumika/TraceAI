@@ -360,14 +360,12 @@ Loop node receives array input (N items)
 
 ### B10. Cancellation
 
-```
-POST /runs/:id/cancel
-  → run.status = cancelled (if not terminal)
-  → pending / queued / waiting steps → cancelled
-  → running steps: a cancellation flag is set in Redis; executors check it (LLM streaming aborts via AbortController);
-                   when they finish, their results are saved, but advance() schedules nothing
-  → event published to UI
-```
+Workspace owners and members can call `POST /api/v1/runs/:runId/cancel`. The response is HTTP 200 with `{ runId, status }`. A terminal run returns its current status. An unknown run or a run outside the caller's workspace returns HTTP 404.
+
+1. The API locks the run and commits its `cancelled` status and finish time. Pending, queued, retrying, and waiting steps are cancelled in the same transaction. Jobs already in the queue cannot claim work from the cancelled run.
+2. After commit, the API sets `cancel:{runId}` in Redis with a one-hour lifetime. A repeated cancellation can set the flag again. If Redis is unavailable, the API logs the failure and returns the committed status. [Redis SET](https://redis.io/docs/latest/commands/set/)
+3. Active workers check the flag on claim and about once per second and abort cancellable work through the executor signal. When a step finishes, the worker saves its result or error, marks it cancelled, and clears its lease. PostgreSQL blocks new work even when Redis is unavailable.
+4. The reconciler closes any step left running by a crashed worker after its lease expires. Live UI status events are tracked separately.
 
 ### B11. Live UI Updates
 
