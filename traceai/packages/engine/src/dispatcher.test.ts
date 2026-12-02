@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { StepDispatcher, stepJobId } from './dispatcher';
+import { StepDispatcher, stepIdempotencyKey, stepJobId, type StepJob } from './dispatcher';
 
 const queue = vi.hoisted(() => ({ addBulk: vi.fn(), close: vi.fn() }));
 vi.mock('bullmq', () => ({
@@ -77,4 +77,33 @@ describe('step dispatch', () => {
       await dispatcher.close();
     }
   });
+});
+
+const step: StepJob = { runId: 'run', nodeId: 'submit:order', iteration: 0, attempt: 1 };
+
+it('reuses the same idempotency key across attempts and recovered jobs', () => {
+  const retry: StepJob = { ...step, attempt: 2 };
+  const resume: StepJob = { ...retry, resume: true };
+  expect(stepIdempotencyKey(step)).toBe('run:submit%3Aorder:0');
+  expect(stepIdempotencyKey(retry)).toBe(stepIdempotencyKey(step));
+  expect(stepIdempotencyKey(resume)).toBe(stepIdempotencyKey(step));
+});
+
+it('distinguishes runs, nodes, and iterations, including literal percent escapes', () => {
+  const keys = [
+    step,
+    { ...step, runId: 'other' },
+    { ...step, nodeId: 'submit%3Aorder' },
+    { ...step, iteration: 1 },
+  ].map(stepIdempotencyKey);
+  expect(new Set(keys).size).toBe(keys.length);
+});
+
+it('encodes unsafe header characters and bounds long keys deterministically', () => {
+  expect(stepIdempotencyKey({ ...step, nodeId: '新\r\n' })).toBe('run:%E6%96%B0%0D%0A:0');
+  const long = { ...step, nodeId: 'a'.repeat(300) };
+  const key = stepIdempotencyKey(long);
+  expect(key).toMatch(/^sha256:[a-f0-9]{64}$/);
+  expect(stepIdempotencyKey(long)).toBe(key);
+  expect(stepIdempotencyKey({ ...long, iteration: 1 })).not.toBe(key);
 });

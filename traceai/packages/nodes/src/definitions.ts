@@ -43,6 +43,10 @@ export const httpConfig = z.object({
   url: z.string().min(1).describe('Address to call'),
   headers: z.string().default('{}').describe('Request headers as JSON'),
   body: z.string().default('').describe('Request body'),
+  idempotencyKey: z
+    .string()
+    .default('')
+    .describe('Optional key or template for this request. Leave empty to use the default.'),
 });
 
 export const javascriptConfig = z.object({

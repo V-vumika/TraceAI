@@ -35,6 +35,7 @@ function context(
     nodeId: 'node',
     attempt: 1,
     iteration: 0,
+    idempotencyKey: 'run:node:0',
     settings: { timeoutSeconds: 1, maxRetries: 0, continueOnError: false },
     input: { number: 2 },
     trigger: {},
@@ -269,9 +270,52 @@ it('sends the configured HTTP method and body through the validated connector', 
   expect(mock.send).toHaveBeenCalledExactlyOnceWith('{}');
   expect(http.mock.calls[0]?.[1]).toMatchObject({
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'content-length': '2' },
+    headers: {
+      'content-type': 'application/json',
+      'content-length': '2',
+      'idempotency-key': 'run:node:0',
+    },
     signal: expect.any(AbortSignal),
   });
+});
+
+it.each([
+  { method: 'GET', expected: undefined },
+  { method: 'PUT', expected: 'run:node:0' },
+  {
+    method: 'PATCH',
+    idempotencyKey: 'custom',
+    headers: '{"IDEMPOTENCY-KEY":"legacy"}',
+    expected: 'custom',
+  },
+  { method: 'DELETE', headers: '{"IdEmPoTeNcY-KeY":"legacy"}', expected: 'legacy' },
+  { method: 'GET', idempotencyKey: 'explicit', expected: 'explicit' },
+])(
+  'chooses the expected idempotency header for $method ($expected)',
+  async ({ expected, ...config }) => {
+    mockHttp(200, '{}', '8.8.8.8');
+    await expect(
+      executeNode(context('http', { url: 'https://example.com', ...config })),
+    ).resolves.toMatchObject({ status: 'success' });
+    const headers = (http.mock.calls[0]?.[1] as RequestOptions).headers;
+    expect(headers).toEqual(expected === undefined ? {} : { 'idempotency-key': expected });
+  },
+);
+
+it('rejects invalid explicit idempotency headers before sending requests', async () => {
+  await expect(
+    executeNode(
+      context('http', {
+        method: 'POST',
+        url: 'https://example.com',
+        idempotencyKey: 'invalid\nkey',
+      }),
+    ),
+  ).resolves.toMatchObject({
+    status: 'error',
+    error: { code: 'invalid-config', retryable: false },
+  });
+  expect(http).not.toHaveBeenCalled();
 });
 
 it.each(['headers', 'body'] as const)(
@@ -322,7 +366,9 @@ it('blocks private HTTP addresses and returns a safe-mode fixture without networ
     error: { code: 'invalid-config' },
   });
   await expect(
-    executeNode(context('http', { url: 'https://example.com' }, { safeMode: true })),
+    executeNode(
+      context('http', { method: 'POST', url: 'https://example.com' }, { safeMode: true }),
+    ),
   ).resolves.toMatchObject({ status: 'success', output: { status: 200, body: null } });
   expect(http).not.toHaveBeenCalled();
   await expect(executeNode(context('http', { url: 'https://example.com' }))).resolves.toMatchObject(

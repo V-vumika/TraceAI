@@ -116,6 +116,19 @@ export async function executeHttp(
 ) {
   const url = readUrl(config.url);
   const headers = readHeaders(config.headers);
+  if (config.idempotencyKey) {
+    try {
+      validateHeaderValue('Idempotency-Key', config.idempotencyKey);
+    } catch {
+      throw new NodeExecutionError(
+        'invalid-config',
+        'The HTTP idempotency key is not a valid header value.',
+      );
+    }
+    headers['idempotency-key'] = config.idempotencyKey;
+  } else if (config.method !== 'GET') {
+    headers['idempotency-key'] ??= context.idempotencyKey;
+  }
   if (context.safeMode) return { status: 200, headers: {}, body: null };
 
   const send = url.protocol === 'https:' ? httpsRequest : httpRequest;

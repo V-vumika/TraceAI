@@ -324,7 +324,9 @@ Three layers:
    - Clears expired step leases and restores the same attempt to its claimable state. Job IDs deduplicate delivery, and PostgreSQL guards claims and completions.
    - Closes overdue runs that have no active worker, including queued and waiting runs, using the same deadline check as the worker. The run status and cancellation of open steps commit together.
 
-**Side-effect safety:** a crash *after* an external call but *before* the DB commit can cause a re-execution. Mitigation: side-effect nodes send an idempotency key (`runId:nodeId:iteration`) to APIs that support it (Stripe-style `Idempotency-Key` header, email providers), and expose an "idempotency key" field so users can pass it in custom HTTP calls. Documented as **at-least-once execution, exactly-once state**.
+**HTTP idempotency.** The worker derives a key from the run, node, and iteration and reuses it across retries and crash recovery. HTTP nodes send it as `Idempotency-Key` on POST, PUT, PATCH, and DELETE. The **Idempotency Key** field accepts a literal or a template such as `order-{{ input.orderId }}`. Use a value that stays the same when the same request is retried. A nonempty field takes precedence over a key in the Headers JSON. With the field empty, a key in the Headers JSON takes precedence over the generated key. GET sends a key only when one is explicitly configured.
+
+A crash after an external call can cause the request to run again. Reusing the key lets APIs that support idempotency recognize the same operation. Duplicate handling depends on the receiving API. [Stripe idempotent requests](https://docs.stripe.com/api/idempotent_requests)
 
 **Scheduler leadership:** start the service with `pnpm --filter @traceai/scheduler start`. It uses `DATABASE_URL` for PostgreSQL and `REDIS_URL` or `REDIS_HOST` and `REDIS_PORT` for Redis. Each instance tries to acquire `leader:scheduler` and renews its 15-second lease every five seconds while it leads. The elected scheduler runs one reconciliation pass at a time and stops taking on work when its lease ends. Shutdown tries to release the lease so a standby can acquire it.
 

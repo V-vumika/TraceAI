@@ -66,6 +66,8 @@ export type ExecContext = {
   attempt: number;
   // Which pass of a loop. 0 when there is no loop.
   iteration: number;
+  // Stable for the same run, node, and iteration across retries and recovery.
+  idempotencyKey: string;
   // The node config after {{ }} expressions are filled in.
   config: Record<string, unknown>;
   settings: CommonSettings;

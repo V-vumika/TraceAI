@@ -31,7 +31,7 @@ type JsonObjectSchema = {
 };
 
 // Fields where the user can write {{ }} expressions.
-const EXPRESSION_FIELDS = new Set(['prompt', 'url', 'body', 'expression']);
+const EXPRESSION_FIELDS = new Set(['prompt', 'url', 'body', 'expression', 'idempotencyKey']);
 
 // Of those, the ones that need more than one line.
 const MULTILINE_FIELDS = new Set(['prompt', 'body']);

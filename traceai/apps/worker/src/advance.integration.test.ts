@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { Readable } from 'node:stream';
 import { Queue, QueueEvents, Worker } from 'bullmq';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -25,6 +29,8 @@ import { advance, type StepCompletion } from './advance';
 import { executeClaimedStep } from './execute-step';
 import { createGraphRedis } from './graph-cache';
 import { createStepWorker, processStepJob } from './worker';
+
+vi.mock('node:https', { spy: true });
 
 const workspaceId = randomUUID();
 const workflowId = randomUUID();
@@ -346,6 +352,96 @@ it.each(['succeeded', 'failed'] as const)(
     }
   },
   60000,
+);
+
+it.each([
+  { version: 20, idempotencyKey: undefined },
+  { version: 21, idempotencyKey: 'order-{{ input.orderId }}' },
+])(
+  'reuses the HTTP idempotency key after a persisted retry (version $version)',
+  async ({ version, idempotencyKey }) => {
+    const httpVersion = randomUUID();
+    const runId = randomUUID();
+    const input = { orderId: 'A17' };
+    const work = job(runId, 'submit:order');
+    const versionDefinition = {
+      nodes: [
+        { id: 'start', data: { nodeType: 'manual-trigger' } },
+        {
+          id: work.nodeId,
+          data: {
+            nodeType: 'http',
+            config: { method: 'POST', url: 'https://example.com/orders', idempotencyKey },
+            settings: { maxRetries: 1 },
+          },
+        },
+      ],
+      edges: [{ id: 'start-order', source: 'start', target: work.nodeId }],
+    };
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(workflowVersions)
+        .values({ id: httpVersion, workflowId, version, definition: versionDefinition });
+      await tx.insert(workflowRuns).values({
+        id: runId,
+        workflowId,
+        workflowVersionId: httpVersion,
+        status: 'queued',
+        input,
+      });
+      await tx.insert(stepRuns).values([
+        { runId, nodeId: 'start', status: 'succeeded', output: input },
+        { runId, nodeId: work.nodeId, status: 'queued' },
+      ]);
+    });
+    runIds.push(runId);
+
+    const seenKeys: unknown[] = [];
+    const http = vi.mocked(httpsRequest).mockImplementation(((
+      _url: URL,
+      options: RequestOptions,
+      respond: (message: IncomingMessage) => void,
+    ) => {
+      const request = new EventEmitter() as ClientRequest;
+      request.end = (() => {
+        seenKeys.push((options.headers as Record<string, string>)['idempotency-key']);
+        respond(
+          Object.assign(Readable.from(['{}']), {
+            statusCode: seenKeys.length === 1 ? 503 : 200,
+            headers: { 'content-type': 'application/json' },
+          }) as unknown as IncomingMessage,
+        );
+        return request;
+      }) as ClientRequest['end'];
+      return request;
+    }) as typeof httpsRequest);
+    const enqueue = vi.fn();
+    try {
+      await processStepJob(work, redis, executeClaimedStep, { enqueue });
+      const next = { ...work, attempt: 2 };
+      expect(enqueue).toHaveBeenCalledExactlyOnceWith([{ ...next, retryAt: expect.any(Date) }]);
+      const step = (await readSteps(runId)).find(({ nodeId }) => nodeId === work.nodeId);
+      expect(step).toMatchObject({ status: 'retrying', attempt: 2, leaseId: null });
+      await db
+        .update(stepRuns)
+        .set({ retryAt: new Date(0) })
+        .where(and(eq(stepRuns.runId, runId), eq(stepRuns.nodeId, work.nodeId)));
+      await processStepJob(next, redis, executeClaimedStep, { enqueue });
+      const expected = idempotencyKey ? 'order-A17' : `${runId}:submit%3Aorder:0`;
+      expect(seenKeys).toEqual([expected, expected]);
+      expect(await readSteps(runId)).toContainEqual(
+        expect.objectContaining({
+          nodeId: work.nodeId,
+          status: 'succeeded',
+          attempt: 2,
+        }),
+      );
+    } finally {
+      http.mockRestore();
+      await redis.del(`graph:${httpVersion}`).catch(() => undefined);
+    }
+  },
+  30000,
 );
 
 it('persists a timed-out node attempt and dispatches its retry', async () => {

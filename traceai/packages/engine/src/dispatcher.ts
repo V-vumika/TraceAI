@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Queue, type QueueOptions } from 'bullmq';
 
 export const stepQueueName = 'steps';
@@ -20,6 +21,16 @@ export function stepJobId({ runId, nodeId, iteration, attempt, resume }: StepJob
   return encodeURIComponent(
     [runId, nodeId, iteration, attempt, ...(resume ? ['resume'] : [])].join(':'),
   );
+}
+
+export function stepIdempotencyKey({
+  runId,
+  nodeId,
+  iteration,
+}: Pick<StepJob, 'runId' | 'nodeId' | 'iteration'>): string {
+  const key = `${runId}:${encodeURIComponent(nodeId)}:${iteration}`;
+  // Keep automatic values within the length limit used by APIs such as Stripe.
+  return key.length <= 255 ? key : 'sha256:' + createHash('sha256').update(key).digest('hex');
 }
 
 export function stepRedisConnection(env: NodeJS.ProcessEnv) {

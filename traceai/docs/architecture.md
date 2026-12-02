@@ -470,7 +470,7 @@ export interface ExecContext<TConfig, TInput> {
   config: TConfig;                      // expressions already resolved
   input: TInput;                        // upstream data
   credentials: CredentialAccessor;      // decrypt on demand, in memory only
-  idempotencyKey: string;               // `${runId}:${nodeId}:${iteration}`
+  idempotencyKey: string;               // stable for each run, node, and iteration
   signal: AbortSignal;                  // timeout + cancellation
   tracer: SpanHelper;                   // create child spans (llm/http/tool)
   logger: StepLogger;
@@ -498,6 +498,7 @@ export type NodeResult<T> =
 | Durable Delay | The executor returns `status: 'waiting'` with a wake-up time. The worker saves it in `step_runs.resume_at`, clears the lease, and dispatches a separate resume job after commit. The due resume returns the saved input and advances the same attempt. |
 | Run cancellation | The API records cancellation and closes unclaimed steps in one PostgreSQL transaction. Running workers poll the Redis flag and pass an abort signal to their executors. The worker checks the run status under lock before finalizing the step or scheduling downstream work. |
 | Per-run deadline | The worker and reconciler share a PostgreSQL check against `created_at + max_duration_ms`. The worker checks at claim and completion and uses the remaining budget to signal active executors. When the deadline is reached, one transaction records `timed_out` and cancels open steps. |
+| Step idempotency | The engine generates `runId:encodedNodeId:iteration` and uses a SHA-256 digest for keys longer than 255 characters. The worker passes the key in `ExecContext`. HTTP uses it for write requests unless a custom key is configured. |
 | `payloads` | Offloads outputs > 256 KB to S3; transparent load on read |
 
 ### 7.3 Concurrency & Correctness

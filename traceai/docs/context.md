@@ -234,6 +234,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | 1. Retry classification, backoff, attempts, timeouts | Done (tasks 65–68). The worker aborts timed-out attempts and uses the retry budget to decide whether to schedule another attempt. |
 | **4** | 2. Step leases, scheduler, reconciler | Done (tasks 69–71). The elected scheduler recovers lost jobs, expired leases, due delays, and overdue runs. |
 | **4** | 3. Durable Delay, cancellation, run deadline | Done (tasks 72–74). The worker and scheduler enforce the optional run duration. |
+| **4** | 4. Idempotency and workspace concurrency | HTTP idempotency is complete (task 75). Per-workspace concurrency is next (task 76). |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -286,6 +287,8 @@ Workspace owners and members can cancel runs through the API. PostgreSQL immedia
 
 Run creation accepts optional `maxDurationMs`. The deadline starts at creation and includes queueing, retry delays, and Delay waits. Workers enforce it before executing jobs and accepting results. The reconciler closes overdue runs without an active worker.
 
+Each step has a stable `ExecContext.idempotencyKey`. The HTTP node uses it by default on write requests and accepts a custom key or template. See [HTTP idempotency](./workflow.md#b7-crash-recovery).
+
 ### Packages
 - **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Migration `0009_run_recovery` adds `queued_at`, `resume_at`, and `max_duration_ms`. Seed the demo with `pnpm --filter @traceai/db seed`.
 - **Run and step transitions:** `transitionRun` and `transitionStep` update a row only if its current status matches the expected status. A successful update returns the row with its new status and timestamps. Stale updates return `undefined`. Invalid transition pairs throw before writing.
@@ -320,7 +323,7 @@ The design docs describe the finished product. The code is earlier and some choi
 | **Node categories** | lowercase `trigger, ai, logic, action, code, data, output` | `Triggers`, `AI`, `Logic`, `Actions` | Align when the node set grows |
 | **`NodeDefinition`** | also has `outputSchema`, `sideEffect`, `credentialTypes`, `defaults`, `execute`, `mock` | `type`, `label`, `description`, `category`, `configSchema` only | Add the rest when executors are written |
 | **`NodeResult`** | `kind: 'success' \| 'wait' \| 'error'`, with `branch` | `status: 'success' \| 'waiting' \| 'error' \| 'skipped'`. Delay uses `waiting` with `resumeAt`. | Extend the waiting result for approvals when they are implemented. |
-| **`ExecContext`** | has `stepId`, `credentials`, `idempotencyKey`, `tracer`, `logger` | has `attempt`, `iteration`, `settings`, `trigger`, `log`, no credentials or tracer | Align with section 7.1 |
+| **`ExecContext`** | has `stepId`, `credentials`, `idempotencyKey`, `tracer`, `logger` | has `idempotencyKey`, `attempt`, `iteration`, `settings`, `trigger`, `log`, no credentials or tracer | Align with section 7.1 |
 | **Expression variables** | `{{trigger.body.message}}`, `{{nodes.classify.output.category}}` | autocomplete offers `input` and `trigger` only | Extend when the resolver (Week 3 Day 2) is built |
 | **Table names** | `runs`, `step_runs` | `workflow_runs`, `step_runs` | Rename or keep, but update `architecture.md` |
 | **`workflows` table** | `draft_graph`, `published_version_id`, `created_by` | `draft_graph`, `definition` (not null), no `published_version_id` | Replace `definition` with `published_version_id` when versions are built |
@@ -396,7 +399,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add idempotency keys to execution context and the HTTP node** (task 75). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Add per-workspace concurrency limits** (task 76). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
