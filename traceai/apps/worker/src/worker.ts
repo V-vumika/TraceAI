@@ -29,12 +29,20 @@ export async function processStepJob(
   const claimed = await db.transaction(async (tx) => {
     // Use the same lock order as advance, which may cancel queued steps.
     const run = await lockRun(tx, job.runId);
-    if (run?.status !== 'queued' && run?.status !== 'running') return;
+    if (
+      !run ||
+      (run.status !== 'queued' &&
+        run.status !== 'running' &&
+        !(job.resume && run.status === 'waiting'))
+    )
+      return;
     const step = await claimStep(job, tx);
     if (!step) return;
     // A failed source load rolls the claim back. Duplicate jobs never touch the cache.
     const graph = await loadRunGraph(redis, step.runId, tx);
-    if (run.status === 'queued') await transitionRun(tx, step.runId, 'queued', 'running');
+    if (run.status === 'queued' || run.status === 'waiting') {
+      await transitionRun(tx, step.runId, run.status, 'running');
+    }
     return { step, graph };
   });
   const leaseId = claimed?.step.leaseId;

@@ -129,6 +129,7 @@ stateDiagram-v2
     [*] --> queued: run created
     queued --> running: first step picked up
     queued --> cancelled: user cancels
+    queued --> timed_out: run exceeded max duration
     running --> waiting: all active steps are waiting (delay / approval)
     waiting --> running: wait resolved
     running --> succeeded: all terminal steps done, no unhandled failure
@@ -158,12 +159,13 @@ stateDiagram-v2
     retrying --> running: worker claims the due retry
     running --> failed: non-retryable error or attempts exhausted
     running --> waiting: delay / approval node
+    waiting --> running: worker claims the due Delay resume
     waiting --> succeeded: wait resolved (time elapsed / approved)
     waiting --> failed: approval rejected (if configured as failure)
     pending --> cancelled: run cancelled
     queued --> cancelled: run cancelled
     retrying --> cancelled: run cancelled
-    running --> cancelled: executor observes cancellation
+    running --> cancelled: executor observes cancellation or run times out
     waiting --> cancelled: run cancelled
     succeeded --> [*]
     failed --> [*]
@@ -250,7 +252,7 @@ Each execution attempt gets a fresh deadline from the published node's `timeoutS
 - **Merge `any`** queues as soon as any active input is satisfied. Later completions leave an already queued merge alone.
 - A pending node is skipped when every input comes from an untaken edge or a skipped parent. This check continues through downstream nodes in the same transaction.
 
-The worker publishes ready jobs after commit. If publishing fails, the steps stay queued in PostgreSQL for the planned reconciler (B7).
+The worker publishes ready jobs after commit. If publishing fails, the steps stay queued in PostgreSQL for the reconciler (B7).
 
 ```text
 function advance(runId, completedNodeId):
@@ -286,7 +288,7 @@ The worker records `StepError.retryable` when a step fails. Node timeouts, tempo
 
 `calculateRetryDelayMs` in `packages/engine/src/retry.ts` uses a 1,000 ms base for the first failure and doubles it after each subsequent failure, up to 30,000 ms. It picks a delay at random from the upper half of that range so retries remain spread out at the cap. For retryable HTTP and provider errors, a valid `Retry-After` value in seconds or as an HTTP date sets a minimum wait and can exceed the local cap. Invalid, out-of-range, or past values leave the local delay in effect. [HTTP date formats](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7) · [Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
 
-The `step_runs` row starts at attempt `1`. `maxRetries` counts additional attempts. On a retryable failure with attempts left, the worker saves the next attempt, `retry_at`, and the error in PostgreSQL, then publishes a delayed BullMQ job after commit. The worker checks the attempt number and due time before claiming the retry. Children stay pending where this step is still a required dependency. A successful retry clears the previous error. If publishing fails, the saved retry remains in PostgreSQL for the planned reconciler in B7.
+The `step_runs` row starts at attempt `1`. `maxRetries` counts additional attempts. On a retryable failure with attempts left, the worker saves the next attempt, `retry_at`, and the error in PostgreSQL, then publishes a delayed BullMQ job after commit. The worker checks the attempt number and due time before claiming the retry. Children stay pending where this step is still a required dependency. A successful retry clears the previous error. If publishing fails, the reconciler recovers the retry when it is due.
 
 If a requested retry time exceeds BullMQ's timestamp range, the worker applies the final failure rules in B5.
 
@@ -315,19 +317,20 @@ Three layers:
 
 1. **BullMQ stalled-job detection:** each worker holds a lock on its active job and renews it periodically. If the worker dies, the lock expires and BullMQ moves the job back to waiting → another worker picks it up.
 2. **Claim check:** the worker claims a queued first attempt or a due retry. An expired `running` row stays in PostgreSQL until the reconciler resets it. A new lease ID keeps a previous owner from writing after the same attempt is claimed again.
-3. **Planned reconciler (scheduler service, every 30 s):**
-   - finds steps `queued` for > 60 s with no BullMQ job → re-enqueues them
-   - finds steps `running` with an expired `lease_expires_at` → resets them to `queued` and re-enqueues
-   - finds `waiting` delay steps whose `resume_at` < now and that have no job → enqueues them
-   - finds runs past `max_duration` → `timed_out`, cancels open steps
+3. **Reconciler (elected scheduler, every 30 seconds):**
+   - Re-publishes missing jobs for steps queued for at least 60 seconds, due retries, and due Delay rows. It can also requeue a retained failed or completed BullMQ job when PostgreSQL still requires delivery.
+   - Clears expired step leases and restores the same attempt to its claimable state. Job IDs deduplicate delivery, and PostgreSQL guards claims and completions.
+   - Sets overdue runs to `timed_out` and cancels their open steps in the same transaction. Run creation accepts optional `maxDurationMs` as a positive integer in milliseconds. The budget starts at run creation and includes queueing and waits.
 
 **Side-effect safety:** a crash *after* an external call but *before* the DB commit can cause a re-execution. Mitigation: side-effect nodes send an idempotency key (`runId:nodeId:iteration`) to APIs that support it (Stripe-style `Idempotency-Key` header, email providers), and expose an "idempotency key" field so users can pass it in custom HTTP calls. Documented as **at-least-once execution, exactly-once state**.
 
-**Scheduler leadership:** start the service with `pnpm --filter @traceai/scheduler start`. It uses `REDIS_URL` when set, or `REDIS_HOST` and `REDIS_PORT`. Each instance tries to acquire `leader:scheduler` and renews its 15-second lease every five seconds while it leads. An instance stops acting as leader when Redis cannot confirm renewal, its local deadline expires, or it shuts down. Shutdown tries to release the lease so a standby can acquire it. Task 71 adds the reconciliation work that runs under this lease.
+**Scheduler leadership:** start the service with `pnpm --filter @traceai/scheduler start`. It uses `DATABASE_URL` for PostgreSQL and `REDIS_URL` or `REDIS_HOST` and `REDIS_PORT` for Redis. Each instance tries to acquire `leader:scheduler` and renews its 15-second lease every five seconds while it leads. The elected scheduler runs one reconciliation pass at a time and stops taking on work when its lease ends. Shutdown tries to release the lease so a standby can acquire it.
 
 ### B8. Durable Waits
 
 **Delay node:**
+
+Task 71 can resume an existing due `waiting` row using its saved input. Task 72 adds the executor path that writes `resume_at` and schedules the initial wake-up.
 ```
 step → waiting, resume_at = now + duration
 enqueue delayed BullMQ job (delay = duration)  — worker is freed

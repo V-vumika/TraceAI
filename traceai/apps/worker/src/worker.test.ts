@@ -24,6 +24,8 @@ const claimed: ClaimedStep = {
   iteration: job.iteration,
   attempt: job.attempt,
   retryAt: null,
+  queuedAt: null,
+  resumeAt: null,
   leaseId: 'lease',
   leaseExpiresAt: new Date(),
   status: 'running',

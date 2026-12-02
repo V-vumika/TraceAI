@@ -7,6 +7,7 @@ export async function persistRun(
   versionId: string,
   graph: Graph,
   input: unknown,
+  maxDurationMs?: number,
 ): Promise<{ runId: string; readySteps: StepJob[] }> {
   const compiled = compileGraph(graph);
   const triggers = graph.nodes.filter((node) => node.data.nodeType === "manual-trigger");
@@ -32,6 +33,7 @@ export async function persistRun(
         workflowVersionId: versionId,
         status: triggerOnly ? "succeeded" : "queued",
         input,
+        maxDurationMs,
         startedAt: triggerOnly ? now : undefined,
         finishedAt: triggerOnly ? now : undefined,
       })
@@ -55,7 +57,7 @@ export async function persistRun(
         }
         const status = nextPendingStatus(compiled, nodeId, completedSteps);
         if (status === "queued") readySteps.push({ ...step, attempt: 1 });
-        return { ...step, status };
+        return { ...step, status, queuedAt: status === "queued" ? now : undefined };
       }),
     );
 

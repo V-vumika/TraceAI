@@ -245,6 +245,15 @@ importers:
 
   apps/scheduler:
     dependencies:
+      '@traceai/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@traceai/engine':
+        specifier: workspace:*
+        version: link:../../packages/engine
+      drizzle-orm:
+        specifier: 0.44.7
+        version: 0.44.7(postgres@3.4.9)
       ioredis:
         specifier: 5.11.1
         version: 5.11.1

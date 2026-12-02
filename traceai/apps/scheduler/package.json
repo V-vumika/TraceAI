@@ -11,6 +11,9 @@
     "test:integration": "vitest run .integration.test.ts"
   },
   "dependencies": {
+    "@traceai/db": "workspace:*",
+    "@traceai/engine": "workspace:*",
+    "drizzle-orm": "0.44.7",
     "ioredis": "5.11.1"
   },
   "devDependencies": {

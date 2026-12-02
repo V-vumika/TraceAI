@@ -44,6 +44,14 @@ it('delivers each ready step attempt once across repeated Redis publishes', asyn
     await dispatcher.enqueue(steps);
     expect(await queue.getWaitingCount()).toBe(0);
     expect(await queue.getCompletedCount()).toBe(2);
+    const completed = steps[0]!;
+    const signal = new AbortController().signal;
+    await dispatcher.recoverJob(completed, signal);
+    await dispatcher.recoverJob(completed, signal);
+    const missingResume = { ...completed, resume: true as const };
+    await dispatcher.recoverJob(missingResume, signal);
+    expect(await queue.getWaitingCount()).toBe(2);
+    expect(await queue.getJob(stepJobId(missingResume))).toMatchObject({ data: missingResume });
   } finally {
     await worker.close();
     await dispatcher.close();

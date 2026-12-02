@@ -123,7 +123,7 @@ The git root is `TraceAI/`. The project lives in `TraceAI/traceai/`. The CI file
 | `packages/nodes` | **Built.** Node definitions, config schemas, shared graph validator, expression hints |
 | `packages/engine` | **Started.** Types, step error helpers, graph compiler, expression resolver, and BullMQ dispatcher |
 | `apps/worker` | **Started.** Step claims, Redis graph cache, guarded run startup, and basic scheduling after step completion |
-| `apps/scheduler` | Runs Redis leader election. Start it with `pnpm --filter @traceai/scheduler start`. Reconciliation is next. |
+| `apps/scheduler` | Runs Redis leader election and the 30-second reconciler. Start it with `pnpm --filter @traceai/scheduler start`. |
 | `apps/ingest` | Not created yet |
 | `packages/llm` | **Started.** Shared TypeScript contract, a local mock provider, and OpenAI chat |
 | `clickhouse`, `telemetry`, `sandbox`, `crypto`, `shared` | Folders exist, no code yet |
@@ -232,7 +232,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | | 4. LLM providers and node executors | Adapter interface, mock provider, OpenAI chat, and five executors complete (tasks 58–61). |
 | | 5. Scheduling and end-to-end verification | Done (tasks 62–64). Table-driven and fast-check tests cover `advance()`. Both branches of a workflow passed the [local API-to-worker smoke check](./workflow.md#local-api-to-worker-smoke-check). |
 | **4** | 1. Retry classification, backoff, attempts, timeouts | Done (tasks 65–68). The worker aborts timed-out attempts and uses the retry budget to decide whether to schedule another attempt. |
-| **4** | 2. Step leases, scheduler, reconciler | Step leases and Redis scheduler election are complete (tasks 69–70). Reconciliation is next. |
+| **4** | 2. Step leases, scheduler, reconciler | Done (tasks 69–71). The elected scheduler recovers lost jobs, expired leases, due delays, and overdue runs. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -282,7 +282,7 @@ The worker locks the run before claiming a step by run, node, and iteration. It 
 The worker saves the step input, resolves templates, and executes LLM, Condition, HTTP, Merge, or JavaScript from the pinned workflow version. The result goes to `advance()`, which updates child and run status. An unhandled failure closes the run and cancels outstanding work outside the running steps. A tolerated failure passes `{ error }` downstream. The worker publishes new jobs after commit. The API completes trigger-only runs at creation. See the [worker execution flow](./workflow.md#b4-step-execution-flow-worker).
 
 ### Packages
-- **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Seed the demo with `pnpm --filter @traceai/db seed`.
+- **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Migration `0009_run_recovery` adds `queued_at`, `resume_at`, and `max_duration_ms`. Seed the demo with `pnpm --filter @traceai/db seed`.
 - **Run and step transitions:** `transitionRun` and `transitionStep` update a row only if its current status matches the expected status. A successful update returns the row with its new status and timestamps. Stale updates return `undefined`. Invalid transition pairs throw before writing.
 - **`@traceai/nodes`** (source-only, web uses `transpilePackages`): `NodeDefinition` type, 7 node definitions (`manual-trigger`, `llm`, `condition`, `merge`, `delay`, `http`, `javascript`) with Zod config schemas, `commonSettingsSchema`, expression variable and function lists, and the **shared graph validator**.
 - **`@traceai/engine`:** `NodeResult`, `ExecContext`, `StepError` types and `createStepError` / `describeStepError` helpers.
@@ -391,7 +391,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add the 30-second reconciler** (task 71). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Add the durable Delay executor** (task 72). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

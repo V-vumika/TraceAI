@@ -263,14 +263,24 @@ describe("Workflow routes", () => {
     return stored.id;
   }
 
-  async function startRun(versionId: string, input: unknown, headers = owner) {
+  async function startRun(versionId: string, input: unknown, headers = owner, maxDurationMs?: number) {
     return app.inject({
       method: "POST",
       url: "/api/v1/workflows/" + workflowId + "/runs",
       headers,
-      payload: { versionId, input },
+      payload: { versionId, input, maxDurationMs },
     });
   }
+
+  it("accepts an optional run duration and rejects an invalid duration", async () => {
+    const versionId = await storeVersion(90, { nodes: [triggerNode], edges: [] });
+    const response = await startRun(versionId, {}, owner, 60_000);
+    expect(response.statusCode).toBe(202);
+    const { runId } = response.json<{ runId: string }>();
+    expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }))
+      .toMatchObject({ maxDurationMs: 60_000 });
+    expect((await startRun(versionId, {}, owner, 0)).statusCode).toBe(400);
+  });
 
   it("creates a run and initializes every step from the requested version", async () => {
     const versionId = await storeVersion(1, {

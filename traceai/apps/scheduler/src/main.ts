@@ -1,11 +1,14 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { StepDispatcher, stepRedisConnection } from '@traceai/engine';
 import { Redis } from 'ioredis';
 import { runLeaderElection } from './leader-election';
 
 async function main() {
   const envPath = resolve(__dirname, '../../../.env');
   if (existsSync(envPath)) process.loadEnvFile(envPath);
+  const { client } = await import('@traceai/db');
+  const { runReconciler } = await import('./reconciler');
 
   const options = {
     lazyConnect: true,
@@ -24,6 +27,15 @@ async function main() {
       });
 
   const shutdown = new AbortController();
+  const dispatcher = new StepDispatcher({
+    connection: {
+      ...stepRedisConnection(process.env),
+      ...options,
+      lazyConnect: false,
+      retryStrategy: () => null,
+    },
+  });
+  let reconciliation = Promise.resolve();
   const stop = () => shutdown.abort();
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
@@ -37,11 +49,18 @@ async function main() {
         signal.addEventListener('abort', () => console.info('Scheduler gave up leadership'), {
           once: true,
         });
+        reconciliation = reconciliation
+          .then(() => runReconciler(dispatcher, signal))
+          .catch((error: unknown) => {
+            console.error('Scheduler reconciliation stopped', error);
+          });
       },
       onError: () => console.warn('Scheduler could not confirm its Redis lease'),
     });
   } finally {
     redis.disconnect();
+    await reconciliation;
+    await Promise.all([dispatcher.close(), client.end()]);
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }

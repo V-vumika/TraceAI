@@ -112,7 +112,11 @@ const graphSchema = z.object({
 });
 
 const saveDraftSchema = z.object({ graph: graphSchema });
-const createRunSchema = z.object({ versionId: uuidSchema, input: z.json() });
+const createRunSchema = z.object({
+  versionId: uuidSchema,
+  input: z.json(),
+  maxDurationMs: z.number().int().positive().max(2_147_483_647).optional(),
+});
 
 // ---------------------------------------------------------------------------
 // App setup
@@ -399,7 +403,13 @@ app.post(
     }
 
     try {
-      const { runId, readySteps } = await persistRun(workflow.id, version.id, graph.data, input);
+      const { runId, readySteps } = await persistRun(
+        workflow.id,
+        version.id,
+        graph.data,
+        input,
+        parsed.data.maxDurationMs,
+      );
       try {
         await stepDispatcher.enqueue(readySteps);
       } catch (err) {

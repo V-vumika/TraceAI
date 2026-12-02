@@ -391,6 +391,35 @@ it('persists a timed-out node attempt and dispatches its retry', async () => {
   }
 }, 30000);
 
+it('resumes a due Delay with the saved input and schedules its child once', async () => {
+  const runId = await seedRun('waiting', 'succeeded', 'waiting');
+  const resume = { ...job(runId, 'left'), resume: true as const };
+  const dispatcher = { enqueue: vi.fn().mockResolvedValue(undefined) };
+  const input = { original: 42 };
+  const step = and(eq(stepRuns.runId, runId), eq(stepRuns.nodeId, 'left'));
+  await db
+    .update(stepRuns)
+    .set({ input, resumeAt: new Date(Date.now() + 60_000) })
+    .where(step);
+  await processStepJob(resume, redis, executeClaimedStep, dispatcher);
+  expect(dispatcher.enqueue).not.toHaveBeenCalled();
+  await db
+    .update(stepRuns)
+    .set({ resumeAt: new Date(0) })
+    .where(step);
+  await processStepJob(resume, redis, executeClaimedStep, dispatcher);
+  await processStepJob(resume, redis, executeClaimedStep, dispatcher);
+  expect(dispatcher.enqueue).toHaveBeenCalledExactlyOnceWith([job(runId, 'child')]);
+  expect((await readSteps(runId)).find(({ nodeId }) => nodeId === 'left')).toMatchObject({
+    status: 'succeeded',
+    resumeAt: null,
+    output: input,
+  });
+  expect(
+    await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }),
+  ).toMatchObject({ status: 'running' });
+}, 30000);
+
 it('waits for the run row lock before persisting a completion', async () => {
   const runId = await seedRun('running', 'succeeded');
   await db.transaction(async (owner) => {

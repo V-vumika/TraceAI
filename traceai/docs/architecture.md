@@ -494,14 +494,14 @@ export type NodeResult<T> =
 | `advance` (`apps/worker`) | Locks the run row, saves the step result and branch, and updates child and run status. Returns jobs to dispatch after commit. See `workflow.md` B5. |
 | `retry` | Calculates capped exponential backoff and honors `Retry-After`. The worker saves the next attempt and due time in PostgreSQL before publishing a delayed BullMQ job. See `workflow.md` B6. |
 | `dispatcher` | Enqueues ready steps after commit; applies workspace concurrency and provider rate limits |
-| `reconciler` | Repairs drift between PostgreSQL state and the queue (called by the scheduler) |
+| `reconciler` (`apps/scheduler`) | Runs every 30 seconds under the Redis leader lease. Repairs lost jobs and expired leases, resumes due Delay rows, and cancels open steps when a run times out. |
 | `payloads` | Offloads outputs > 256 KB to S3; transparent load on read |
 
 ### 7.3 Concurrency & Correctness
 
 - **Per-run serialization:** Worker claims and `advance()` take `SELECT ... FOR UPDATE` on the run row before updating step rows. This prevents duplicate scheduling and prevents a claim from racing with run closure.
 - **Claiming:** a status- and attempt-guarded update sets the row to `running`, gives it a fresh `lease_id`, and sets `lease_expires_at` 60 seconds ahead using the PostgreSQL clock.
-- **Leases:** workers extend matching unexpired leases every 20 seconds. The same ownership check protects input and completion writes. Reclaiming expired leases is planned in task 71.
+- **Leases:** workers extend matching unexpired leases every 20 seconds. The same ownership check protects input and completion writes. The reconciler clears expired leases before re-enqueuing the same attempt.
 - **Job IDs:** `runId:nodeId:iteration:attempt` — BullMQ deduplicates identical job IDs, so a double-enqueue is harmless.
 - **Retry claims:** PostgreSQL checks the attempt number on claims and completions. A retry also needs a due `retry_at` value before the worker can claim it.
 - **Outbox-style enqueue:** state is committed first, then jobs are enqueued; the reconciler covers the gap if the process dies in between.

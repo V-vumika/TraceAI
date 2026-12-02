@@ -17,7 +17,7 @@ const stepTransitions = {
   queued: ['running', 'cancelled'],
   running: ['succeeded', 'failed', 'retrying', 'waiting', 'cancelled'],
   retrying: ['running', 'cancelled'],
-  waiting: ['succeeded', 'failed', 'cancelled'],
+  waiting: ['running', 'succeeded', 'failed', 'cancelled'],
   succeeded: [],
   failed: [],
   skipped: [],
@@ -42,16 +42,24 @@ export async function lockRun(tx: RunTransaction, runId: string) {
   return run;
 }
 
-export async function cancelRemainingSteps(tx: RunTransaction, runId: string) {
+export async function cancelRemainingSteps(
+  tx: RunTransaction,
+  runId: string,
+  includeRunning = false,
+) {
+  const open = ['pending', 'queued', 'retrying', 'waiting'];
+  if (includeRunning) open.push('running');
   await tx
     .update(stepRuns)
-    .set({ status: 'cancelled', finishedAt: sql`now()`, retryAt: null })
-    .where(
-      and(
-        eq(stepRuns.runId, runId),
-        inArray(stepRuns.status, ['pending', 'queued', 'retrying', 'waiting']),
-      ),
-    );
+    .set({
+      status: 'cancelled',
+      finishedAt: sql`now()`,
+      retryAt: null,
+      resumeAt: null,
+      leaseId: null,
+      leaseExpiresAt: null,
+    })
+    .where(and(eq(stepRuns.runId, runId), inArray(stepRuns.status, open)));
 }
 
 export function ownsStepLease(leaseId: string) {
@@ -134,6 +142,8 @@ export async function transitionStep(
       branch,
       attempt,
       retryAt: from === 'retrying' ? null : retryAt,
+      queuedAt: to === 'queued' ? sql`clock_timestamp()` : undefined,
+      resumeAt: to === 'running' || to === 'waiting' ? undefined : null,
       leaseId: to === 'running' ? sql`gen_random_uuid()` : null,
       leaseExpiresAt: to === 'running' ? stepLeaseExpiry : null,
       startedAt: to === 'running' ? sql`now()` : undefined,
@@ -153,6 +163,9 @@ export async function transitionStep(
             : isNull(stepRuns.leaseId)
           : undefined,
         from === 'retrying' && to === 'running' ? lte(stepRuns.retryAt, new Date()) : undefined,
+        from === 'waiting' && to === 'running'
+          ? lte(stepRuns.resumeAt, sql`clock_timestamp()`)
+          : undefined,
       ),
     )
     .returning();

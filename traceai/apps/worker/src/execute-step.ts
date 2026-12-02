@@ -31,6 +31,7 @@ export async function executeClaimedStep(
 ): Promise<StepCompletion | undefined> {
   if (!step.leaseId || signal.aborted) return;
   if (!graph) return invalidStep(job.nodeId, 'The run has no pinned workflow version.');
+  if (job.resume) return { status: 'success', output: step.input, logs: [], durationMs: 0 };
   const [run] = await db
     .select({
       workflowId: workflowRuns.workflowId,

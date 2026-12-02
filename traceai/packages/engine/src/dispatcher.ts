@@ -7,6 +7,7 @@ export type StepJob = {
   nodeId: string;
   iteration: number;
   attempt: number;
+  resume?: true;
 };
 
 export type StepDispatch = StepJob & { retryAt?: Date };
@@ -14,9 +15,11 @@ export type StepDispatch = StepJob & { retryAt?: Date };
 // BullMQ uses 12 low bits of a Redis sorted-set score to order jobs due at the same time.
 export const maxStepDispatchTimestamp = Math.floor(Number.MAX_SAFE_INTEGER / 4096) - 1;
 
-export function stepJobId({ runId, nodeId, iteration, attempt }: StepJob): string {
+export function stepJobId({ runId, nodeId, iteration, attempt, resume }: StepJob): string {
   // BullMQ reserves colons in custom IDs. Encode the complete logical key.
-  return encodeURIComponent([runId, nodeId, iteration, attempt].join(':'));
+  return encodeURIComponent(
+    [runId, nodeId, iteration, attempt, ...(resume ? ['resume'] : [])].join(':'),
+  );
 }
 
 export function stepRedisConnection(env: NodeJS.ProcessEnv) {
@@ -65,5 +68,29 @@ export class StepDispatcher {
     const queue = this.queue;
     this.queue = undefined;
     await queue?.close();
+  }
+
+  async recoverJob(step: StepJob, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const queue = this.getQueue();
+    try {
+      const job = await queue.getJob(stepJobId(step));
+      const state = await job?.getState();
+      signal.throwIfAborted();
+      if (!job || state === 'unknown') await this.enqueue([step]);
+      else if (state === 'failed' || state === 'completed') {
+        try {
+          await job.retry(state, { resetAttemptsMade: true, resetAttemptsStarted: true });
+        } catch (error) {
+          const current = await job.getState();
+          signal.throwIfAborted();
+          if (current === state) throw error;
+          if (current === 'unknown') await this.enqueue([step]);
+        }
+      }
+    } catch (error) {
+      if (this.queue === queue && !signal.aborted) await this.close();
+      throw error;
+    }
   }
 }

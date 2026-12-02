@@ -71,7 +71,7 @@
 - [x] **68.** Per-node timeout via AbortSignal
 - [x] **69.** lease_expires_at + extend every 20s
 - [x] **70.** Scheduler with Redis leader election
-- [ ] **71.** Reconciler every 30s (lost jobs, expired leases, due delays, max duration)
+- [x] **71.** Reconciler every 30s (lost jobs, expired leases, due delays, max duration)
 - [ ] **72.** Durable Delay node
 - [ ] **73.** POST /runs/:id/cancel with Redis flag
 - [ ] **74.** Per-run max duration
