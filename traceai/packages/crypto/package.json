@@ -1,0 +1,17 @@
+{
+  "name": "@traceai/crypto",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./src/index.ts",
+  "scripts": {
+    "lint": "eslint --config ../../apps/api/eslint.config.mjs src",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "eslint": "^10.14.0",
+    "typescript": "^5.0.0",
+    "vitest": "^5.0.5"
+  }
+}

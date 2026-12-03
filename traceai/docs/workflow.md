@@ -564,6 +564,8 @@ Task 64 verified the Fastify API, PostgreSQL, BullMQ on Redis, and the worker wi
 
 Database migrations run as a separate step before app rollout; they must be backward compatible (expand → migrate → contract).
 
+For the local credential keyring, set `MASTER_KEY` in the local `.env` to a standard base64 string encoding 32 random bytes. Generate a key with `node -p "require('node:crypto').randomBytes(32).toString('base64')"`. Keep earlier master keys available while stored envelopes still reference their versions. The encryption package is available now, and tasks 78 and 79 connect it to the API and worker.
+
 ### D5. Definition of Done (per feature)
 - Requirement IDs from the PRD are referenced in the PR.
 - Tests added (unit + integration where relevant).

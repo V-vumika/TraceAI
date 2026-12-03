@@ -77,7 +77,7 @@
 - [x] **74.** Per-run max duration
 - [x] **75.** Idempotency keys on context and HTTP node
 - [x] **76.** Per-workspace concurrency limit
-- [ ] **77.** Envelope encryption (AES-256-GCM) in packages/crypto
+- [x] **77.** Envelope encryption (AES-256-GCM) in packages/crypto
 - [ ] **78.** Credential CRUD, values never returned
 - [ ] **79.** Decrypt only inside worker memory
 - [ ] **80.** SSRF guard for HTTP node

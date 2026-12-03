@@ -709,7 +709,7 @@ Server → { "type": "log",          "runId", "stepId", "level", "message", "ts"
 |------|--------|
 | **Authentication** | Auth.js sessions in web; short-lived JWT (15 min) + refresh token (rotating, httpOnly cookie) for API; workspace API keys (prefix + SHA-256 hash stored) |
 | **Authorization** | Every query scoped by `workspace_id`; role checks in a Fastify preHandler (owner/editor/viewer matrix) |
-| **Credential encryption** | Envelope encryption: random 256-bit DEK per credential → AES-256-GCM encrypt value → DEK encrypted with master key (KMS in prod, env key locally); `key_version` enables rotation; values never returned by the API; decrypted only in worker memory |
+| **Credential encryption** | `@traceai/crypto` generates a random 256-bit data key for each encryption and seals the value with AES-256-GCM. The local master key wraps the data key. The saved `key_version` selects the master key for decryption. Credential API and worker integration follow in tasks 78 and 79. |
 | **Secrets in traces** | Credential values never enter node inputs/outputs; HTTP auth headers are stripped from spans; redaction rules applied at ingest |
 | **Sandboxing** | isolated-vm (JS), gVisor containers (Python, P2) |
 | **SSRF** | IP range blocking + connect-time verification (section 7.6) |
@@ -721,6 +721,12 @@ Server → { "type": "log",          "runId", "stepId", "level", "message", "ts"
 | **Audit** | `audit_logs` for credential, member, publish, gate, and API key changes |
 
 ---
+
+### Credential envelope format
+
+The package returns `ciphertext`, a 12-byte `iv`, a 16-byte `authTag`, the `encryptedDek`, and `keyVersion`. The ciphertext and the locally wrapped data key both authenticate the workspace and credential IDs. The local wrapper also authenticates the key version and stores its own IV, tag, and ciphertext together in `encryptedDek`. [Node.js crypto](https://nodejs.org/api/crypto.html#cryptocreatecipherivalgorithm-key-iv-options)
+
+The local keyring writes with its active version and can decrypt earlier versions when their master keys are available. The keyring interface accepts an asynchronous provider for future AWS KMS wiring. The credential API will store the envelope and return metadata. Only workers will decrypt credentials, in memory, when an executor needs them. [AWS KMS envelope encryption](https://docs.aws.amazon.com/kms/latest/developerguide/kms-cryptography.html)
 
 ## 11. Scalability & Performance
 
@@ -799,7 +805,7 @@ Infrastructure as code in `infra/terraform` (optional). Low-cost alternative for
 ```
 DATABASE_URL, REDIS_URL, CLICKHOUSE_URL, CLICKHOUSE_USER, CLICKHOUSE_PASSWORD
 S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY
-MASTER_KEY (local) | KMS_KEY_ID (prod)
+MASTER_KEY (local, base64 for 32 bytes) | KMS_KEY_ID (planned production wiring)
 JWT_SECRET, AUTH_GITHUB_ID/SECRET, AUTH_GOOGLE_ID/SECRET
 INGEST_INTERNAL_TOKEN, OTEL_EXPORTER_OTLP_ENDPOINT
 WORKER_CONCURRENCY=20, STEP_LEASE_SECONDS=60, RECONCILER_INTERVAL_SECONDS=30

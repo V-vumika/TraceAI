@@ -146,7 +146,7 @@ Key rules:
 - Step statuses: `pending, queued, running, retrying, waiting, succeeded, failed, skipped, cancelled`.
 - Run modes: `production, test, replay, eval`.
 - Every transition is one conditional `UPDATE ... WHERE status = <expected>`. If the expected status does not match, the transition is rejected.
-- Credentials use envelope encryption (AES-256-GCM). Values are never returned by the API.
+- `@traceai/crypto` implements credential envelope encryption with AES-256-GCM. Credential storage and metadata-only API responses are planned for task 78. Worker decryption is planned for task 79.
 - Large outputs (over 256 KB) are stored in S3 with a pointer.
 
 Observability data (spans) lives in **ClickHouse** because it is append-only and aggregate-heavy. Execution state lives in **PostgreSQL** because it needs transactions and row locks.
@@ -235,6 +235,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | 2. Step leases, scheduler, reconciler | Done (tasks 69–71). The elected scheduler recovers lost jobs, expired leases, due delays, and overdue runs. |
 | **4** | 3. Durable Delay, cancellation, run deadline | Done (tasks 72–74). The worker and scheduler enforce the optional run duration. |
 | **4** | 4. Idempotency and workspace concurrency | Done (tasks 75–76). Workers enforce a shared limit on active steps per workspace. |
+| **4** | 5. Credential security | Envelope encryption is complete (task 77). Credential CRUD is next (task 78). |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -401,7 +402,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add envelope encryption in `packages/crypto`** (task 77). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Add credential CRUD with metadata-only responses** (task 78). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
