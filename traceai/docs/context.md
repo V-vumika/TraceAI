@@ -185,7 +185,7 @@ The worker classifies failures and saves the result in `StepError.retryable`. Te
 - Safe-mode replay mocks side effects by default (ADR-7)
 - Engine written in TypeScript first, isolated in `packages/engine` so the scheduler core could move to Go later (ADR-2)
 - `isolated-vm` for JavaScript nodes, because Node `vm` is not a security boundary (ADR-6)
-- SSRF guard on the HTTP node: resolve DNS, block private, loopback and link-local ranges, re-check at connect time
+- The HTTP node checks literal addresses and every DNS answer at connect time. It blocks private, loopback, link-local, special-purpose, and cloud metadata addresses. Redirects return errors.
 
 ### Expressions
 `{{ }}` is resolved by a small safe resolver, **no `eval`**. Allowed functions: `json`, `upper`, `lower`, `length`, `default`, `now`.
@@ -235,7 +235,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | 2. Step leases, scheduler, reconciler | Done (tasks 69–71). The elected scheduler recovers lost jobs, expired leases, due delays, and overdue runs. |
 | **4** | 3. Durable Delay, cancellation, run deadline | Done (tasks 72–74). The worker and scheduler enforce the optional run duration. |
 | **4** | 4. Idempotency and workspace concurrency | Done (tasks 75–76). Workers enforce a shared limit on active steps per workspace. |
-| **4** | 5. Credential security | Done (tasks 77–79). The API stores encrypted credentials, and the OpenAI executor decrypts them on demand in the worker. |
+| **4** | 5. Credential security and HTTP safety | Done through task 80. The OpenAI executor decrypts credentials on demand, and the HTTP guard rejects unsafe destinations and redirects. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -402,7 +402,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Verify the HTTP node SSRF guard** (task 80). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Verify the JavaScript node sandbox and its limits** (task 81). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

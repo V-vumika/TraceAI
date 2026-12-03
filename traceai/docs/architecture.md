@@ -547,7 +547,9 @@ interface LLMProvider {
 
 ### 7.6 HTTP Node Safety (SSRF)
 
-The HTTP executor uses Node's HTTP/HTTPS client with a guarded DNS lookup. It checks every resolved address and gives the connector only the addresses it validated. It blocks special and private address ranges, URL credentials, and caller-supplied connection headers. The executor reports redirects as errors and caps response bodies at 10 MiB. [Node HTTP request options](https://nodejs.org/api/http.html#httprequestoptions-callback)
+The HTTP executor checks literal addresses before opening a request. For hostnames, its connection-time DNS lookup checks every returned address and its address family. A mixed answer containing a blocked address fails the request even if another answer is public. The connector receives only checked addresses and keeps the URL hostname for HTTP Host and TLS. [Node DNS lookup](https://nodejs.org/api/dns.html#dnslookuphostname-options-callback)
+
+The guard rejects private, loopback, link-local, and IANA special-purpose ranges, scoped IPv6 addresses, and cloud platform metadata addresses. Public IPv6 must be within the globally allocated unicast range. The executor rejects URL credentials and caller-supplied connection headers, reports redirects as errors, and caps response bodies at 10 MiB. [IANA IPv4 special-purpose registry](https://www.iana.org/assignments/iana-ipv4-special-registry), [IANA IPv6 address space](https://www.iana.org/assignments/ipv6-address-space), [Azure platform address](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16)
 
 - Resolve DNS first, then block private (10/8, 172.16/12, 192.168/16), loopback, link-local (169.254/16, including the cloud metadata endpoint), and IPv6 equivalents.
 - Re-check the resolved IP at connect time (defends against DNS rebinding).

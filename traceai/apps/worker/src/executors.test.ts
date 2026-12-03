@@ -1,4 +1,4 @@
-import { lookup } from 'node:dns';
+import { lookup, type LookupAddress, type LookupOptions } from 'node:dns';
 import { EventEmitter } from 'node:events';
 import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -268,25 +268,32 @@ it.each([{ seconds: -1 }, { until: '2026-12-02T12:00:00' }, { until: '{{invalid}
   },
 );
 
-function mockHttp(statusCode: number, body: string, address: string, retryAfter?: string) {
+function mockHttp(
+  statusCode: number,
+  body: string,
+  addresses: string | LookupAddress[],
+  retryAfter?: string,
+  connector: { lookupOptions?: LookupOptions; location?: string } = {},
+) {
   const connected = vi.fn();
   const send = vi.fn();
+  const answers = typeof addresses === 'string' ? [{ address: addresses, family: 4 }] : addresses;
   dns.mockImplementation(((
     _host: string,
     _options: unknown,
     callback: (error: null, addresses: { address: string; family: number }[]) => void,
   ) => {
-    callback(null, [{ address, family: 4 }]);
+    callback(null, answers);
   }) as typeof lookup);
   http.mockImplementation(((
-    _url: URL,
+    url: URL,
     options: RequestOptions,
     onResponse: (incoming: IncomingMessage) => void,
   ) => {
     const client = new EventEmitter() as ClientRequest;
     client.end = vi.fn((payload?: unknown) => {
       send(payload);
-      options.lookup?.('example.com', {}, (error, address) => {
+      options.lookup?.(url.hostname, connector.lookupOptions ?? {}, (error, address) => {
         if (error) {
           client.emit('error', error);
           return;
@@ -295,7 +302,11 @@ function mockHttp(statusCode: number, body: string, address: string, retryAfter?
         const incoming = Readable.from([Buffer.from(body)]) as unknown as IncomingMessage;
         Object.assign(incoming, {
           statusCode,
-          headers: { 'content-type': 'application/json', 'retry-after': retryAfter },
+          headers: {
+            'content-type': 'application/json',
+            'retry-after': retryAfter,
+            location: connector.location,
+          },
         });
         onResponse(incoming);
       });
@@ -427,6 +438,110 @@ it('blocks private HTTP addresses and returns a safe-mode fixture without networ
     { status: 'error', error: { code: 'invalid-config' } },
   );
   expect(mock.connected).not.toHaveBeenCalled();
+});
+
+it.each([
+  '127.0.0.1',
+  '10.1.2.3',
+  '100.64.0.1',
+  '169.254.1.1',
+  '168.63.129.16',
+  '198.18.0.1',
+  '192.0.2.1',
+  '[::1]',
+  '[fd00::1]',
+  '[fe80::1]',
+  '[::ffff:192.0.2.1]',
+  '[2001:db8::1]',
+  '[3fff::1]',
+])('rejects a restricted literal address before resolving or connecting (%s)', async (address) => {
+  await expect(executeNode(context('http', { url: `https://${address}/` }))).resolves.toMatchObject(
+    {
+      status: 'error',
+      error: { code: 'invalid-config', retryable: false },
+    },
+  );
+  expect(dns).not.toHaveBeenCalled();
+  expect(http).not.toHaveBeenCalled();
+});
+
+const publicAnswers = [
+  { address: '8.8.8.8', family: 4 },
+  { address: '2001:4860:4860::8888', family: 6 },
+];
+
+it('hands only checked addresses to the connector and preserves the URL hostname', async () => {
+  const mock = mockHttp(200, '{}', publicAnswers, undefined, { lookupOptions: { all: true } });
+  await expect(
+    executeNode(context('http', { url: 'https://example.com/path' })),
+  ).resolves.toMatchObject({
+    status: 'success',
+  });
+  expect(dns).toHaveBeenCalledExactlyOnceWith('example.com', { all: true }, expect.any(Function));
+  expect(mock.connected).toHaveBeenCalledExactlyOnceWith(publicAnswers);
+  expect(http.mock.calls[0]?.[0]).toEqual(new URL('https://example.com/path'));
+  expect(http.mock.calls[0]?.[1]).toMatchObject({ agent: false });
+});
+
+it('honors the connector address family after checking the DNS answers', async () => {
+  const mock = mockHttp(200, '{}', publicAnswers, undefined, { lookupOptions: { family: 6 } });
+  await expect(executeNode(context('http', { url: 'https://example.com' }))).resolves.toMatchObject(
+    {
+      status: 'success',
+    },
+  );
+  expect(mock.connected).toHaveBeenCalledExactlyOnceWith('2001:4860:4860::8888');
+});
+
+it.each([
+  {
+    name: 'mixed public and private answers',
+    answers: [...publicAnswers, { address: 'fd00::1', family: 6 }],
+    lookupOptions: { all: true, family: 4 },
+  },
+  { name: 'an incorrect address family', answers: [{ address: '8.8.8.8', family: 6 }] },
+  { name: 'a scoped address', answers: [{ address: '2001:4860:4860::8888%test', family: 6 }] },
+  { name: 'no answer', answers: [] },
+])('rejects $name before the connector opens a socket', async ({ answers, lookupOptions }) => {
+  const mock = mockHttp(200, '{}', answers, undefined, { lookupOptions });
+  await expect(executeNode(context('http', { url: 'https://example.com' }))).resolves.toMatchObject(
+    {
+      status: 'error',
+      error: { code: 'invalid-config', retryable: false },
+    },
+  );
+  expect(mock.connected).not.toHaveBeenCalled();
+});
+
+it('rejects redirects without resolving or requesting the redirect destination', async () => {
+  const mock = mockHttp(302, '{}', publicAnswers, undefined, {
+    location: 'https://example.net/next',
+  });
+  await expect(executeNode(context('http', { url: 'https://example.com' }))).resolves.toMatchObject(
+    {
+      status: 'error',
+      error: { code: 'http-error', retryable: false, details: { status: 302 } },
+    },
+  );
+  expect(dns).toHaveBeenCalledExactlyOnceWith('example.com', { all: true }, expect.any(Function));
+  expect(http).toHaveBeenCalledOnce();
+  expect(mock.connected).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { url: 'https://user:password@example.com' },
+  { headers: '{"Host":"example.net"}' },
+  { headers: '{"Connection":"upgrade"}' },
+  { headers: '{"Proxy-Authorization":"example"}' },
+])('rejects URL credentials and caller-controlled connection headers (%o)', async (config) => {
+  await expect(
+    executeNode(context('http', { url: 'https://example.com', ...config })),
+  ).resolves.toMatchObject({
+    status: 'error',
+    error: { code: 'invalid-config', retryable: false },
+  });
+  expect(dns).not.toHaveBeenCalled();
+  expect(http).not.toHaveBeenCalled();
 });
 
 it.each([

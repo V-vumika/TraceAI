@@ -8,6 +8,7 @@ import ipaddr from 'ipaddr.js';
 import { NodeExecutionError } from './execution-error';
 
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+const globalIpv6Prefix = ipaddr.IPv6.parse('2000::');
 const retryableConnectionCodes = new Set([
   'EAI_AGAIN',
   'ECONNABORTED',
@@ -41,24 +42,30 @@ function isRetryableConnectionError(error: unknown): boolean {
 }
 
 function isPublicAddress(address: string): boolean {
-  if (!isIP(address) || address === '168.63.129.16') return false;
+  if (!isIP(address) || address.includes('%') || address === '168.63.129.16') return false;
   const parsed = ipaddr.parse(address);
-  return parsed.range() === 'unicast' && (parsed.kind() === 'ipv4' || /^[23]/.test(address));
+  if (parsed.range() !== 'unicast') return false;
+  return parsed instanceof ipaddr.IPv4 || parsed.match(globalIpv6Prefix, 3);
 }
 
 const publicLookup: LookupFunction = (host, options, callback) => {
   lookup(host, { all: true }, (error, addresses) => {
     if (error) return callback(error, '', 0);
-    const first = addresses[0];
-    if (!first || addresses.some(({ address }) => !isPublicAddress(address))) {
+    const family = options.family === 'IPv4' ? 4 : options.family === 'IPv6' ? 6 : options.family;
+    const candidates = family ? addresses.filter((answer) => answer.family === family) : addresses;
+    const first = candidates[0];
+    if (
+      !first ||
+      addresses.some(({ address, family }) => isIP(address) !== family || !isPublicAddress(address))
+    ) {
       return callback(
         new NodeExecutionError('invalid-config', 'The HTTP host must resolve to public addresses.'),
         '',
         0,
       );
     }
-    // The connector uses this exact address while retaining the URL hostname for Host and TLS.
-    if (options.all) callback(null, addresses);
+    // Pass only checked addresses to the connector. Keep the URL hostname for Host and TLS.
+    if (options.all) callback(null, candidates);
     else callback(null, first.address, first.family);
   });
 };

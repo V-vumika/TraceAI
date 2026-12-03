@@ -80,7 +80,7 @@
 - [x] **77.** Envelope encryption (AES-256-GCM) in packages/crypto
 - [x] **78.** Credential CRUD, values never returned
 - [x] **79.** Decrypt only inside worker memory
-- [ ] **80.** SSRF guard for HTTP node
+- [x] **80.** SSRF guard for HTTP node
 - [ ] **81.** JS node in isolated-vm with limits
 - [ ] **82.** Webhook trigger (202 + run id)
 - [ ] **83.** Cron trigger, timezone aware
