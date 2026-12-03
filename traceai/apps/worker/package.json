@@ -11,7 +11,6 @@
     "test:integration": "vitest run .integration.test.ts"
   },
   "dependencies": {
-    "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
     "@traceai/crypto": "workspace:*",
     "@traceai/db": "workspace:*",
     "@traceai/engine": "workspace:*",
@@ -21,7 +20,7 @@
     "drizzle-orm": "0.44.7",
     "ioredis": "5.11.1",
     "ipaddr.js": "2.5.0",
-    "quickjs-emscripten-core": "^0.32.0"
+    "isolated-vm": "6.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -534,12 +534,11 @@ interface LLMProvider {
 
 ### 7.5 Sandbox
 
-**JavaScript executor (task 61):** A fresh QuickJS WebAssembly runtime receives a JSON copy of `input` and a small `console.log`. It exposes no Node.js primitives. The worker limits guest memory to 64 MiB and input, code, and output to 1 MiB each. The synchronous interrupt handler checks the attempt's abort signal and stops execution at the earlier of the node deadline or the five-second sandbox cap. The executor expects a synchronous JSON result. [QuickJS runtime documentation](https://github.com/justjake/quickjs-emscripten#runtime)
+**JavaScript executor (task 81)** runs each attempt in a fresh `isolated-vm` isolate inside a short-lived worker child process. The worker starts the child with `--no-node-snapshot` and an empty environment. Guest code receives JSON input and a bounded `console.log`. It has no access to Node APIs, network, filesystem, or host objects. [isolated-vm requirements and security guidance](https://github.com/laverdet/isolated-vm#requirements)
 
-**Planned JavaScript isolation (task 81):**
-- A new isolate per execution, with memory limit (default 64 MB) and timeout (default 5 s CPU / 10 s wall).
-- Only the `input` (copied as JSON) and a minimal `console` are exposed — no `require`, no network, no filesystem, no host references.
-- Output must be JSON-serializable and under the size limit.
+- The isolate uses a 64 MiB memory budget. V8 can briefly exceed this budget before termination. [isolated-vm memory limit](https://github.com/laverdet/isolated-vm#class-isolate-transferable)
+- Evaluation is limited to five seconds. The worker terminates the child on cancellation or at the earlier of the node deadline and the ten-second wall-clock cap, which includes process startup. [Node.js child processes](https://nodejs.org/api/child_process.html#child_processexecfilefile-args-options-callback)
+- Source, JSON input, and synchronous JSON output each have a 1 MiB UTF-8 limit. Up to 20 log lines are returned, with up to eight arguments per line and 200 characters per primitive value.
 
 **Python *(P2)*:**
 - A warm pool of gVisor (`runsc`) containers with no network, a read-only root filesystem, tmpfs scratch space, CPU and memory cgroup limits.

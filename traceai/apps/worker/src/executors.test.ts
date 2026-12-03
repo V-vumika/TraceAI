@@ -36,7 +36,11 @@ function context(
     attempt: 1,
     iteration: 0,
     idempotencyKey: 'run:node:0',
-    settings: { timeoutSeconds: 1, maxRetries: 0, continueOnError: false },
+    settings: {
+      timeoutSeconds: nodeType === 'javascript' ? 60 : 1,
+      maxRetries: 0,
+      continueOnError: false,
+    },
     input: { number: 2 },
     trigger: {},
     safeMode: false,
@@ -619,7 +623,7 @@ it('discards a JavaScript result that crosses the deadline before the timer can 
     { code: "console.log('done'); return 42;" },
     {
       log: () => {
-        now = 1001;
+        now = 60_001;
       },
     },
   );
@@ -633,6 +637,92 @@ it('rejects an invalid sandbox result and interrupts an endless calculation', as
     executeNode(context('javascript', { code: 'return undefined;' })),
   ).resolves.toMatchObject({ status: 'error', error: { code: 'sandbox-error', retryable: false } });
   await expect(
-    executeNode(context('javascript', { code: 'while (true) {}' })),
+    executeNode(
+      context(
+        'javascript',
+        { code: 'while (true) {}' },
+        {
+          settings: { timeoutSeconds: 1, maxRetries: 0, continueOnError: false },
+        },
+      ),
+    ),
   ).resolves.toMatchObject({ status: 'error', error: { code: 'timeout', retryable: true } });
 }, 10000);
+
+it('cancels a running JavaScript calculation from the worker event loop', async () => {
+  const controller = new AbortController();
+  const node = context(
+    'javascript',
+    { code: 'while (true) {}' },
+    {
+      signal: controller.signal,
+    },
+  );
+  const execution = executeNode(node);
+  await new Promise<void>((resolve) => setTimeout(resolve, 150));
+  controller.abort();
+  await expect(execution).resolves.toMatchObject({
+    status: 'error',
+    error: { code: 'cancelled', retryable: false },
+  });
+});
+
+it('enforces the sandbox evaluation timeout with a longer node budget', async () => {
+  const node = context('javascript', { code: 'while (true) {}' });
+  await expect(executeNode(node)).resolves.toMatchObject({
+    status: 'error',
+    error: {
+      code: 'timeout',
+      message: 'JavaScript exceeded its five-second evaluation limit.',
+      retryable: true,
+    },
+  });
+}, 15_000);
+
+it('keeps the worker usable after the sandbox rejects an over-budget allocation', async () => {
+  const node = context('javascript', {
+    code: 'return new Uint8Array(256 * 1024 * 1024).byteLength;',
+  });
+  await expect(executeNode(node)).resolves.toMatchObject({
+    status: 'error',
+    error: { code: 'sandbox-error', retryable: false },
+  });
+  await expect(executeNode(context('javascript', { code: 'return true;' }))).resolves.toMatchObject(
+    {
+      status: 'success',
+      output: true,
+    },
+  );
+});
+
+it('rejects asynchronous output and caps console lines and arguments', async () => {
+  await expect(
+    executeNode(context('javascript', { code: 'return Promise.resolve(1);' })),
+  ).resolves.toMatchObject({ status: 'error', error: { code: 'sandbox-error' } });
+  const result = await executeNode(
+    context('javascript', {
+      code: `
+      const line = 'x'.repeat(1000);
+      const values = Array(12).fill(line);
+      for (let index = 0; index < 25; index++) console.log(...values);
+      return null;
+    `,
+    }),
+  );
+  expect(result).toMatchObject({ status: 'success', output: null });
+  expect(result.logs).toEqual(Array(20).fill(Array(8).fill('x'.repeat(200)).join(' ')));
+});
+
+it('enforces input, code, and output size limits in bytes', async () => {
+  const oversized = 'é'.repeat(1024 * 512);
+  for (const node of [
+    context('javascript', { code: 'return input;' }, { input: oversized }),
+    context('javascript', { code: 'return 1; //' + oversized }),
+    context('javascript', { code: "return 'é'.repeat(1024 * 512);" }),
+  ]) {
+    await expect(executeNode(node)).resolves.toMatchObject({
+      status: 'error',
+      error: { code: 'sandbox-error', message: expect.stringContaining('exceeds 1 MiB') },
+    });
+  }
+});

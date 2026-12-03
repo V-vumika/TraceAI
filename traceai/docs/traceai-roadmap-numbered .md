@@ -81,7 +81,7 @@
 - [x] **78.** Credential CRUD, values never returned
 - [x] **79.** Decrypt only inside worker memory
 - [x] **80.** SSRF guard for HTTP node
-- [ ] **81.** JS node in isolated-vm with limits
+- [x] **81.** JS node in isolated-vm with limits
 - [ ] **82.** Webhook trigger (202 + run id)
 - [ ] **83.** Cron trigger, timezone aware
 - [ ] **84.** API keys (hash only, shown once)

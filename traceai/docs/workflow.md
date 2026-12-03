@@ -212,7 +212,7 @@ The worker uses the pinned workflow definition and completed steps from the same
 - **Condition** evaluates a boolean and passes its input through. Saved edges with `sourceHandle` set to `true` or `false` follow the chosen branch. Edges without a handle stay active for older graphs.
 - **HTTP** connects only to public addresses. For hostnames, any blocked answer in the connection-time DNS result rejects the request. Redirects return an error. Successful requests return `{ status, headers, body }` and parse JSON by content type. Safe mode returns a local fixture without networking. See [HTTP safety](./architecture.md#76-http-node-safety-ssrf).
 - **Merge** uses eligible inputs only. `all` returns an object keyed by parent node ID. `any` returns the eligible output with the earliest recorded finish time when the worker claims it.
-- **JavaScript** receives the JSON input and returns JSON from a synchronous sandbox. JavaScript source is passed as code, so `{{ }}` text inside it stays literal. See [sandbox limits](./architecture.md#75-sandbox).
+- **JavaScript** runs in a fresh isolate in a child process. It receives JSON input and returns a synchronous JSON value. JavaScript source is passed as code, so `{{ }}` text inside it stays literal. See [sandbox limits](./architecture.md#75-sandbox).
 
 ```mermaid
 sequenceDiagram
@@ -242,7 +242,7 @@ sequenceDiagram
     end
 ```
 
-Each execution attempt gets a fresh deadline from the published node's `timeoutSeconds` setting (1–3,600 seconds, default 60). The clock starts when executor work begins, after the worker prepares the input and resolves expressions. HTTP requests and LLM calls receive the same `AbortSignal` through response handling. QuickJS also checks the deadline while guest code runs synchronously and retains its five-second execution cap. A result that arrives after the deadline is discarded. The worker records a retryable `timeout` error and applies the retry budget in B6. [Node.js AbortSignal](https://nodejs.org/api/globals.html#class-abortsignal)
+Each execution attempt gets a fresh deadline from the published node's `timeoutSeconds` setting (1–3,600 seconds, default 60). The clock starts when executor work begins, after the worker prepares the input and resolves expressions. HTTP requests and LLM calls receive the same `AbortSignal` through response handling. The JavaScript child process stops on cancellation or when the node deadline or ten-second wall-clock cap is reached. Its isolate also has a five-second evaluation limit. The worker discards late results, records a retryable `timeout` error for time limits, and applies the retry budget in B6. [Node.js AbortSignal](https://nodejs.org/api/globals.html#class-abortsignal) · [Node.js child processes](https://nodejs.org/api/child_process.html#child_processexecfilefile-args-options-callback)
 
 **Run deadline.** Include `maxDurationMs` in the body of `POST /api/v1/workflows/:workflowId/runs` to set a run-wide limit of 1 to 2,147,483,647 milliseconds. Omitting the field leaves the run without a time limit. The budget starts at run creation and includes queueing, retries, and Delay waits. The worker checks the PostgreSQL deadline before claiming work and before accepting a result. It passes the remaining budget to active executors through an abort signal. A run that reaches its deadline becomes `timed_out`, cancels its open steps, and stops scheduling work.
 

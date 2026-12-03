@@ -4,5 +4,6 @@ packages:
 allowBuilds:
   argon2: true
   esbuild: true
+  isolated-vm: true
   unrs-resolver: false
   msgpackr-extract: false

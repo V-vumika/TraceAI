@@ -184,7 +184,7 @@ The worker classifies failures and saves the result in `StepError.retryable`. Te
 - DAG with explicit Loop nodes, no arbitrary cycles (ADR-8)
 - Safe-mode replay mocks side effects by default (ADR-7)
 - Engine written in TypeScript first, isolated in `packages/engine` so the scheduler core could move to Go later (ADR-2)
-- `isolated-vm` for JavaScript nodes, because Node `vm` is not a security boundary (ADR-6)
+- Each JavaScript node attempt runs in a fresh `isolated-vm` isolate inside a child process with memory, time, and payload limits (ADR-6).
 - The HTTP node checks literal addresses and every DNS answer at connect time. It blocks private, loopback, link-local, special-purpose, and cloud metadata addresses. Redirects return errors.
 
 ### Expressions
@@ -235,7 +235,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | 2. Step leases, scheduler, reconciler | Done (tasks 69–71). The elected scheduler recovers lost jobs, expired leases, due delays, and overdue runs. |
 | **4** | 3. Durable Delay, cancellation, run deadline | Done (tasks 72–74). The worker and scheduler enforce the optional run duration. |
 | **4** | 4. Idempotency and workspace concurrency | Done (tasks 75–76). Workers enforce a shared limit on active steps per workspace. |
-| **4** | 5. Credential security and HTTP safety | Done through task 80. The OpenAI executor decrypts credentials on demand, and the HTTP guard rejects unsafe destinations and redirects. |
+| **4** | 5. Credential security, HTTP safety, and JavaScript isolation | Done (tasks 77–81). The worker decrypts credentials on demand, guards HTTP destinations, and runs JavaScript in a child process with a fresh isolate. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -370,6 +370,8 @@ Requirement IDs referenced, tests added, traces and metrics for new execution pa
 
 Prerequisites: Node.js 22 or newer, pnpm, Docker Desktop (running).
 
+Use Node.js 22 or 24 for the worker's packaged `isolated-vm` 6.2.0 binaries on Windows x64, Linux x64 or ARM64, and macOS ARM64. Other platforms or Node versions may require a native build. [isolated-vm requirements](https://github.com/laverdet/isolated-vm#requirements)
+
 ```bash
 pnpm install
 cp .env.example .env            # Windows: Copy-Item .env.example .env
@@ -402,7 +404,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Verify the JavaScript node sandbox and its limits** (task 81). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Implement the webhook trigger** (task 82). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
