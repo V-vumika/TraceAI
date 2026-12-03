@@ -13,6 +13,11 @@ import type { StepJob } from '@traceai/engine';
 import { claimStep, type ClaimedStep } from './claim';
 import { processStepJob } from './worker';
 import { advance, type StepCompletion } from './advance';
+import {
+  releaseWorkspaceSlot,
+  renewWorkspaceSlot,
+  tryAcquireWorkspaceSlot,
+} from './workspace-semaphore';
 
 vi.mock('@traceai/db', () => ({
   db: { transaction: (fn: (tx: object) => unknown) => fn({}) },
@@ -25,6 +30,12 @@ vi.mock('@traceai/db', () => ({
 vi.mock('./run-graph', () => ({ loadRunGraph: vi.fn() }));
 vi.mock('./claim', () => ({ claimStep: vi.fn() }));
 vi.mock('./advance', () => ({ advance: vi.fn() }));
+vi.mock('./workspace-semaphore', () => ({
+  defaultWorkspaceStepConcurrency: 20,
+  releaseWorkspaceSlot: vi.fn(),
+  renewWorkspaceSlot: vi.fn(),
+  tryAcquireWorkspaceSlot: vi.fn(),
+}));
 const job: StepJob = { runId: 'run', nodeId: 'step', iteration: 0, attempt: 1 };
 const claimed: ClaimedStep = {
   id: 'row',
@@ -52,11 +63,15 @@ const redis = { get } as unknown as Redis;
 const dispatcher = { enqueue: vi.fn() };
 const loadGraph = vi.mocked(loadRunGraph);
 const success: StepCompletion = { status: 'success', output: 'done', logs: [], durationMs: 1 };
+const permit = { key: 'sem:ws:workspace', token: 'lease' };
 
 describe('step job processor', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     get.mockResolvedValue(null);
+    vi.mocked(tryAcquireWorkspaceSlot).mockResolvedValue(permit);
+    vi.mocked(renewWorkspaceSlot).mockResolvedValue(true);
+    vi.mocked(releaseWorkspaceSlot).mockResolvedValue(undefined);
     vi.mocked(lockRun).mockResolvedValue({ status: 'queued', maxDurationMs: null });
   });
 
@@ -83,6 +98,7 @@ describe('step job processor', () => {
     expect(transitionRun).toHaveBeenCalledExactlyOnceWith({}, job.runId, 'queued', 'running');
     expect(handler).toHaveBeenCalledExactlyOnceWith(claimed, job, graph, expect.any(AbortSignal));
     expect(loadGraph).toHaveBeenCalledWith(redis, job.runId, {});
+    expect(releaseWorkspaceSlot).toHaveBeenCalledExactlyOnceWith(redis, permit);
   });
 
   it('propagates a graph load failure without entering the handler', async () => {
@@ -93,6 +109,36 @@ describe('step job processor', () => {
     await expect(processStepJob(job, redis, handler, dispatcher)).rejects.toBe(failure);
     expect(transitionRun).not.toHaveBeenCalled();
     expect(handler).not.toHaveBeenCalled();
+    expect(releaseWorkspaceSlot).toHaveBeenCalledExactlyOnceWith(redis, permit);
+  });
+
+  it('defers a claimed step when its workspace is at capacity', async () => {
+    vi.mocked(claimStep).mockResolvedValue(claimed);
+    vi.mocked(tryAcquireWorkspaceSlot).mockResolvedValue(undefined);
+    const handler = vi.fn();
+    await expect(processStepJob(job, redis, handler, dispatcher, 2)).resolves.toBe('deferred');
+    expect(tryAcquireWorkspaceSlot).toHaveBeenCalledExactlyOnceWith(
+      {},
+      redis,
+      job.runId,
+      'lease',
+      2,
+    );
+    expect(loadGraph).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
+    expect(transitionRun).not.toHaveBeenCalled();
+    expect(releaseWorkspaceSlot).not.toHaveBeenCalled();
+  });
+
+  it('skips execution when Redis cannot confirm workspace capacity', async () => {
+    vi.mocked(claimStep).mockResolvedValue(claimed);
+    vi.mocked(tryAcquireWorkspaceSlot).mockRejectedValue(new Error('Redis unavailable'));
+    const handler = vi.fn();
+    await expect(processStepJob(job, redis, handler, dispatcher)).rejects.toThrow(
+      'Redis unavailable',
+    );
+    expect(handler).not.toHaveBeenCalled();
+    expect(transitionRun).not.toHaveBeenCalled();
   });
 
   it('acknowledges an unmatched claim without invoking the handler', async () => {
@@ -140,14 +186,19 @@ describe('step job processor', () => {
     expect(advance).toHaveBeenCalledExactlyOnceWith({}, job, undefined, success, 'lease');
   });
 
-  it.each([false, true])(
-    'abandons the result when renewal fails (database error: %s)',
-    async (dbError) => {
+  it.each(['step lease lost', 'database error', 'workspace permit lost'] as const)(
+    'abandons the result when renewal fails (%s)',
+    async (failure) => {
       vi.useFakeTimers();
       vi.mocked(claimStep).mockResolvedValue(claimed);
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      if (dbError) vi.mocked(renewStepLease).mockRejectedValue(new Error('database unavailable'));
-      else vi.mocked(renewStepLease).mockResolvedValue(false);
+      if (failure === 'database error') {
+        vi.mocked(renewStepLease).mockRejectedValue(new Error('database unavailable'));
+      } else if (failure === 'workspace permit lost') {
+        vi.mocked(renewWorkspaceSlot).mockResolvedValue(false);
+      } else {
+        vi.mocked(renewStepLease).mockResolvedValue(false);
+      }
       const abort = vi.fn();
       const pending = processStepJob(
         job,
@@ -169,7 +220,9 @@ describe('step job processor', () => {
       await pending;
       expect(abort).toHaveBeenCalledTimes(1);
       expect(advance).not.toHaveBeenCalled();
-      expect(warn).toHaveBeenCalledTimes(dbError ? 1 : 0);
+      expect(warn).toHaveBeenCalledTimes(failure === 'database error' ? 1 : 0);
+      expect(releaseWorkspaceSlot).toHaveBeenCalledExactlyOnceWith(redis, permit);
+      if (failure === 'workspace permit lost') expect(renewStepLease).not.toHaveBeenCalled();
       expect(vi.getTimerCount()).toBe(0);
     },
   );

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Queue, QueueEvents } from 'bullmq';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   client,
@@ -23,6 +23,7 @@ import {
 import { createGraphRedis } from './graph-cache';
 import { claimStep } from './claim';
 import { createStepWorker, processStepJob } from './worker';
+import { releaseWorkspaceSlot, renewWorkspaceSlot } from './workspace-semaphore';
 
 const redis = createGraphRedis(process.env);
 const dispatcher = { enqueue: vi.fn() };
@@ -268,6 +269,123 @@ describe('worker claims in PostgreSQL', () => {
       });
     }
   });
+
+  it('shares workspace capacity across workers and defers the same attempt until space opens', async () => {
+    const otherWorkspace = randomUUID();
+    const sameWorkspaceWorkflow = randomUUID();
+    const otherWorkspaceWorkflow = randomUUID();
+    const [first, deferred, independent] = ['first', 'deferred', 'independent'].map((nodeId) => ({
+      ...job(nodeId),
+      runId: randomUUID(),
+    })) as [StepJob, StepJob, StepJob];
+    const jobs = [first, deferred, independent];
+    const testRuns = jobs.map(({ runId }) => runId);
+    const otherWorkflows = [sameWorkspaceWorkflow, otherWorkspaceWorkflow];
+    await db.transaction(async (tx) => {
+      await tx.insert(workspaces).values({ id: otherWorkspace, name: 'Independent workspace' });
+      await tx.insert(workflows).values([
+        { id: sameWorkspaceWorkflow, workspaceId, name: 'Second workflow', definition: {} },
+        {
+          id: otherWorkspaceWorkflow,
+          workspaceId: otherWorkspace,
+          name: 'Independent workflow',
+          definition: {},
+        },
+      ]);
+      await tx.insert(workflowRuns).values([
+        { id: first.runId, workflowId, status: 'queued' },
+        { id: deferred.runId, workflowId: sameWorkspaceWorkflow, status: 'queued' },
+        { id: independent.runId, workflowId: otherWorkspaceWorkflow, status: 'queued' },
+      ]);
+      await tx
+        .insert(stepRuns)
+        .values(jobs.map(({ runId, nodeId }) => ({ runId, nodeId, status: 'queued' })));
+    });
+    const options = {
+      prefix: 'workspace-test-' + randomUUID(),
+      connection: {
+        ...stepRedisConnection(process.env),
+        maxRetriesPerRequest: null,
+        connectTimeout: 3000,
+        retryStrategy: () => null,
+      },
+    };
+    const queue = new Queue<StepJob>(stepQueueName, options);
+    const dispatcher = new StepDispatcher(options);
+    let finishFirst = () => {};
+    const holdFirst = new Promise<void>((resolve) => {
+      finishFirst = resolve;
+    });
+    const handler = vi.fn(async (_step, data: StepJob) => {
+      if (data.runId === first.runId) await holdFirst;
+      return { status: 'success' as const, output: {}, logs: [], durationMs: 0 };
+    });
+    const workers = [1, 2].map(() => createStepWorker(options, redis, handler, dispatcher, 1));
+    const key = 'sem:ws:' + workspaceId;
+    const expired = { key, token: randomUUID() };
+    try {
+      await Promise.all(workers.map((worker) => worker.waitUntilReady()));
+      // This token represents a crashed worker whose lease has already expired.
+      await redis.zadd(key, 1, expired.token);
+      await dispatcher.enqueue([first]);
+      await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1), { timeout: 10000 });
+      expect(await redis.zcard(key)).toBe(1);
+      expect(await redis.zscore(key, expired.token)).toBeNull();
+      expect(await renewWorkspaceSlot(redis, expired)).toBe(false);
+      await releaseWorkspaceSlot(redis, expired);
+      expect(await redis.zcard(key)).toBe(1);
+      const [token] = await redis.zrange(key, 0, -1);
+      if (!token) throw new Error('Expected an active workspace permit');
+      const shortenedExpiry = Date.now() + 30_000;
+      await redis.zadd(key, shortenedExpiry, token);
+      expect(await renewWorkspaceSlot(redis, { key, token })).toBe(true);
+      expect(Number(await redis.zscore(key, token))).toBeGreaterThan(shortenedExpiry);
+      await dispatcher.enqueue([deferred, independent]);
+
+      await vi.waitFor(
+        async () => {
+          const blocked = await queue.getJob(stepJobId(deferred));
+          expect(await blocked?.getState()).toBe('delayed');
+          expect(blocked?.attemptsMade).toBe(0);
+          const other = await queue.getJob(stepJobId(independent));
+          expect(await other?.getState()).toBe('completed');
+        },
+        { timeout: 10000 },
+      );
+      expect(handler.mock.calls.map(([, data]) => data.runId)).toEqual([
+        first.runId,
+        independent.runId,
+      ]);
+      expect(
+        await db.query.stepRuns.findFirst({ where: eq(stepRuns.runId, deferred.runId) }),
+      ).toMatchObject({ status: 'queued', attempt: 1, startedAt: null, leaseId: null });
+
+      finishFirst();
+      await vi.waitFor(
+        async () => {
+          const completed = await queue.getJob(stepJobId(deferred));
+          expect(await completed?.getState()).toBe('completed');
+          expect(completed?.attemptsMade).toBe(1);
+        },
+        { timeout: 10000 },
+      );
+      expect(handler.mock.calls.map(([, data]) => data)).toEqual([first, independent, deferred]);
+      expect(await redis.zcard(key)).toBe(0);
+    } finally {
+      finishFirst();
+      await Promise.all(workers.map((worker) => worker.close()));
+      await dispatcher.close();
+      await queue.obliterate({ force: true });
+      await queue.close();
+      await redis.del(key, 'sem:ws:' + otherWorkspace);
+      await db.transaction(async (tx) => {
+        await tx.delete(stepRuns).where(inArray(stepRuns.runId, testRuns));
+        await tx.delete(workflowRuns).where(inArray(workflowRuns.id, testRuns));
+        await tx.delete(workflows).where(inArray(workflows.id, otherWorkflows));
+        await tx.delete(workspaces).where(eq(workspaces.id, otherWorkspace));
+      });
+    }
+  }, 60000);
 
   it('persists one completion and leaves terminal steps unchanged', async () => {
     const step = await seedStep('completion-race', 'running', 1);

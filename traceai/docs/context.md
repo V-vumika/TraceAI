@@ -234,7 +234,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | 1. Retry classification, backoff, attempts, timeouts | Done (tasks 65–68). The worker aborts timed-out attempts and uses the retry budget to decide whether to schedule another attempt. |
 | **4** | 2. Step leases, scheduler, reconciler | Done (tasks 69–71). The elected scheduler recovers lost jobs, expired leases, due delays, and overdue runs. |
 | **4** | 3. Durable Delay, cancellation, run deadline | Done (tasks 72–74). The worker and scheduler enforce the optional run duration. |
-| **4** | 4. Idempotency and workspace concurrency | HTTP idempotency is complete (task 75). Per-workspace concurrency is next (task 76). |
+| **4** | 4. Idempotency and workspace concurrency | Done (tasks 75–76). Workers enforce a shared limit on active steps per workspace. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -288,6 +288,8 @@ Workspace owners and members can cancel runs through the API. PostgreSQL immedia
 Run creation accepts optional `maxDurationMs`. The deadline starts at creation and includes queueing, retry delays, and Delay waits. Workers enforce it before executing jobs and accepting results. The reconciler closes overdue runs without an active worker.
 
 Each step has a stable `ExecContext.idempotencyKey`. The HTTP node uses it by default on write requests and accepts a custom key or template. See [HTTP idempotency](./workflow.md#b7-crash-recovery).
+
+Workers use Redis to share workspace capacity. The default is 20 active steps per workspace, set by `WORKSPACE_STEP_CONCURRENCY`. Full workspaces defer steps without using a retry attempt.
 
 ### Packages
 - **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Migration `0009_run_recovery` adds `queued_at`, `resume_at`, and `max_duration_ms`. Seed the demo with `pnpm --filter @traceai/db seed`.
@@ -399,7 +401,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add per-workspace concurrency limits** (task 76). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Add envelope encryption in `packages/crypto`** (task 77). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

@@ -7,8 +7,13 @@ const graphField = 'compiled-v3';
 
 export function createGraphRedis(env: NodeJS.ProcessEnv) {
   const connection = stepRedisConnection(env);
-  // A slow or reconnecting cache must not stall a step.
-  const options = { enableOfflineQueue: false, commandTimeout: 2500, connectTimeout: 3000 };
+  // Redis calls are bounded. In particular, a timed-out permit request must not replay on reconnect.
+  const options = {
+    enableOfflineQueue: false,
+    autoResendUnfulfilledCommands: false,
+    commandTimeout: 2500,
+    connectTimeout: 3000,
+  };
   return connection.url
     ? new Redis(connection.url, options)
     : new Redis({ ...connection, ...options });

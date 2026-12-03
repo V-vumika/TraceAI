@@ -434,7 +434,7 @@ A similar `run_metrics_1m` view (from `span_kind = 'run'`) powers run success ra
 | Live run events | Pub/Sub channel | `run:{runId}` |
 | Span buffer | Stream + consumer group `writers` | `spans:stream`, `spans:dlq` |
 | Run cancellation flags | String with one-hour TTL. The API sets it after the PostgreSQL commit. | `cancel:{runId}` |
-| Workspace concurrency semaphore | Sorted set (token per active step, scored by expiry) | `sem:ws:{workspaceId}` |
+| Workspace concurrency semaphore | Sorted set. Each active step uses its lease ID as a token with a 60-second expiry. | `sem:ws:{workspaceId}` |
 | Provider rate limiting | Token bucket (Lua script) | `rl:cred:{credentialId}` |
 | API rate limiting | Sliding window | `rl:api:{apiKeyId}`, `rl:hook:{token}` |
 | Scheduler leader election | `SET NX PX` lease | `leader:scheduler` |
@@ -493,7 +493,7 @@ export type NodeResult<T> =
 | `state-machine` (`packages/db`) | Defines allowed run and step transitions and persists each with one status-guarded `UPDATE ... RETURNING`. The helpers accept the database connection or an existing transaction. |
 | `advance` (`apps/worker`) | Locks the run row, saves the step result and branch, and updates child and run status. Returns jobs to dispatch after commit. See `workflow.md` B5. |
 | `retry` | Calculates capped exponential backoff and honors `Retry-After`. The worker saves the next attempt and due time in PostgreSQL before publishing a delayed BullMQ job. See `workflow.md` B6. |
-| `dispatcher` | Enqueues ready steps after commit; applies workspace concurrency and provider rate limits |
+| `dispatcher` | Enqueues ready steps after commit. Workers check workspace capacity at claim time. Provider rate limits are planned. |
 | `reconciler` (`apps/scheduler`) | Runs every 30 seconds under the Redis leader lease. Repairs lost jobs and expired leases, resumes due Delay rows, closes expired running steps on cancelled runs, and cancels open steps when a run times out. |
 | Durable Delay | The executor returns `status: 'waiting'` with a wake-up time. The worker saves it in `step_runs.resume_at`, clears the lease, and dispatches a separate resume job after commit. The due resume returns the saved input and advances the same attempt. |
 | Run cancellation | The API records cancellation and closes unclaimed steps in one PostgreSQL transaction. Running workers poll the Redis flag and pass an abort signal to their executors. The worker checks the run status under lock before finalizing the step or scheduling downstream work. |
@@ -504,6 +504,7 @@ export type NodeResult<T> =
 ### 7.3 Concurrency & Correctness
 
 - **Per-run serialization:** Worker claims and `advance()` take `SELECT ... FOR UPDATE` on the run row before updating step rows. This prevents duplicate scheduling and prevents a claim from racing with run closure.
+- **Per-workspace concurrency:** All workers use the same `WORKSPACE_STEP_CONCURRENCY` value (default 20). An atomic Redis script removes expired tokens and admits a step only if its workspace has capacity. A full workspace rolls back the step claim and delays the same BullMQ job. Workers renew the permit with the step lease and release it after execution. [Redis EVAL](https://redis.io/docs/latest/commands/eval/)
 - **Claiming:** a status- and attempt-guarded update sets the row to `running`, gives it a fresh `lease_id`, and sets `lease_expires_at` 60 seconds ahead using the PostgreSQL clock.
 - **Leases:** workers extend matching unexpired leases every 20 seconds. The same ownership check protects input and completion writes. The reconciler clears expired leases before re-enqueuing the same attempt.
 - **Job IDs:** `runId:nodeId:iteration:attempt` — BullMQ deduplicates identical job IDs, so a double-enqueue is harmless.
@@ -802,6 +803,7 @@ MASTER_KEY (local) | KMS_KEY_ID (prod)
 JWT_SECRET, AUTH_GITHUB_ID/SECRET, AUTH_GOOGLE_ID/SECRET
 INGEST_INTERNAL_TOKEN, OTEL_EXPORTER_OTLP_ENDPOINT
 WORKER_CONCURRENCY=20, STEP_LEASE_SECONDS=60, RECONCILER_INTERVAL_SECONDS=30
+WORKSPACE_STEP_CONCURRENCY=20
 PAYLOAD_OFFLOAD_BYTES=262144, SPAN_PAYLOAD_OFFLOAD_BYTES=32768
 DEFAULT_RETENTION_DAYS=30
 ```

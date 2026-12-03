@@ -315,6 +315,8 @@ The planned tracing records each attempt in its own span with the `attempt` attr
 
 Each successful claim writes a unique `lease_id` and sets `lease_expires_at` to 60 seconds from the PostgreSQL clock. The worker renews the same lease every 20 seconds while the attempt is active. Input and completion writes require the matching unexpired lease. A retry or terminal transition clears it. If a renewal fails or the worker loses ownership, it aborts the executor and discards its result.
 
+**Workspace capacity.** Set `WORKSPACE_STEP_CONCURRENCY` to the same positive integer on all workers. The default is 20 active steps per workspace across all its runs and workflows. If the workspace is full, the worker rolls back the claim and delays the same BullMQ job for about one second. The step keeps its attempt number and saved retry or resume time. The worker renews a permit every 20 seconds and releases it when the claim ends. A crashed worker's permit expires after 60 seconds. If Redis cannot confirm capacity, the worker leaves the step unstarted for normal recovery. [BullMQ delayed-job pattern](https://docs.bullmq.io/patterns/process-step-jobs)
+
 Three layers:
 
 1. **BullMQ stalled-job detection:** each worker holds a lock on its active job and renews it periodically. If the worker dies, the lock expires and BullMQ moves the job back to waiting → another worker picks it up.

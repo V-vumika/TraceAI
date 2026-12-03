@@ -1,4 +1,4 @@
-import { Worker, type WorkerOptions } from 'bullmq';
+import { DelayedError, Worker, type WorkerOptions } from 'bullmq';
 import {
   db,
   lockRun,
@@ -13,11 +13,19 @@ import {
   runCancellationKey,
   stepQueueName,
   type CompiledGraph,
+  type StepDispatch,
   type StepDispatcher,
   type StepJob,
 } from '@traceai/engine';
 import { claimStep, type ClaimedStep } from './claim';
 import { advance, type StepCompletion } from './advance';
+import {
+  defaultWorkspaceStepConcurrency,
+  releaseWorkspaceSlot,
+  renewWorkspaceSlot,
+  tryAcquireWorkspaceSlot,
+  type WorkspaceSlot,
+} from './workspace-semaphore';
 
 type ClaimedHandler = (
   step: ClaimedStep,
@@ -27,42 +35,82 @@ type ClaimedHandler = (
 ) => void | StepCompletion | Promise<void | StepCompletion>;
 
 type Dispatcher = Pick<StepDispatcher, 'enqueue'>;
+const workspaceAtCapacity = new Error('Workspace is at capacity');
 
 export async function processStepJob(
   job: StepJob,
   redis: Redis,
   onClaimed: ClaimedHandler,
   dispatcher: Dispatcher,
-): Promise<void> {
-  const claimed = await db.transaction(async (tx) => {
-    // Use the same lock order as advance, which may cancel queued steps.
-    const run = await lockRun(tx, job.runId);
-    if (
-      !run ||
-      (run.status !== 'queued' &&
-        run.status !== 'running' &&
-        !(job.resume && run.status === 'waiting'))
-    )
-      return;
-    if (run.maxDurationMs !== null && (await timeOutRun(tx, job.runId))) return;
-    const step = await claimStep(job, tx);
-    if (!step) return;
-    // A failed source load rolls the claim back. Duplicate jobs never touch the cache.
-    const graph = await loadRunGraph(redis, step.runId, tx);
-    const remainingMs =
-      run.maxDurationMs === null ? null : await remainingRunDurationMs(tx, job.runId);
-    if (remainingMs !== null && remainingMs <= 0) {
-      await timeOutRun(tx, job.runId);
-      return;
+  workspaceConcurrency = defaultWorkspaceStepConcurrency,
+): Promise<void | 'deferred'> {
+  let permit: WorkspaceSlot | undefined;
+  let ready: StepDispatch[] | undefined;
+  try {
+    const claimed = await db.transaction(async (tx) => {
+      // Use the same lock order as advance, which may cancel queued steps.
+      const run = await lockRun(tx, job.runId);
+      if (
+        !run ||
+        (run.status !== 'queued' &&
+          run.status !== 'running' &&
+          !(job.resume && run.status === 'waiting'))
+      )
+        return;
+      if (run.maxDurationMs !== null && (await timeOutRun(tx, job.runId))) return;
+      const step = await claimStep(job, tx);
+      if (!step?.leaseId) return;
+      const slot = await tryAcquireWorkspaceSlot(
+        tx,
+        redis,
+        step.runId,
+        step.leaseId,
+        workspaceConcurrency,
+      );
+      // Roll back the claim so capacity deferral preserves the attempt and its timing.
+      if (!slot) throw workspaceAtCapacity;
+      permit = slot;
+      const graph = await loadRunGraph(redis, step.runId, tx);
+      const remainingMs =
+        run.maxDurationMs === null ? null : await remainingRunDurationMs(tx, job.runId);
+      if (remainingMs !== null && remainingMs <= 0) {
+        await timeOutRun(tx, job.runId);
+        return;
+      }
+      const deadlineAt = remainingMs === null ? null : performance.now() + remainingMs;
+      if (run.status === 'queued' || run.status === 'waiting') {
+        await transitionRun(tx, step.runId, run.status, 'running');
+      }
+      return { step, graph, deadlineAt, slot };
+    });
+    if (claimed) ready = await executeWithLease(job, redis, onClaimed, claimed);
+  } catch (error) {
+    if (error === workspaceAtCapacity) return 'deferred';
+    throw error;
+  } finally {
+    if (permit) {
+      await releaseWorkspaceSlot(redis, permit).catch(() => {
+        console.warn('Workspace permit release failed; the permit will expire', {
+          runId: job.runId,
+        });
+      });
     }
-    const deadlineAt = remainingMs === null ? null : performance.now() + remainingMs;
-    if (run.status === 'queued' || run.status === 'waiting') {
-      await transitionRun(tx, step.runId, run.status, 'running');
-    }
-    return { step, graph, deadlineAt };
-  });
-  const leaseId = claimed?.step.leaseId;
-  if (!claimed || !leaseId) return;
+  }
+  if (ready?.length) await dispatcher.enqueue(ready);
+}
+
+async function executeWithLease(
+  job: StepJob,
+  redis: Redis,
+  onClaimed: ClaimedHandler,
+  claimed: {
+    step: ClaimedStep;
+    graph: CompiledGraph | undefined;
+    deadlineAt: number | null;
+    slot: WorkspaceSlot;
+  },
+) {
+  const leaseId = claimed.slot.token;
   const remainingMs = claimed.deadlineAt === null ? null : claimed.deadlineAt - performance.now();
   if (remainingMs !== null && remainingMs <= 0) {
     await db.transaction((tx) => timeOutRun(tx, job.runId));
@@ -73,7 +121,11 @@ export async function processStepJob(
   let renewal: Promise<void> | undefined;
   const timer = setInterval(() => {
     if (renewal || ownership.signal.aborted) return;
-    renewal = renewStepLease(db, { id: claimed.step.id, attempt: job.attempt, leaseId })
+    renewal = renewWorkspaceSlot(redis, claimed.slot)
+      .then(
+        (renewed) =>
+          renewed && renewStepLease(db, { id: claimed.step.id, attempt: job.attempt, leaseId }),
+      )
       .then((renewed) => {
         if (!renewed) ownership.abort();
       })
@@ -121,7 +173,6 @@ export async function processStepJob(
   const cancellationTimer = setInterval(() => void checkCancellation(), 1000);
   cancellationTimer.unref();
 
-  let ready;
   try {
     let result = await onClaimed(claimed.step, job, claimed.graph, signal);
     if (!result && cancellation.signal.aborted) {
@@ -137,7 +188,7 @@ export async function processStepJob(
       if (deadline.signal.aborted) await db.transaction((tx) => timeOutRun(tx, job.runId));
       return;
     }
-    ready = await db.transaction((tx) => advance(tx, job, claimed.graph, result, leaseId), {
+    return await db.transaction((tx) => advance(tx, job, claimed.graph, result, leaseId), {
       isolationLevel: 'read committed',
     });
   } finally {
@@ -147,7 +198,6 @@ export async function processStepJob(
     clearInterval(timer);
     await renewal;
   }
-  if (ready.length) await dispatcher.enqueue(ready);
 }
 
 export function createStepWorker(
@@ -155,10 +205,22 @@ export function createStepWorker(
   redis: Redis,
   onClaimed: ClaimedHandler,
   dispatcher: Dispatcher,
+  workspaceConcurrency = defaultWorkspaceStepConcurrency,
 ) {
   return new Worker<StepJob, void>(
     stepQueueName,
-    (job) => processStepJob(job.data, redis, onClaimed, dispatcher),
+    async (job, token) => {
+      const outcome = await processStepJob(
+        job.data,
+        redis,
+        onClaimed,
+        dispatcher,
+        workspaceConcurrency,
+      );
+      if (outcome !== 'deferred') return;
+      await job.moveToDelayed(Date.now() + 1000 + Math.floor(Math.random() * 250), token);
+      throw new DelayedError();
+    },
     options,
   );
 }

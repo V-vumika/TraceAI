@@ -76,7 +76,7 @@
 - [x] **73.** POST /runs/:id/cancel with Redis flag
 - [x] **74.** Per-run max duration
 - [x] **75.** Idempotency keys on context and HTTP node
-- [ ] **76.** Per-workspace concurrency limit
+- [x] **76.** Per-workspace concurrency limit
 - [ ] **77.** Envelope encryption (AES-256-GCM) in packages/crypto
 - [ ] **78.** Credential CRUD, values never returned
 - [ ] **79.** Decrypt only inside worker memory
