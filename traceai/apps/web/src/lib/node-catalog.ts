@@ -22,6 +22,12 @@ export const nodeCatalog: NodeCatalogItem[] = [
     category: 'Triggers',
   },
   {
+    type: 'webhook-trigger',
+    label: 'Webhook Trigger',
+    description: 'Start a run when a webhook receives JSON',
+    category: 'Triggers',
+  },
+  {
     type: 'llm',
     label: 'LLM',
     description: 'Send a prompt to a language model',

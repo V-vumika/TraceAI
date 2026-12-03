@@ -84,7 +84,16 @@ export const credentials = pgTable("credentials", {
   table.version,
   ),
   ]);
-  
+
+export const webhookTriggers = pgTable("webhook_triggers", {
+  workflowId: uuid("workflow_id")
+    .primaryKey()
+    .references(() => workflows.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  windowStartedAt: timestamp("window_started_at", { withTimezone: true }).defaultNow().notNull(),
+  requestCount: integer("request_count").default(0).notNull(),
+});
+
   export const workflowRuns = pgTable("workflow_runs", {
   id: uuid("id").defaultRandom().primaryKey(),
   workflowId: uuid("workflow_id")

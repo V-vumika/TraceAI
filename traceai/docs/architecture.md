@@ -180,7 +180,7 @@ erDiagram
     workspaces ||--o{ knowledge_bases : owns
     workspaces ||--o{ alert_rules : owns
     workflows ||--o{ workflow_versions : has
-    workflows ||--o{ triggers : has
+    workflows ||--o| webhook_triggers : has
     workflow_versions ||--o{ runs : executes
     runs ||--o{ step_runs : contains
     runs ||--o{ approvals : may_have
@@ -225,10 +225,10 @@ workflow_versions(id uuid pk, workflow_id fk, version int,
                   note text, created_by fk, created_at,
                   unique (workflow_id, version))
 
-triggers(id uuid pk, workflow_id fk, type text check (type in ('manual','webhook','schedule','api')),
-         webhook_token text unique null, cron text null, timezone text null,
-         sync_response bool default false, enabled bool, next_fire_at timestamptz null,
-         created_at)
+webhook_triggers(workflow_id uuid pk fk, token_hash text unique,
+                 window_started_at timestamptz, request_count int)
+
+-- Planned schedule fields: cron, timezone, enabled, next_fire_at.
 
 -- Execution -----------------------------------------------------------------
 runs(id uuid pk, workspace_id fk, workflow_id fk, version_id fk,
@@ -634,7 +634,7 @@ GET    /api/v1/workflows/:id
 PATCH  /api/v1/workflows/:id                    (name, draft_graph — autosave)
 DELETE /api/v1/workflows/:id
 POST   /api/v1/workflows/:id/validate
-POST   /api/v1/workflows/:id/publish             (runs publish gate if enabled)
+POST   /api/v1/workflows/:id/publish             → 201 { versionId, version }
 GET    /api/v1/workflows/:id/versions
 GET    /api/v1/versions/:versionId
 GET    /api/v1/versions/:a/diff/:b
@@ -644,8 +644,8 @@ GET    /api/v1/nodes                              (node catalog: types + schemas
 
 **Triggers & runs**
 ```
-POST   /api/v1/workflows/:id/triggers
-PATCH  /api/v1/triggers/:id
+POST   /api/v1/workflows/:id/triggers            { type: "webhook" } → 201 { webhookPath }
+PATCH  /api/v1/triggers/:id                       (planned trigger settings)
 POST   /api/v1/workflows/:id/runs                 { input, versionId?, mode? }  → 202 { runId }
 POST   /api/v1/workflows/:id/test-runs            { input, draftGraph }        → 202 { runId }
 GET    /api/v1/workspaces/:ws/runs                ?workflowId&status&from&to&minCost&q&cursor
@@ -653,7 +653,7 @@ GET    /api/v1/runs/:runId                         (run + step summaries)
 GET    /api/v1/runs/:runId/steps/:stepId           (input, output, error)
 POST   /api/v1/runs/:runId/cancel
 POST   /api/v1/runs/:runId/rerun                   { versionId? }
-POST   /hooks/:webhookToken                        (public webhook endpoint)
+POST   /hooks/:webhookToken                       JSON body → 202 { runId }
 POST   /api/v1/approvals/:token                    { decision: 'approve'|'reject', comment }
 ```
 
@@ -715,7 +715,7 @@ Server → { "type": "log",          "runId", "stepId", "level", "message", "ts"
 | **Secrets in traces** | Credential values never enter node inputs/outputs; HTTP auth headers are stripped from spans; redaction rules applied at ingest |
 | **Sandboxing** | isolated-vm (JS), gVisor containers (Python, P2) |
 | **SSRF** | IP range blocking + connect-time verification (section 7.6) |
-| **Webhooks** | Unguessable tokens (128-bit); optional HMAC signature verification; per-token rate limit |
+| **Webhooks** | 128-bit bearer tokens, SHA-256 hashes in PostgreSQL, redacted API request URLs, and a shared rate limit of 60 deliveries per workflow per minute. HMAC signatures are planned. |
 | **Approvals** | Signed single-use tokens (hash stored), expiry |
 | **Transport** | TLS everywhere; HSTS; secure cookies |
 | **Input validation** | Zod on every endpoint; size limits on bodies (1 MB default, uploads separate) |

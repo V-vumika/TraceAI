@@ -48,22 +48,28 @@ Sign up (email / GitHub / Google)
 
 ### A4. Publish
 
-1. User clicks **Publish**, adds an optional version note.
-2. System validates the graph (strict mode: all errors are blocking).
-3. If a **publish gate** is enabled (see A9):
-   - an eval runs against the gate dataset
-   - publish is blocked if the score is below the threshold, with a link to the eval report
-4. On success: an immutable `workflow_version` is created and marked `published`; triggers now point to it.
-5. Previous published version stays in history (restorable).
+1. Save the draft in the editor.
+2. Send `POST /api/v1/workflows/:workflowId/publish`. The API validates the graph and creates an immutable version with the next version number.
+3. New webhook deliveries use the new version. Earlier versions stay in history, and existing runs keep their original version.
+
+The editor's Publish button, version notes, and restore controls are planned. The planned publish gate runs an eval on the configured dataset and links to the report when the score blocks publishing. See [Publish Gate Flow](#b16-publish-gate-flow).
 
 ### A5. Trigger Runs in Production
 
 | Trigger | How a run starts |
 |---------|------------------|
 | Manual | "Run" button or `POST /api/v1/workflows/:id/runs` |
-| Webhook | `POST /hooks/:webhookToken` → async: returns `202 { runId }`; sync mode waits up to N seconds for a "Respond to Webhook" node |
+| Webhook | `POST /hooks/:webhookToken` with a JSON body returns `202 { runId }`. Synchronous responses via a "Respond to Webhook" node are planned. |
 | Schedule | The scheduler service fires cron triggers (timezone-aware) |
 | API | `POST /api/v1/workflows/:id/runs` with a workspace API key |
+
+To set up a webhook:
+
+1. Replace the default **Manual Trigger** with a **Webhook Trigger**, save the workflow, and publish it. An authenticated workspace owner or member can publish and manage the URL.
+2. Send `POST /api/v1/workflows/:workflowId/triggers` with `{"type":"webhook"}`. The response returns `201` and a `webhookPath`. Append the path to the API base URL. Treat it as a secret. Calling the setup route again replaces the old path.
+3. Send a `POST` to the webhook URL with `Content-Type: application/json` and a body up to 1 MiB. TraceAI uses the entire body as the run input and trigger output. The run is pinned to the latest published version when the request is accepted.
+
+Unknown and replaced tokens return `404`. An unpublished workflow or a published graph without a single Webhook Trigger returns `422`. A workflow accepts up to 60 deliveries per minute and returns `429` with `Retry-After` above that limit. Accepted runs keep their run ID if Redis dispatch fails. The scheduler can recover queued steps from PostgreSQL.
 
 ### A6. Monitor
 
@@ -550,8 +556,8 @@ Task 64 verified the Fastify API, PostgreSQL, BullMQ on Redis, and the worker wi
 
 1. Start PostgreSQL and Redis with `docker compose up -d postgres redis` and apply the migrations with `pnpm db:migrate`. Start the API with `pnpm --filter @traceai/api dev`. Point the API and worker at the same local database and Redis instance.
 2. Sign up and log in through `/auth/signup` and `/auth/login`. Use the bearer token to create a workspace and a workflow.
-3. Use a Manual Trigger followed by a Condition with `{{ input.approved }}`. Connect the `true` branch to an `accepted` JavaScript step that returns `{ total: input.amount * 2 }` and the `false` branch to a `declined` step that returns `{ total: 0 }`. Connect both steps to a Merge in `all` mode. Seed this graph as version `1` in `workflow_versions` while the publish endpoint is still pending.
-4. Send `POST /api/v1/workflows/:workflowId/runs` with the seeded `versionId` and an input such as `{ "approved": true, "amount": 21 }`. Repeat with `approved: false`. Each request returns `202` with a `runId`. With the worker stopped, PostgreSQL records the run and BullMQ holds the Condition job.
+3. Use a Manual Trigger followed by a Condition with `{{ input.approved }}`. Connect the `true` branch to an `accepted` JavaScript step that returns `{ total: input.amount * 2 }` and the `false` branch to a `declined` step that returns `{ total: 0 }`. Connect both steps to a Merge in `all` mode. Save the draft, then publish via `POST /api/v1/workflows/:workflowId/publish`.
+4. Send `POST /api/v1/workflows/:workflowId/runs` with the returned `versionId` and an input such as `{ "approved": true, "amount": 21 }`. Repeat with `approved: false`. Each request returns `202` with a `runId`. With the worker stopped, PostgreSQL records the run and BullMQ holds the Condition job.
 5. Start the worker with `pnpm --filter @traceai/worker start`. Look up both run IDs in `workflow_runs` and `step_runs`. Both runs finish as `succeeded`. The untaken branch is `skipped` and has no queue job. The Merge step saves `{ "accepted": { "total": 42 } }` for `true` and `{ "declined": { "total": 0 } }` for `false`.
 
 ### D4. Release & Environments

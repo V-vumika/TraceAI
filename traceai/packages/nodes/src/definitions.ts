@@ -4,7 +4,7 @@ import type { NodeDefinition } from './types';
 // Note: url, expression and prompt fields are plain strings (not z.url())
 // because they will later accept {{ }} template expressions (Task 36).
 
-const manualTriggerConfig = z.object({});
+const triggerConfig = z.object({});
 
 export const llmConfig = z.object({
   provider: z
@@ -84,7 +84,14 @@ export const nodeDefinitions: NodeDefinition[] = [
     label: 'Manual Trigger',
     description: 'Start a run by hand',
     category: 'Triggers',
-    configSchema: manualTriggerConfig,
+    configSchema: triggerConfig,
+  },
+  {
+    type: 'webhook-trigger',
+    label: 'Webhook Trigger',
+    description: 'Start a run when a webhook receives JSON',
+    category: 'Triggers',
+    configSchema: triggerConfig,
   },
   {
     type: 'llm',

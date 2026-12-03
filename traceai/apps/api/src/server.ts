@@ -14,9 +14,10 @@ import {
   workflows,
   workflowVersions,
 } from "@traceai/db";
-import { GraphCompilationError, StepDispatcher, stepRedisConnection } from "@traceai/engine";
-import { cancelRun, persistRun } from "./runs";
+import { compileGraph, GraphCompilationError, StepDispatcher, stepRedisConnection } from "@traceai/engine";
+import { cancelRun, persistRun, selectRunTrigger, type RunOptions } from "./runs";
 import { credentialRoutes } from "./credentials";
+import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
 import argon2 from "argon2";
 import jwt from "jsonwebtoken";
 import fastifyCors from "@fastify/cors";
@@ -119,11 +120,30 @@ const createRunSchema = z.object({
   input: z.json(),
   maxDurationMs: z.number().int().positive().max(2_147_483_647).optional(),
 });
+const createWebhookSchema = z.strictObject({ type: z.literal("webhook") });
+const webhookInputSchema = z.json();
 
 // ---------------------------------------------------------------------------
 // App setup
 // ---------------------------------------------------------------------------
-const app = Fastify({ logger: true });
+const app = Fastify({
+  logger: {
+    serializers: {
+      req: (request: FastifyRequest) => {
+        const version = request.headers["accept-version"];
+        return {
+          method: request.method,
+          url: redactWebhookUrl(request.url),
+          version: typeof version === "string" ? version : undefined,
+          host: request.host,
+          remoteAddress: request.ip,
+          remotePort: request.socket?.remotePort,
+        };
+      },
+    },
+  },
+});
+
 export { app };
 
 const stepDispatcher = new StepDispatcher({
@@ -194,8 +214,6 @@ const problem = (statusCode: number, detail: string, instance: string) => ({
 });
 
 app.setErrorHandler((error, request, reply) => {
-  request.log.error(error);
-
   const isObject = typeof error === "object" && error !== null;
 
   const statusCode =
@@ -207,30 +225,31 @@ app.setErrorHandler((error, request, reply) => {
       ? error.statusCode
       : 500;
 
-  const detail =
+  const instance = redactWebhookUrl(request.url);
+  const isWebhook = instance === webhookRoute;
+  if (isWebhook) request.log.error({ statusCode }, "Webhook request failed");
+  else request.log.error(error);
+
+  let detail =
     statusCode >= 500
       ? "An unexpected error occurred."
       : error instanceof Error
         ? error.message
         : "Request failed.";
+  if (isWebhook && statusCode < 500) detail = STATUS_CODES[statusCode] ?? "Webhook request failed.";
 
   return reply
     .status(statusCode)
     .type("application/problem+json")
-    .send(problem(statusCode, detail, request.url));
+    .send(problem(statusCode, detail, instance));
 });
 
 app.setNotFoundHandler((request, reply) => {
+  const instance = redactWebhookUrl(request.url);
   return reply
     .status(404)
     .type("application/problem+json")
-    .send(
-      problem(
-        404,
-        `Route ${request.method} ${request.url} not found.`,
-        request.url,
-      ),
-    );
+    .send(problem(404, `Route ${request.method} ${instance} not found.`, instance));
 });
 
 app.register(credentialRoutes, {
@@ -342,6 +361,62 @@ async function getWorkflowForUser(userId: string, workflowId: string) {
   return membership ? workflow : null;
 }
 
+function sendProblem(reply: FastifyReply, statusCode: number, detail: string, instance: string) {
+  return reply
+    .status(statusCode)
+    .type("application/problem+json")
+    .send(problem(statusCode, detail, instance));
+}
+
+function sendGraphProblem(reply: FastifyReply, instance: string, error: GraphCompilationError) {
+  if (instance === webhookRoute) {
+    return sendProblem(
+      reply,
+      422,
+      "The published version must have one webhook trigger.",
+      instance,
+    );
+  }
+  return reply
+    .status(422)
+    .type("application/problem+json")
+    .send({ ...problem(422, error.message, instance), problems: error.problems });
+}
+
+async function startVersionRun(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  version: { id: string; workflowId: string; definition: unknown },
+  input: unknown,
+  options: RunOptions,
+) {
+  const instance = redactWebhookUrl(request.url);
+  const graph = graphSchema.safeParse(version.definition);
+  if (!graph.success) {
+    return sendProblem(reply, 422, "The workflow version has an invalid graph.", instance);
+  }
+
+  try {
+    const { runId, readySteps } = await persistRun(
+      version.workflowId,
+      version.id,
+      graph.data,
+      input,
+      options,
+    );
+    try {
+      await stepDispatcher.enqueue(readySteps);
+    } catch (err) {
+      // Queued steps remain durable and the scheduler can recover them.
+      request.log.error({ err, runId, readySteps }, "Step dispatch failed after run commit");
+    }
+    return reply.status(202).send({ runId });
+  } catch (error) {
+    if (!(error instanceof GraphCompilationError)) throw error;
+    return sendGraphProblem(reply, instance, error);
+  }
+}
+
 // Get one workflow
 app.get(
   "/workflows/:workflowId",
@@ -406,39 +481,130 @@ app.post(
         .send(problem(404, "Workflow version not found.", request.url));
     }
 
-    const graph = graphSchema.safeParse(version.definition);
-    if (!graph.success) {
-      return reply
-        .status(422)
-        .type("application/problem+json")
-        .send(problem(422, "The workflow version has an invalid graph.", request.url));
+    return startVersionRun(request, reply, version, input, {
+      maxDurationMs: parsed.data.maxDurationMs,
+    });
+  },
+);
+
+app.post<{ Params: { workflowId: string } }>(
+  "/api/v1/workflows/:workflowId/publish",
+  {
+    preHandler: async (request) => {
+      await request.jwtVerify();
+    },
+  },
+  async (request, reply) => {
+    const { workflowId } = request.params;
+    if (!uuidSchema.safeParse(workflowId).success) {
+      return sendProblem(reply, 400, "A valid workflow ID is required.", request.url);
     }
+    const workflow = await getWorkflowForUser(request.user.sub, workflowId);
+    if (!workflow) return sendProblem(reply, 404, "Workflow not found.", request.url);
 
     try {
-      const { runId, readySteps } = await persistRun(
-        workflow.id,
-        version.id,
-        graph.data,
-        input,
-        parsed.data.maxDurationMs,
-      );
-      try {
-        await stepDispatcher.enqueue(readySteps);
-      } catch (err) {
-        // The run is already durable. Return its ID so the caller does not
-        // create a second run. Queued rows remain available for reconciliation.
-        request.log.error({ err, runId, readySteps }, "Step dispatch failed after run commit");
-      }
-      return reply.status(202).send({ runId });
+      const version = await db.transaction(async (tx) => {
+        // Serialise concurrent publishes of the same draft and read its current state.
+        const [locked] = await tx
+          .select({ draftGraph: workflows.draftGraph })
+          .from(workflows)
+          .where(eq(workflows.id, workflow.id))
+          .for("update");
+        const graph = graphSchema.safeParse(locked?.draftGraph);
+        if (!graph.success) return;
+        compileGraph(graph.data);
+        selectRunTrigger(graph.data);
+
+        const [latest] = await tx
+          .select({ version: workflowVersions.version })
+          .from(workflowVersions)
+          .where(eq(workflowVersions.workflowId, workflow.id))
+          .orderBy(desc(workflowVersions.version))
+          .limit(1);
+        const [published] = await tx
+          .insert(workflowVersions)
+          .values({
+            workflowId: workflow.id,
+            version: (latest?.version ?? 0) + 1,
+            definition: graph.data,
+          })
+          .returning({ id: workflowVersions.id, version: workflowVersions.version });
+        return published;
+      });
+      if (!version)
+        return sendProblem(reply, 422, "The workflow draft has an invalid graph.", request.url);
+      return reply.status(201).send({ versionId: version.id, version: version.version });
     } catch (error) {
       if (!(error instanceof GraphCompilationError)) throw error;
-      return reply
-        .status(422)
-        .type("application/problem+json")
-        .send({ ...problem(422, error.message, request.url), problems: error.problems });
+      return sendGraphProblem(reply, request.url, error);
     }
   },
 );
+
+app.post<{ Params: { workflowId: string } }>(
+  "/api/v1/workflows/:workflowId/triggers",
+  {
+    preHandler: async (request) => {
+      await request.jwtVerify();
+    },
+  },
+  async (request, reply) => {
+    const { workflowId } = request.params;
+    if (
+      !uuidSchema.safeParse(workflowId).success ||
+      !createWebhookSchema.safeParse(request.body).success
+    ) {
+      return sendProblem(
+        reply,
+        400,
+        "A valid workflow ID and webhook trigger type are required.",
+        request.url,
+      );
+    }
+    const workflow = await getWorkflowForUser(request.user.sub, workflowId);
+    if (!workflow) return sendProblem(reply, 404, "Workflow not found.", request.url);
+
+    const webhookPath = await issueWebhook(workflow.id);
+    return reply.header("Cache-Control", "no-store").status(201).send({ webhookPath });
+  },
+);
+
+app.post<{ Params: { webhookToken: string } }>(webhookRoute, async (request, reply) => {
+  const contentType = request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") {
+    return sendProblem(
+      reply,
+      415,
+      "Send a request body with Content-Type application/json.",
+      webhookRoute,
+    );
+  }
+  const input = webhookInputSchema.safeParse(request.body);
+  if (!input.success) return sendProblem(reply, 400, "A JSON body is required.", webhookRoute);
+
+  const admission = await admitWebhook(request.params.webhookToken);
+  if (admission.status === "missing") {
+    return sendProblem(reply, 404, "Webhook not found.", webhookRoute);
+  }
+  if (admission.status === "limited") {
+    reply.header("Retry-After", "60");
+    return sendProblem(reply, 429, "Webhook rate limit exceeded.", webhookRoute);
+  }
+
+  const version = await db.query.workflowVersions.findFirst({
+    where: eq(workflowVersions.workflowId, admission.workflowId),
+    orderBy: desc(workflowVersions.version),
+  });
+  if (!version)
+    return sendProblem(
+      reply,
+      422,
+      "Publish the workflow before calling its webhook.",
+      webhookRoute,
+    );
+
+  return startVersionRun(request, reply, version, input.data, { triggerType: "webhook-trigger" });
+});
 
 app.post<{ Params: { runId: string } }>(
   "/api/v1/runs/:runId/cancel",

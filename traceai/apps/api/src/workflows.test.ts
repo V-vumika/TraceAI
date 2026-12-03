@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { db, stepRuns, workflowRuns, workflowVersions } from "@traceai/db";
+import { db, stepRuns, webhookTriggers, workflowRuns, workflowVersions } from "@traceai/db";
 import { app } from "./server";
 import { persistRun } from "./runs";
 import { StepDispatcher } from "@traceai/engine";
@@ -66,6 +66,11 @@ const fullGraph = {
 };
 
 const smallGraph = { nodes: [triggerNode], edges: [] };
+const webhookNode = {
+  ...triggerNode,
+  data: { nodeType: "webhook-trigger", label: "Webhook Trigger" },
+};
+const webhookGraph = { ...fullGraph, nodes: [webhookNode, llmNode] };
 
 let owner: AuthHeaders;
 let stranger: AuthHeaders;
@@ -501,5 +506,201 @@ describe("Workflow routes", () => {
     expect(await db.query.workflowRuns.findFirst({
       where: eq(workflowRuns.workflowVersionId, versionId),
     })).toBeUndefined();
+  });
+
+  async function createWebhookWorkflow() {
+    const response = await app.inject({
+      method: "POST",
+      url: `/workspaces/${workspaceId}/workflows`,
+      headers: owner,
+      payload: { name: "Webhook workflow" },
+    });
+    expect(response.statusCode).toBe(201);
+    const id = response.json<{ workflow: { id: string } }>().workflow.id;
+    return {
+      id,
+      saveDraft: async (graph: unknown) => {
+        const saved = await app.inject({
+          method: "PATCH",
+          url: `/workflows/${id}/draft`,
+          headers: owner,
+          payload: { graph },
+        });
+        expect(saved.statusCode).toBe(200);
+      },
+      publish: (headers?: AuthHeaders) =>
+        app.inject({
+          method: "POST",
+          url: `/api/v1/workflows/${id}/publish`,
+          headers,
+        }),
+      issue: (headers?: AuthHeaders) =>
+        app.inject({
+          method: "POST",
+          url: `/api/v1/workflows/${id}/triggers`,
+          headers,
+          payload: { type: "webhook" },
+        }),
+    };
+  }
+
+  function deliverWebhook(webhookPath: string, input: unknown) {
+    return app.inject({
+      method: "POST",
+      url: webhookPath,
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify(input),
+    });
+  }
+
+  it("protects webhook setup and hides tokens from storage and errors", async () => {
+    const workflow = await createWebhookWorkflow();
+    expect((await workflow.issue()).statusCode).toBe(401);
+    expect((await workflow.issue(stranger)).statusCode).toBe(404);
+    expect((await workflow.publish()).statusCode).toBe(401);
+    expect((await workflow.publish(stranger)).statusCode).toBe(404);
+    expect((await workflow.publish(owner)).statusCode).toBe(422);
+
+    const issued = await workflow.issue(owner);
+    expect(issued.statusCode).toBe(201);
+    expect(issued.headers["cache-control"]).toBe("no-store");
+    const { webhookPath } = issued.json<{ webhookPath: string }>();
+    expect(webhookPath).toMatch(/^\/hooks\/[a-f0-9]{32}$/);
+    const token = webhookPath.split("/").at(-1)!;
+    expect(
+      await db.query.webhookTriggers.findFirst({
+        where: eq(webhookTriggers.workflowId, workflow.id),
+      }),
+    ).toMatchObject({
+      tokenHash: createHash("sha256").update(token).digest("hex"),
+    });
+
+    const unpublished = await deliverWebhook(webhookPath, {});
+    expect(unpublished.statusCode).toBe(422);
+    expect(unpublished.json().instance).toBe("/hooks/:webhookToken");
+    expect(unpublished.body).not.toContain(token);
+    expect((await deliverWebhook("/hooks/" + "0".repeat(32), {})).statusCode).toBe(404);
+    const malformed = await app.inject({
+      method: "POST",
+      url: webhookPath,
+      headers: { "content-type": "application/json" },
+      payload: "{",
+    });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.body).not.toContain(token);
+
+    await workflow.saveDraft(smallGraph);
+    expect((await workflow.publish(owner)).statusCode).toBe(201);
+    expect((await deliverWebhook(webhookPath, {})).statusCode).toBe(422);
+    expect(
+      await db.query.workflowRuns.findMany({ where: eq(workflowRuns.workflowId, workflow.id) }),
+    ).toEqual([]);
+  });
+
+  it("pins deliveries to the latest published version and dispatches after commit", async () => {
+    const workflow = await createWebhookWorkflow();
+    await workflow.saveDraft(webhookGraph);
+    const publishes = await Promise.all([workflow.publish(owner), workflow.publish(owner)]);
+    expect(publishes.map(({ statusCode }) => statusCode)).toEqual([201, 201]);
+    const versions = publishes.map((response) =>
+      response.json<{ versionId: string; version: number }>(),
+    );
+    expect(versions.map(({ version }) => version).sort()).toEqual([1, 2]);
+    const latest = versions.find(({ version }) => version === 2);
+    expect(latest).toBeDefined();
+    await workflow.saveDraft(smallGraph);
+
+    const issued = await workflow.issue(owner);
+    const { webhookPath } = issued.json<{ webhookPath: string }>();
+    const input = { ticketId: "sample", priority: 2 };
+    const enqueue = vi
+      .spyOn(StepDispatcher.prototype, "enqueue")
+      .mockImplementationOnce(async ([job]) => {
+        expect(job).toMatchObject({ nodeId: llmNode.id, iteration: 0, attempt: 1 });
+        const run = await db.query.workflowRuns.findFirst({
+          where: eq(workflowRuns.id, job!.runId),
+        });
+        expect(run).toMatchObject({
+          workflowVersionId: latest?.versionId,
+          input,
+          status: "queued",
+        });
+        const steps = await db.query.stepRuns.findMany({ where: eq(stepRuns.runId, job!.runId) });
+        expect(steps).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              nodeId: webhookNode.id,
+              status: "succeeded",
+              input,
+              output: input,
+            }),
+            expect.objectContaining({ nodeId: llmNode.id, status: "queued" }),
+          ]),
+        );
+      })
+      .mockRejectedValueOnce(new Error("Redis unavailable"));
+
+    const delivery = await deliverWebhook(webhookPath, input);
+    expect(delivery.statusCode).toBe(202);
+    const { runId } = delivery.json<{ runId: string }>();
+    expect(enqueue).toHaveBeenNthCalledWith(1, [
+      { runId, nodeId: llmNode.id, iteration: 0, attempt: 1 },
+    ]);
+    await expect(enqueue.mock.results[0]?.value).resolves.toBeUndefined();
+    const redisUnavailable = await deliverWebhook(webhookPath, input);
+    expect(redisUnavailable.statusCode).toBe(202);
+    expect(
+      await db.query.workflowRuns.findFirst({
+        where: eq(workflowRuns.id, redisUnavailable.json<{ runId: string }>().runId),
+      }),
+    ).toMatchObject({ status: "queued", input, workflowVersionId: latest?.versionId });
+
+    const manual = await app.inject({
+      method: "POST",
+      url: `/api/v1/workflows/${workflow.id}/runs`,
+      headers: owner,
+      payload: { versionId: latest?.versionId, input },
+    });
+    expect(manual.statusCode).toBe(422);
+    expect(enqueue).toHaveBeenCalledTimes(2);
+  });
+
+  it("limits concurrent deliveries and revokes the previous path on rotation", async () => {
+    const workflow = await createWebhookWorkflow();
+    await workflow.saveDraft({ nodes: [webhookNode], edges: [] });
+    expect((await workflow.publish(owner)).statusCode).toBe(201);
+    const issued = await workflow.issue(owner);
+    const { webhookPath } = issued.json<{ webhookPath: string }>();
+    await db
+      .update(webhookTriggers)
+      .set({ requestCount: 59, windowStartedAt: new Date() })
+      .where(eq(webhookTriggers.workflowId, workflow.id));
+    const deliveries = await Promise.all([
+      deliverWebhook(webhookPath, "first"),
+      deliverWebhook(webhookPath, "second"),
+    ]);
+    expect(deliveries.map(({ statusCode }) => statusCode).sort()).toEqual([202, 429]);
+    expect(deliveries.find(({ statusCode }) => statusCode === 429)?.headers["retry-after"]).toBe(
+      "60",
+    );
+    const accepted = deliveries.find(({ statusCode }) => statusCode === 202);
+    const run = await db.query.workflowRuns.findFirst({
+      where: eq(workflowRuns.id, accepted!.json<{ runId: string }>().runId),
+    });
+    expect(run).toMatchObject({
+      status: "succeeded",
+      input: expect.stringMatching(/^(first|second)$/),
+    });
+
+    const rotated = await workflow.issue(owner);
+    const newPath = rotated.json<{ webhookPath: string }>().webhookPath;
+    expect(newPath).not.toBe(webhookPath);
+    expect((await deliverWebhook(webhookPath, {})).statusCode).toBe(404);
+    expect((await deliverWebhook(newPath, {})).statusCode).toBe(429);
+    await db
+      .update(webhookTriggers)
+      .set({ windowStartedAt: new Date(Date.now() - 61_000) })
+      .where(eq(webhookTriggers.workflowId, workflow.id));
+    expect((await deliverWebhook(newPath, null)).statusCode).toBe(202);
   });
 });

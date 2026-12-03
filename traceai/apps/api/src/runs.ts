@@ -7,30 +7,52 @@ import {
   workflowRuns,
   workflows,
 } from "@traceai/db";
-import { compileGraph, GraphCompilationError, nextPendingStatus, type StepJob } from "@traceai/engine";
-import type { Graph } from "@traceai/nodes";
+import {
+  compileGraph,
+  GraphCompilationError,
+  nextPendingStatus,
+  type StepJob,
+} from "@traceai/engine";
+import { getNodeDefinition, type Graph } from "@traceai/nodes";
 import { and, eq, inArray } from "drizzle-orm";
+
+export type RunOptions = {
+  maxDurationMs?: number | undefined;
+  triggerType?: "manual-trigger" | "webhook-trigger";
+};
+
+export function selectRunTrigger(graph: Graph, triggerType?: RunOptions["triggerType"]) {
+  const triggers = graph.nodes.filter(
+    ({ data }) =>
+      typeof data.nodeType === "string" &&
+      getNodeDefinition(data.nodeType)?.category === "Triggers",
+  );
+  const [trigger] = triggers;
+  if (!trigger || triggers.length !== 1 || (triggerType && trigger.data.nodeType !== triggerType)) {
+    const label = triggerType === "webhook-trigger" ? "webhook trigger" : "manual trigger";
+    throw new GraphCompilationError([
+      {
+        code: "no-trigger",
+        message: triggerType
+          ? `The workflow must have one trigger, a ${label}.`
+          : "The workflow must have exactly one trigger.",
+        nodeIds: triggers.map(({ id }) => id),
+        edgeIds: [],
+      },
+    ]);
+  }
+  return trigger;
+}
 
 export async function persistRun(
   workflowId: string,
   versionId: string,
   graph: Graph,
   input: unknown,
-  maxDurationMs?: number,
+  { maxDurationMs, triggerType = "manual-trigger" }: RunOptions = {},
 ): Promise<{ runId: string; readySteps: StepJob[] }> {
   const compiled = compileGraph(graph);
-  const triggers = graph.nodes.filter((node) => node.data.nodeType === "manual-trigger");
-  const [trigger] = triggers;
-  if (!trigger || triggers.length !== 1) {
-    throw new GraphCompilationError([
-      {
-        code: "no-trigger",
-        message: "A manual run requires exactly one manual trigger.",
-        nodeIds: triggers.map(({ id }) => id),
-        edgeIds: [],
-      },
-    ]);
-  }
+  const trigger = selectRunTrigger(graph, triggerType);
 
   return db.transaction(async (tx) => {
     const now = new Date();
