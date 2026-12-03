@@ -82,6 +82,58 @@ it('calls OpenAI with the worker credential and honors safe mode', async () => {
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it('does not look up a stored credential in safe mode or resolve a dynamic credential ID', async () => {
+  const useCredential = vi.fn();
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const config = {
+    provider: 'openai',
+    model: 'chat-model',
+    prompt: 'Hello',
+    credentialId: '00000000-0000-4000-8000-000000000001',
+  };
+  await expect(
+    executeNode(context('llm', config, { safeMode: true, useCredential })),
+  ).resolves.toMatchObject({ status: 'success', output: 'Mock response: Hello' });
+  await expect(
+    executeNode(context('llm', { ...config, credentialId: '{{ input.id }}' }, { useCredential })),
+  ).resolves.toMatchObject({
+    status: 'error',
+    error: { code: 'invalid-config', retryable: false },
+  });
+  expect(useCredential).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('keeps credentials out of provider results and retry metadata', async () => {
+  const key = 'test-secret-material';
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        choices: [{ message: { role: 'assistant', content: key }, finish_reason: 'stop' }],
+      }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': key } }));
+  vi.stubGlobal('fetch', fetch);
+  const node = context('llm', { provider: 'openai', model: 'chat-model', prompt: 'Hello' });
+  const reflected = await executeNode(node, key);
+  const throttled = await executeNode(node, key);
+  expect(reflected).toMatchObject({
+    status: 'error',
+    error: {
+      code: 'provider-error',
+      message: 'The provider response contained credential data.',
+      retryable: false,
+    },
+  });
+  expect(throttled).toMatchObject({
+    status: 'error',
+    error: { code: 'provider-error', retryable: true, details: { status: 429 } },
+  });
+  expect(JSON.stringify([reflected, throttled])).not.toContain(key);
+});
+
 it.each(['timeout', 'cancelled'] as const)(
   'aborts an in-flight LLM request on %s',
   async (code) => {

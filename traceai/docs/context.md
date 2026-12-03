@@ -146,7 +146,7 @@ Key rules:
 - Step statuses: `pending, queued, running, retrying, waiting, succeeded, failed, skipped, cancelled`.
 - Run modes: `production, test, replay, eval`.
 - Every transition is one conditional `UPDATE ... WHERE status = <expected>`. If the expected status does not match, the transition is rejected.
-- The API stores credentials as AES-256-GCM envelopes and returns metadata. Owners manage credentials, and members can read metadata in their workspace. Worker decryption is planned for task 79.
+- The API stores credentials as AES-256-GCM envelopes and returns metadata. Owners manage credentials, and members can read metadata in their workspace. The OpenAI executor decrypts a configured credential inside the worker when it needs to make a request.
 - Large outputs (over 256 KB) are stored in S3 with a pointer.
 
 Observability data (spans) lives in **ClickHouse** because it is append-only and aggregate-heavy. Execution state lives in **PostgreSQL** because it needs transactions and row locks.
@@ -235,7 +235,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | 2. Step leases, scheduler, reconciler | Done (tasks 69–71). The elected scheduler recovers lost jobs, expired leases, due delays, and overdue runs. |
 | **4** | 3. Durable Delay, cancellation, run deadline | Done (tasks 72–74). The worker and scheduler enforce the optional run duration. |
 | **4** | 4. Idempotency and workspace concurrency | Done (tasks 75–76). Workers enforce a shared limit on active steps per workspace. |
-| **4** | 5. Credential security | Envelope encryption and credential CRUD are complete (tasks 77–78). Worker decryption is next (task 79). |
+| **4** | 5. Credential security | Done (tasks 77–79). The API stores encrypted credentials, and the OpenAI executor decrypts them on demand in the worker. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -326,7 +326,7 @@ The design docs describe the finished product. The code is earlier and some choi
 | **Node categories** | lowercase `trigger, ai, logic, action, code, data, output` | `Triggers`, `AI`, `Logic`, `Actions` | Align when the node set grows |
 | **`NodeDefinition`** | also has `outputSchema`, `sideEffect`, `credentialTypes`, `defaults`, `execute`, `mock` | `type`, `label`, `description`, `category`, `configSchema` only | Add the rest when executors are written |
 | **`NodeResult`** | `kind: 'success' \| 'wait' \| 'error'`, with `branch` | `status: 'success' \| 'waiting' \| 'error' \| 'skipped'`. Delay uses `waiting` with `resumeAt`. | Extend the waiting result for approvals when they are implemented. |
-| **`ExecContext`** | has `stepId`, `credentials`, `idempotencyKey`, `tracer`, `logger` | has `idempotencyKey`, `attempt`, `iteration`, `settings`, `trigger`, `log`, no credentials or tracer | Align with section 7.1 |
+| **`ExecContext`** | has `stepId`, a credential accessor, `idempotencyKey`, `tracer`, `logger` | has `useCredential`, `idempotencyKey`, `attempt`, `iteration`, `settings`, `trigger`, and `log` | Align remaining fields with section 7.1 |
 | **Expression variables** | `{{trigger.body.message}}`, `{{nodes.classify.output.category}}` | autocomplete offers `input` and `trigger` only | Extend when the resolver (Week 3 Day 2) is built |
 | **Table names** | `runs`, `step_runs` | `workflow_runs`, `step_runs` | Rename or keep, but update `architecture.md` |
 | **`workflows` table** | `draft_graph`, `published_version_id`, `created_by` | `draft_graph`, `definition` (not null), no `published_version_id` | Replace `definition` with `published_version_id` when versions are built |
@@ -402,7 +402,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Decrypt credentials only inside worker memory** (task 79). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Verify the HTTP node SSRF guard** (task 80). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

@@ -1,6 +1,7 @@
 import { client } from '@traceai/db';
 import { StepDispatcher, stepRedisConnection } from '@traceai/engine';
 import { createGraphRedis } from './graph-cache';
+import { localWorkerKeyring } from './credentials';
 import { executeClaimedStep } from './execute-step';
 import { createStepWorker } from './worker';
 import { defaultWorkspaceStepConcurrency } from './workspace-semaphore';
@@ -16,11 +17,19 @@ const graphRedis = createGraphRedis(process.env);
 graphRedis.on('error', (error) => console.warn('Graph cache connection error', error.message));
 const connection = stepRedisConnection(process.env);
 const dispatcher = new StepDispatcher({ connection });
+const credentialKeyring = localWorkerKeyring(process.env.MASTER_KEY);
 const worker = createStepWorker(
   { connection: { ...connection, maxRetriesPerRequest: null } },
   graphRedis,
   (step, job, graph, signal) =>
-    executeClaimedStep(step, job, graph, signal, process.env.TRACEAI_OPENAI_API_KEY),
+    executeClaimedStep(
+      step,
+      job,
+      graph,
+      signal,
+      process.env.TRACEAI_OPENAI_API_KEY,
+      credentialKeyring,
+    ),
   dispatcher,
   workspaceConcurrency,
 );

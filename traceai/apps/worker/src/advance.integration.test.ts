@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createLocalCredentialKeyring, encryptCredential } from '@traceai/crypto';
 import { EventEmitter } from 'node:events';
 import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -9,8 +10,10 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import {
   client,
   cancelRemainingSteps,
+  credentials,
   db,
   stepRuns,
+  users,
   workflowRuns,
   workflows,
   workflowVersions,
@@ -27,6 +30,7 @@ import {
 } from '@traceai/engine';
 import { advance, type StepCompletion } from './advance';
 import { executeClaimedStep } from './execute-step';
+import { workspaceCredentials } from './credentials';
 import { createGraphRedis } from './graph-cache';
 import { createStepWorker, processStepJob } from './worker';
 
@@ -442,6 +446,135 @@ it.each([
     }
   },
   30000,
+);
+
+it.each([
+  { version: 30, otherWorkspace: false, type: 'openai', hasKey: true, succeeds: true },
+  { version: 31, otherWorkspace: true, type: 'openai', hasKey: true, succeeds: false },
+  { version: 32, otherWorkspace: false, type: 'http_bearer', hasKey: true, succeeds: false },
+  { version: 33, otherWorkspace: false, type: 'openai', hasKey: false, succeeds: false },
+])(
+  'uses a stored credential only when available to the claimed step (version $version)',
+  async ({ version, otherWorkspace, type, hasKey, succeeds }) => {
+    const keyring = createLocalCredentialKeyring(1, new Map([[1, Buffer.alloc(32, 93)]]));
+    const owner = randomUUID();
+    const credentialId = randomUUID();
+    const credentialWorkspace = otherWorkspace ? randomUUID() : workspaceId;
+    const versionId = randomUUID();
+    const runId = randomUUID();
+    const token = 'test-vault-credential';
+    const envelope = await encryptCredential(
+      Buffer.from(token),
+      { workspaceId: credentialWorkspace, credentialId },
+      keyring,
+    );
+    const definition = {
+      nodes: [
+        { id: 'start', data: { nodeType: 'manual-trigger' } },
+        {
+          id: 'chat',
+          data: { nodeType: 'llm', config: { provider: 'openai', prompt: 'Hello', credentialId } },
+        },
+      ],
+      edges: [{ id: 'start-chat', source: 'start', target: 'chat' }],
+    };
+    await db.transaction(async (tx) => {
+      if (otherWorkspace)
+        await tx
+          .insert(workspaces)
+          .values({ id: credentialWorkspace, name: 'Other credential workspace' });
+      await tx.insert(users).values({
+        id: owner,
+        name: 'Credential fixture',
+        email: `${owner}@example.test`,
+        passwordHash: 'DISABLED_DEMO_ACCOUNT',
+      });
+      await tx.insert(credentials).values({
+        id: credentialId,
+        workspaceId: credentialWorkspace,
+        name: 'Stored credential',
+        type,
+        createdBy: owner,
+        ...envelope,
+      });
+      await tx.insert(workflowVersions).values({ id: versionId, workflowId, version, definition });
+      await tx.insert(workflowRuns).values({
+        id: runId,
+        workflowId,
+        workflowVersionId: versionId,
+        status: 'queued',
+        input: {},
+      });
+      await tx.insert(stepRuns).values([
+        { runId, nodeId: 'start', status: 'succeeded', output: {} },
+        { runId, nodeId: 'chat', status: 'queued' },
+      ]);
+    });
+    runIds.push(runId);
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({
+        choices: [{ message: { role: 'assistant', content: 'Safe reply' }, finish_reason: 'stop' }],
+      }),
+    );
+    try {
+      await processStepJob(
+        job(runId, 'chat'),
+        redis,
+        (step, work, graph, signal) =>
+          executeClaimedStep(
+            step,
+            work,
+            graph,
+            signal,
+            'fallback-key',
+            hasKey ? keyring : undefined,
+          ),
+        { enqueue: vi.fn() },
+      );
+      const step = (await readSteps(runId)).find(({ nodeId }) => nodeId === 'chat');
+      if (succeeds) {
+        expect(fetch).toHaveBeenCalledExactlyOnceWith(
+          expect.any(String),
+          expect.objectContaining({
+            headers: expect.objectContaining({ Authorization: `Bearer ${token}` }),
+            body: expect.not.stringContaining(token),
+          }),
+        );
+        expect(step).toMatchObject({ status: 'succeeded', output: 'Safe reply' });
+        let borrowed: Buffer | undefined;
+        await expect(
+          workspaceCredentials(workspaceId, keyring)(
+            credentialId,
+            'openai',
+            new AbortController().signal,
+            async (plaintext) => {
+              borrowed = plaintext;
+              throw new Error('Callback failed');
+            },
+          ),
+        ).rejects.toThrow('Callback failed');
+        expect(borrowed).toEqual(Buffer.alloc(token.length));
+      } else {
+        expect(fetch).not.toHaveBeenCalled();
+        expect(step).toMatchObject({
+          status: 'failed',
+          error: { code: 'invalid-config', retryable: false },
+          output: null,
+        });
+      }
+      expect(JSON.stringify(step)).not.toContain(token);
+    } finally {
+      fetch.mockRestore();
+      await db.transaction(async (tx) => {
+        await tx.delete(credentials).where(eq(credentials.id, credentialId));
+        await tx.delete(users).where(eq(users.id, owner));
+        if (otherWorkspace)
+          await tx.delete(workspaces).where(eq(workspaces.id, credentialWorkspace));
+      });
+      await redis.del(`graph:${versionId}`).catch(() => undefined);
+    }
+  },
+  30_000,
 );
 
 it('persists a timed-out node attempt and dispatches its retry', async () => {

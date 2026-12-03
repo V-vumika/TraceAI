@@ -6,6 +6,7 @@ import {
   workflows,
   workflowVersions,
 } from '@traceai/db';
+import type { CredentialKeyring } from '@traceai/crypto';
 import {
   ExpressionResolutionError,
   isSelectedEdge,
@@ -20,6 +21,7 @@ import { and, eq } from 'drizzle-orm';
 import type { StepCompletion } from './advance';
 import type { ClaimedStep } from './claim';
 import { executeNode } from './executors';
+import { workspaceCredentials } from './credentials';
 
 type FinishedStep = Pick<ClaimedStep, 'nodeId' | 'output' | 'branch' | 'status' | 'finishedAt'>;
 
@@ -29,6 +31,7 @@ export async function executeClaimedStep(
   graph: CompiledGraph | undefined,
   signal: AbortSignal,
   apiKey?: string,
+  credentialKeyring?: CredentialKeyring,
 ): Promise<StepCompletion | undefined> {
   if (!step.leaseId || signal.aborted) return;
   if (!graph) return invalidStep(job.nodeId, 'The run has no pinned workflow version.');
@@ -137,6 +140,7 @@ export async function executeClaimedStep(
       iteration: job.iteration,
       idempotencyKey: stepIdempotencyKey(job),
       config,
+      useCredential: workspaceCredentials(run.workspaceId, credentialKeyring),
       settings: settings.data,
       input,
       trigger: run.trigger,
@@ -177,7 +181,11 @@ function resolveConfig(
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
   return Object.fromEntries(
     Object.entries(value).map(([path, field]: [string, unknown]) => {
-      if (typeof field !== 'string' || (nodeType === 'javascript' && path === 'code'))
+      if (
+        typeof field !== 'string' ||
+        (nodeType === 'javascript' && path === 'code') ||
+        (nodeType === 'llm' && path === 'credentialId')
+      )
         return [path, field];
       const expression =
         nodeType === 'condition' && path === 'expression' ? field.trim() : undefined;

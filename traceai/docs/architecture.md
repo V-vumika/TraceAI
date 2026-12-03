@@ -318,7 +318,7 @@ audit_logs(id bigserial pk, workspace_id fk, actor_id fk, action text,
     { "id": "trigger", "type": "trigger.webhook", "position": {"x": 0, "y": 0}, "config": {} },
     { "id": "classify", "type": "ai.classifier", "position": {"x": 300, "y": 0},
       "config": {
-        "credentialId": "cred_123", "model": "gpt-4o-mini",
+        "credentialId": "00000000-0000-4000-8000-000000000001", "model": "gpt-4o-mini",
         "text": "{{trigger.body.message}}",
         "labels": ["billing", "bug", "feature", "other"]
       },
@@ -469,7 +469,7 @@ export interface ExecContext<TConfig, TInput> {
   runId: string; stepId: string; nodeId: string; iteration: number; attempt: number;
   config: TConfig;                      // expressions already resolved
   input: TInput;                        // upstream data
-  credentials: CredentialAccessor;      // decrypt on demand, in memory only
+  useCredential?: CredentialAccessor;   // decrypt in memory for one executor callback
   idempotencyKey: string;               // stable for each run, node, and iteration
   signal: AbortSignal;                  // timeout + cancellation
   tracer: SpanHelper;                   // create child spans (llm/http/tool)
@@ -710,7 +710,7 @@ Server → { "type": "log",          "runId", "stepId", "level", "message", "ts"
 |------|--------|
 | **Authentication** | Auth.js sessions in web; short-lived JWT (15 min) + refresh token (rotating, httpOnly cookie) for API; workspace API keys (prefix + SHA-256 hash stored) |
 | **Authorization** | Every query scoped by `workspace_id`; role checks in a Fastify preHandler (owner/editor/viewer matrix) |
-| **Credential encryption** | `@traceai/crypto` generates a random 256-bit data key for each encryption and seals the value with AES-256-GCM. The local master key wraps the data key. The API stores the envelope in PostgreSQL and returns metadata. The saved `key_version` selects the master key for decryption. Worker decryption is task 79. |
+| **Credential encryption** | `@traceai/crypto` generates a random 256-bit data key for each encryption and seals the value with AES-256-GCM. The local master key wraps the data key. The API stores the envelope in PostgreSQL and returns metadata. The worker uses the saved `key_version` to decrypt the value in memory when the OpenAI executor needs it. |
 | **Secrets in traces** | Credential values never enter node inputs/outputs; HTTP auth headers are stripped from spans; redaction rules applied at ingest |
 | **Sandboxing** | isolated-vm (JS), gVisor containers (Python, P2) |
 | **SSRF** | IP range blocking + connect-time verification (section 7.6) |
@@ -727,7 +727,9 @@ Server → { "type": "log",          "runId", "stepId", "level", "message", "ts"
 
 The package returns `ciphertext`, a 12-byte `iv`, a 16-byte `authTag`, the `encryptedDek`, and `keyVersion`. The ciphertext and the locally wrapped data key both authenticate the workspace and credential IDs. The local wrapper also authenticates the key version and stores its own IV, tag, and ciphertext together in `encryptedDek`. [Node.js crypto](https://nodejs.org/api/crypto.html#cryptocreatecipherivalgorithm-key-iv-options)
 
-The local API uses master-key version 1 from `MASTER_KEY`. The keyring can decrypt earlier versions when their master keys are available. Its interface accepts an asynchronous provider for future AWS KMS wiring. Only workers will decrypt credentials, in memory, when an executor needs them. [AWS KMS envelope encryption](https://docs.aws.amazon.com/kms/latest/developerguide/kms-cryptography.html)
+The local API and worker use master-key version 1 from the same `MASTER_KEY`. The keyring can decrypt earlier versions when their master keys are available. Its interface accepts an asynchronous provider for future AWS KMS wiring. [AWS KMS envelope encryption](https://docs.aws.amazon.com/kms/latest/developerguide/kms-cryptography.html)
+
+The worker resolves a credential using the workspace of the pinned run, the configured ID, and the executor's credential type. For OpenAI, the worker decrypts the matching envelope inside an executor callback and clears the plaintext buffer when the callback ends. The key goes into the authorization header for the fixed OpenAI endpoint. Prompts, step state, and logs receive no key. The worker rejects responses that repeat the key in output and drops retry metadata containing it. Safe-mode execution skips the lookup.
 
 Workspace owners can create, rename, replace, and delete credentials. Workspace members can list and read metadata. For individual credentials, the API checks membership in the workspace that owns the record. The API uses explicit metadata projections for every response and returns generic errors for parser and database failures.
 

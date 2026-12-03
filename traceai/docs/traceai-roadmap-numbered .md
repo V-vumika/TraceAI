@@ -79,7 +79,7 @@
 - [x] **76.** Per-workspace concurrency limit
 - [x] **77.** Envelope encryption (AES-256-GCM) in packages/crypto
 - [x] **78.** Credential CRUD, values never returned
-- [ ] **79.** Decrypt only inside worker memory
+- [x] **79.** Decrypt only inside worker memory
 - [ ] **80.** SSRF guard for HTTP node
 - [ ] **81.** JS node in isolated-vm with limits
 - [ ] **82.** Webhook trigger (202 + run id)

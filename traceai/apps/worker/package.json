@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
+    "@traceai/crypto": "workspace:*",
     "@traceai/db": "workspace:*",
     "@traceai/engine": "workspace:*",
     "@traceai/llm": "workspace:*",

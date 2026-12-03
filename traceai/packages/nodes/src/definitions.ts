@@ -12,6 +12,10 @@ export const llmConfig = z.object({
     .default('mock')
     .describe('Which model provider to use'),
   model: z.string().min(1).default('mock-1').describe('Model name'),
+  credentialId: z
+    .union([z.uuid(), z.literal('')])
+    .default('')
+    .describe('Optional workspace credential ID for OpenAI'),
   prompt: z.string().min(1).describe('Prompt sent to the model'),
   temperature: z
     .number()

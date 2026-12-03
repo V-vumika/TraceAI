@@ -566,7 +566,9 @@ Database migrations run as a separate step before app rollout; they must be back
 
 For the local credential keyring, set `MASTER_KEY` in the local `.env` to a standard base64 string encoding 32 random bytes. Generate a key with `node -p "require('node:crypto').randomBytes(32).toString('base64')"`. Run `pnpm db:migrate` before using the credential API. Keep the version 1 master key available while stored envelopes reference it.
 
-An owner creates a credential by posting `{ name, type, value }` to `/api/v1/workspaces/:workspaceId/credentials`. Owners can patch the name, replace the value, or delete the credential at `/api/v1/credentials/:credentialId`. Both owners and members can list or read metadata. Creating or replacing a value returns HTTP 503 when encryption is unavailable. Credential values and encrypted fields are excluded from every response. Worker decryption is tracked in task 79.
+An owner creates a credential by posting `{ name, type, value }` to `/api/v1/workspaces/:workspaceId/credentials`. Owners can patch the name, replace the value, or delete the credential at `/api/v1/credentials/:credentialId`. Both owners and members can list or read metadata. Creating or replacing a value returns HTTP 503 when encryption is unavailable. Credential values and encrypted fields are excluded from every response.
+
+To use a stored key, set the LLM provider to `openai` and enter the ID of an `openai` credential from the same workspace. The API and worker use the same `MASTER_KEY`. If a selected credential is missing, belongs to another workspace, or cannot be decrypted, the step fails before calling OpenAI. Leaving the field blank uses the existing local `TRACEAI_OPENAI_API_KEY` setting. Safe-mode LLM execution uses the mock provider and skips credential lookup.
 
 ### D5. Definition of Done (per feature)
 - Requirement IDs from the PRD are referenced in the PR.

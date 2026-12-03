@@ -55,6 +55,13 @@ export type NodeResult =
       reason: string;
     };
 
+export type CredentialAccessor = <T>(
+  credentialId: string,
+  type: string,
+  signal: AbortSignal,
+  use: (plaintext: Buffer) => Promise<T>,
+) => Promise<T>;
+
 // Everything one executor needs to run one node, one time.
 export type ExecContext = {
   runId: string;
@@ -70,6 +77,8 @@ export type ExecContext = {
   idempotencyKey: string;
   // The node config after {{ }} expressions are filled in.
   config: Record<string, unknown>;
+  // Access is scoped to this run's workspace. The callback must not retain the plaintext.
+  useCredential?: CredentialAccessor;
   settings: CommonSettings;
   // Output of the previous node, and the data the run was started with.
   input: unknown;

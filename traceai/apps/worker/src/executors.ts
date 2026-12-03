@@ -88,27 +88,63 @@ async function runNode(
         );
       }
       const provider = config.provider === 'openai' && !context.safeMode ? openai : mock;
-      try {
-        const response = await provider.chat(
-          {
-            model: config.model,
-            messages: [{ role: 'user', content: config.prompt }],
-            temperature: config.temperature,
-            maxTokens: config.maxTokens,
-          },
-          { signal: context.signal, apiKey: provider === openai ? apiKey : undefined },
-        );
-        return { status: 'success', output: response.content, usage: response.usage };
-      } catch (error) {
-        if (error instanceof OpenAIProviderError || error instanceof MockProviderError) {
-          const details =
-            error instanceof OpenAIProviderError
-              ? { status: error.status, retryAfter: error.retryAfter }
-              : undefined;
-          throw new NodeExecutionError('provider-error', error.message, error.retryable, details);
+      const chat = async (key?: string): Promise<NodeOutput> => {
+        const token = key?.trim();
+        try {
+          const response = await provider.chat(
+            {
+              model: config.model,
+              messages: [{ role: 'user', content: config.prompt }],
+              temperature: config.temperature,
+              maxTokens: config.maxTokens,
+            },
+            { signal: context.signal, apiKey: token },
+          );
+          if (token && response.content.includes(token)) {
+            throw new NodeExecutionError(
+              'provider-error',
+              'The provider response contained credential data.',
+            );
+          }
+          return { status: 'success', output: response.content, usage: response.usage };
+        } catch (error) {
+          if (error instanceof OpenAIProviderError) {
+            const { status, retryAfter } = error;
+            throw new NodeExecutionError('provider-error', error.message, error.retryable, {
+              status,
+              retryAfter: token && retryAfter?.includes(token) ? undefined : retryAfter,
+            });
+          }
+          if (error instanceof MockProviderError) {
+            throw new NodeExecutionError('provider-error', error.message, error.retryable);
+          }
+          throw error;
         }
-        throw error;
+      };
+      if (provider === openai && config.credentialId) {
+        if (!context.useCredential) {
+          throw new NodeExecutionError(
+            'invalid-config',
+            'Stored credentials are unavailable on this worker.',
+          );
+        }
+        return context.useCredential(
+          config.credentialId,
+          'openai',
+          context.signal,
+          async (value) => {
+            const key = value.toString('utf8');
+            if (!key || /[^\x21-\x7e]/.test(key)) {
+              throw new NodeExecutionError(
+                'invalid-config',
+                'The selected OpenAI credential is invalid.',
+              );
+            }
+            return chat(key);
+          },
+        );
       }
+      return chat(provider === openai ? apiKey : undefined);
     }
     case 'condition': {
       const result = context.config.expression;

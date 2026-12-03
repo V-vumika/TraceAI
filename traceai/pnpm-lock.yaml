@@ -358,6 +358,9 @@ importers:
       '@jitl/quickjs-wasmfile-release-sync':
         specifier: ^0.32.0
         version: 0.32.0
+      '@traceai/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
       '@traceai/db':
         specifier: workspace:*
         version: link:../../packages/db
