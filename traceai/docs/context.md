@@ -146,7 +146,7 @@ Key rules:
 - Step statuses: `pending, queued, running, retrying, waiting, succeeded, failed, skipped, cancelled`.
 - Run modes: `production, test, replay, eval`.
 - Every transition is one conditional `UPDATE ... WHERE status = <expected>`. If the expected status does not match, the transition is rejected.
-- `@traceai/crypto` implements credential envelope encryption with AES-256-GCM. Credential storage and metadata-only API responses are planned for task 78. Worker decryption is planned for task 79.
+- The API stores credentials as AES-256-GCM envelopes and returns metadata. Owners manage credentials, and members can read metadata in their workspace. Worker decryption is planned for task 79.
 - Large outputs (over 256 KB) are stored in S3 with a pointer.
 
 Observability data (spans) lives in **ClickHouse** because it is append-only and aggregate-heavy. Execution state lives in **PostgreSQL** because it needs transactions and row locks.
@@ -235,7 +235,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | 2. Step leases, scheduler, reconciler | Done (tasks 69–71). The elected scheduler recovers lost jobs, expired leases, due delays, and overdue runs. |
 | **4** | 3. Durable Delay, cancellation, run deadline | Done (tasks 72–74). The worker and scheduler enforce the optional run duration. |
 | **4** | 4. Idempotency and workspace concurrency | Done (tasks 75–76). Workers enforce a shared limit on active steps per workspace. |
-| **4** | 5. Credential security | Envelope encryption is complete (task 77). Credential CRUD is next (task 78). |
+| **4** | 5. Credential security | Envelope encryption and credential CRUD are complete (tasks 77–78). Worker decryption is next (task 79). |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -293,7 +293,7 @@ Each step has a stable `ExecContext.idempotencyKey`. The HTTP node uses it by de
 Workers use Redis to share workspace capacity. The default is 20 active steps per workspace, set by `WORKSPACE_STEP_CONCURRENCY`. Full workspaces defer steps without using a retry attempt.
 
 ### Packages
-- **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Migration `0009_run_recovery` adds `queued_at`, `resume_at`, and `max_duration_ms`. Seed the demo with `pnpm --filter @traceai/db seed`.
+- **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `credentials`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Migration `0009_run_recovery` adds `queued_at`, `resume_at`, and `max_duration_ms`. Migration `0010_credentials` adds the credential metadata and envelope table. Seed the demo with `pnpm --filter @traceai/db seed`.
 - **Run and step transitions:** `transitionRun` and `transitionStep` update a row only if its current status matches the expected status. A successful update returns the row with its new status and timestamps. Stale updates return `undefined`. Invalid transition pairs throw before writing.
 - **`@traceai/nodes`** (source-only, web uses `transpilePackages`): `NodeDefinition` type, 7 node definitions (`manual-trigger`, `llm`, `condition`, `merge`, `delay`, `http`, `javascript`) with Zod config schemas, `commonSettingsSchema`, expression variable and function lists, and the **shared graph validator**.
 - **`@traceai/engine`:** `NodeResult`, `ExecContext`, `StepError` types and `createStepError` / `describeStepError` helpers.
@@ -331,7 +331,7 @@ The design docs describe the finished product. The code is earlier and some choi
 | **Table names** | `runs`, `step_runs` | `workflow_runs`, `step_runs` | Rename or keep, but update `architecture.md` |
 | **`workflows` table** | `draft_graph`, `published_version_id`, `created_by` | `draft_graph`, `definition` (not null), no `published_version_id` | Replace `definition` with `published_version_id` when versions are built |
 | **`workflow_versions`** | `graph`, `status`, `note`, `created_by` | `definition`, `version` | Rename to `graph` and add the missing columns |
-| **Other tables** | `triggers`, `api_keys`, `credentials`, `approvals`, datasets, evals, alerts, `model_pricing`, `audit_logs` | Not created yet | Created as each feature arrives |
+| **Other tables** | `triggers`, `api_keys`, `approvals`, datasets, evals, alerts, `model_pricing`, `audit_logs` | Not created yet | Created as each feature arrives |
 | **`workspaces`, `users`** | `slug`, `retention_days`, `citext` email, `avatar_url` | name only, plain `text` email | Add when needed |
 | **API paths** | `/api/v1/auth/...`, `/api/v1/workspaces/...` | `/auth/...`, `/workspaces/...`, `/workflows/...`, only the node catalog is under `/api/v1` | Move everything under `/api/v1` before external users exist |
 | **Env variables** | `JWT_SECRET` | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Update `architecture.md` section 13.3 |
@@ -402,7 +402,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add credential CRUD with metadata-only responses** (task 78). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Decrypt credentials only inside worker memory** (task 79). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

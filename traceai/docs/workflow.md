@@ -564,7 +564,9 @@ Task 64 verified the Fastify API, PostgreSQL, BullMQ on Redis, and the worker wi
 
 Database migrations run as a separate step before app rollout; they must be backward compatible (expand → migrate → contract).
 
-For the local credential keyring, set `MASTER_KEY` in the local `.env` to a standard base64 string encoding 32 random bytes. Generate a key with `node -p "require('node:crypto').randomBytes(32).toString('base64')"`. Keep earlier master keys available while stored envelopes still reference their versions. The encryption package is available now, and tasks 78 and 79 connect it to the API and worker.
+For the local credential keyring, set `MASTER_KEY` in the local `.env` to a standard base64 string encoding 32 random bytes. Generate a key with `node -p "require('node:crypto').randomBytes(32).toString('base64')"`. Run `pnpm db:migrate` before using the credential API. Keep the version 1 master key available while stored envelopes reference it.
+
+An owner creates a credential by posting `{ name, type, value }` to `/api/v1/workspaces/:workspaceId/credentials`. Owners can patch the name, replace the value, or delete the credential at `/api/v1/credentials/:credentialId`. Both owners and members can list or read metadata. Creating or replacing a value returns HTTP 503 when encryption is unavailable. Credential values and encrypted fields are excluded from every response. Worker decryption is tracked in task 79.
 
 ### D5. Definition of Done (per feature)
 - Requirement IDs from the PRD are referenced in the PR.

@@ -618,6 +618,7 @@ PATCH  /api/v1/workspaces/:ws/members/:userId (role)
 ```
 GET    /api/v1/workspaces/:ws/credentials      (metadata only — never values)
 POST   /api/v1/workspaces/:ws/credentials
+GET    /api/v1/credentials/:id                (metadata only)
 PATCH  /api/v1/credentials/:id
 DELETE /api/v1/credentials/:id
 POST   /api/v1/workspaces/:ws/api-keys          (returns the key once)
@@ -709,7 +710,7 @@ Server → { "type": "log",          "runId", "stepId", "level", "message", "ts"
 |------|--------|
 | **Authentication** | Auth.js sessions in web; short-lived JWT (15 min) + refresh token (rotating, httpOnly cookie) for API; workspace API keys (prefix + SHA-256 hash stored) |
 | **Authorization** | Every query scoped by `workspace_id`; role checks in a Fastify preHandler (owner/editor/viewer matrix) |
-| **Credential encryption** | `@traceai/crypto` generates a random 256-bit data key for each encryption and seals the value with AES-256-GCM. The local master key wraps the data key. The saved `key_version` selects the master key for decryption. Credential API and worker integration follow in tasks 78 and 79. |
+| **Credential encryption** | `@traceai/crypto` generates a random 256-bit data key for each encryption and seals the value with AES-256-GCM. The local master key wraps the data key. The API stores the envelope in PostgreSQL and returns metadata. The saved `key_version` selects the master key for decryption. Worker decryption is task 79. |
 | **Secrets in traces** | Credential values never enter node inputs/outputs; HTTP auth headers are stripped from spans; redaction rules applied at ingest |
 | **Sandboxing** | isolated-vm (JS), gVisor containers (Python, P2) |
 | **SSRF** | IP range blocking + connect-time verification (section 7.6) |
@@ -726,7 +727,9 @@ Server → { "type": "log",          "runId", "stepId", "level", "message", "ts"
 
 The package returns `ciphertext`, a 12-byte `iv`, a 16-byte `authTag`, the `encryptedDek`, and `keyVersion`. The ciphertext and the locally wrapped data key both authenticate the workspace and credential IDs. The local wrapper also authenticates the key version and stores its own IV, tag, and ciphertext together in `encryptedDek`. [Node.js crypto](https://nodejs.org/api/crypto.html#cryptocreatecipherivalgorithm-key-iv-options)
 
-The local keyring writes with its active version and can decrypt earlier versions when their master keys are available. The keyring interface accepts an asynchronous provider for future AWS KMS wiring. The credential API will store the envelope and return metadata. Only workers will decrypt credentials, in memory, when an executor needs them. [AWS KMS envelope encryption](https://docs.aws.amazon.com/kms/latest/developerguide/kms-cryptography.html)
+The local API uses master-key version 1 from `MASTER_KEY`. The keyring can decrypt earlier versions when their master keys are available. Its interface accepts an asynchronous provider for future AWS KMS wiring. Only workers will decrypt credentials, in memory, when an executor needs them. [AWS KMS envelope encryption](https://docs.aws.amazon.com/kms/latest/developerguide/kms-cryptography.html)
+
+Workspace owners can create, rename, replace, and delete credentials. Workspace members can list and read metadata. For individual credentials, the API checks membership in the workspace that owns the record. The API uses explicit metadata projections for every response and returns generic errors for parser and database failures.
 
 ## 11. Scalability & Performance
 

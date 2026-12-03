@@ -78,7 +78,7 @@
 - [x] **75.** Idempotency keys on context and HTTP node
 - [x] **76.** Per-workspace concurrency limit
 - [x] **77.** Envelope encryption (AES-256-GCM) in packages/crypto
-- [ ] **78.** Credential CRUD, values never returned
+- [x] **78.** Credential CRUD, values never returned
 - [ ] **79.** Decrypt only inside worker memory
 - [ ] **80.** SSRF guard for HTTP node
 - [ ] **81.** JS node in isolated-vm with limits

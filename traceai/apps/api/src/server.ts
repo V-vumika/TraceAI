@@ -16,6 +16,7 @@ import {
 } from "@traceai/db";
 import { GraphCompilationError, StepDispatcher, stepRedisConnection } from "@traceai/engine";
 import { cancelRun, persistRun } from "./runs";
+import { credentialRoutes } from "./credentials";
 import argon2 from "argon2";
 import jwt from "jsonwebtoken";
 import fastifyCors from "@fastify/cors";
@@ -48,6 +49,7 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
+  MASTER_KEY: z.string().optional(),
 });
 
 const parsedEnv = envSchema.safeParse(process.env);
@@ -229,6 +231,12 @@ app.setNotFoundHandler((request, reply) => {
         request.url,
       ),
     );
+});
+
+app.register(credentialRoutes, {
+  masterKey: env.MASTER_KEY,
+  requireWorkspaceRole,
+  problem,
 });
 
 // ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@ import {
   integer,
   uniqueIndex,
   index,
+  customType,
   } from "drizzle-orm/pg-core";
   
   export const users = pgTable("users", {
@@ -36,6 +37,25 @@ import {
   role: text("role").notNull().default("member"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   });
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+
+export const credentials = pgTable("credentials", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+  name: text("name").notNull(),
+  type: text("type").notNull(),
+  ciphertext: bytea("ciphertext").notNull(),
+  iv: bytea("iv").notNull(),
+  authTag: bytea("auth_tag").notNull(),
+  encryptedDek: bytea("encrypted_dek").notNull(),
+  keyVersion: integer("key_version").notNull(),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("credentials_workspace_id_idx").on(table.workspaceId),
+]);
   
   export const workflows = pgTable("workflows", {
   id: uuid("id").defaultRandom().primaryKey(),
