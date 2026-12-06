@@ -238,6 +238,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | 5. Credential security, HTTP safety, and JavaScript isolation | Done (tasks 77–81). The worker decrypts credentials on demand, guards HTTP destinations, and runs JavaScript in a child process with a fresh isolate. |
 | **4** | Webhook and schedule triggers | Done (tasks 82–83). Webhooks return HTTP 202 with a run ID. Published schedules start runs at their configured local times. |
 | **4** | Workspace API keys | Done (task 84). Owners issue and revoke keys. Keys start runs and read results in their workspace. PostgreSQL stores the secret as a SHA-256 hash. |
+| **4** | Ten-node mock workflow baseline | Done (task 85). All 200 runs succeeded, with 2,000 successful steps and 400 verified mock replies. See the [baseline command and result](./workflow.md#ten-node-mock-workflow-baseline). |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -412,7 +413,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Execute 200 runs of a ten-node workflow with the mock LLM** (task 85). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Kill a random worker every ten seconds during a workflow batch** (task 86). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

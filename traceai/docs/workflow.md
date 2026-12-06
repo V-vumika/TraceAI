@@ -578,6 +578,14 @@ Task 64 verified the Fastify API, PostgreSQL, BullMQ on Redis, and the worker wi
 4. Send `POST /api/v1/workflows/:workflowId/runs` with the returned `versionId` and an input such as `{ "approved": true, "amount": 21 }`. Repeat with `approved: false`. Each request returns `202` with a `runId`. With the worker stopped, PostgreSQL records the run and BullMQ holds the Condition job.
 5. Start the worker with `pnpm --filter @traceai/worker start`. Look up both run IDs in `workflow_runs` and `step_runs`. Both runs finish as `succeeded`. The untaken branch is `skipped` and has no queue job. The Merge step saves `{ "accepted": { "total": 42 } }` for `true` and `{ "declined": { "total": 0 } }` for `false`.
 
+#### Ten-node mock workflow baseline
+
+Start the API and a worker on the same migrated PostgreSQL database and Redis queue. Use a disposable database and an empty Redis database for the benchmark. Run `pnpm bench:mock-workflow` from the repository root. Set `TRACEAI_BENCH_API_URL` to the API origin if it differs from `http://127.0.0.1:4000`.
+
+The command creates a test workspace, publishes one workflow, and submits 200 runs with up to ten concurrent requests. The workflow runs two mock LLM steps in parallel after a Manual Trigger, merges both outputs, then follows six Condition nodes. Each run uses its own ticket input. The command checks the published version, first-attempt success of all ten steps, both mock replies, and the final merged output.
+
+The local baseline ran on Windows x64 with Node.js 24.14.0, four logical processors, and one worker processing one job at a time. All 200 runs and 2,000 steps succeeded, all 400 mock replies matched, and all 1,800 worker jobs completed. Submission through result verification took 448.59 seconds.
+
 ### D4. Release & Environments
 
 | Env | Purpose | Data |
