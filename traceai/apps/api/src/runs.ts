@@ -4,6 +4,7 @@ import {
   insertRun,
   memberships,
   scheduleTriggers,
+  stepRuns,
   transitionRun,
   workflowRuns,
   workflows,
@@ -17,6 +18,62 @@ export type RunOptions = {
   maxDurationMs?: number | undefined;
   triggerType?: RunTriggerType;
 };
+
+export type RunAccess = { userId: string } | { workspaceId: string };
+
+export async function readRun(runId: string, access: RunAccess) {
+  const workspaceScope =
+    "workspaceId" in access
+      ? eq(workflows.workspaceId, access.workspaceId)
+      : inArray(
+          workflows.workspaceId,
+          db
+            .select({ workspaceId: memberships.workspaceId })
+            .from(memberships)
+            .where(
+              and(
+                eq(memberships.userId, access.userId),
+                inArray(memberships.role, ["owner", "member"]),
+              ),
+            ),
+        );
+
+  return db.transaction(
+    async (tx) => {
+      const [run] = await tx
+        .select({
+          id: workflowRuns.id,
+          workflowId: workflowRuns.workflowId,
+          versionId: workflowRuns.workflowVersionId,
+          status: workflowRuns.status,
+          output: workflowRuns.output,
+          createdAt: workflowRuns.createdAt,
+          startedAt: workflowRuns.startedAt,
+          finishedAt: workflowRuns.finishedAt,
+        })
+        .from(workflowRuns)
+        .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+        .where(and(eq(workflowRuns.id, runId), workspaceScope));
+      if (!run) return;
+
+      const steps = await tx
+        .select({
+          id: stepRuns.id,
+          nodeId: stepRuns.nodeId,
+          iteration: stepRuns.iteration,
+          attempt: stepRuns.attempt,
+          status: stepRuns.status,
+          output: stepRuns.output,
+          error: stepRuns.error,
+        })
+        .from(stepRuns)
+        .where(eq(stepRuns.runId, run.id))
+        .orderBy(stepRuns.iteration, stepRuns.nodeId);
+      return { run, steps };
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+}
 
 export async function persistRun(
   workflowId: string,

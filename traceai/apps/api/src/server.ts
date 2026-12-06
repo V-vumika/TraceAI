@@ -21,8 +21,16 @@ import {
   StepDispatcher,
   stepRedisConnection,
 } from "@traceai/engine";
-import { cancelRun, persistRun, updatePublishedSchedule, type RunOptions } from "./runs";
+import {
+  cancelRun,
+  persistRun,
+  readRun,
+  updatePublishedSchedule,
+  type RunAccess,
+  type RunOptions,
+} from "./runs";
 import { credentialRoutes } from "./credentials";
+import { apiKeyRoutes, apiKeyWorkspace, readWorkspaceBearer } from "./api-keys";
 import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
 import argon2 from "argon2";
 import jwt from "jsonwebtoken";
@@ -263,6 +271,7 @@ app.register(credentialRoutes, {
   requireWorkspaceRole,
   problem,
 });
+app.register(apiKeyRoutes, { requireWorkspaceRole, sendProblem });
 
 // ---------------------------------------------------------------------------
 // Routes
@@ -374,6 +383,22 @@ function sendProblem(reply: FastifyReply, statusCode: number, detail: string, in
     .send(problem(statusCode, detail, instance));
 }
 
+async function getRunAccess(
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<RunAccess | undefined> {
+  const key = readWorkspaceBearer(request.headers.authorization);
+  if (key) {
+    const workspaceId = await apiKeyWorkspace(key);
+    if (workspaceId) return { workspaceId };
+    sendProblem(reply, 401, "Invalid API key.", request.url);
+    return;
+  }
+
+  await app.authenticate(request, reply);
+  return reply.sent ? undefined : { userId: request.user.sub };
+}
+
 function sendGraphProblem(reply: FastifyReply, instance: string, error: GraphCompilationError) {
   if (instance === webhookRoute) {
     return sendProblem(
@@ -445,53 +470,66 @@ app.get(
 );
 
 // Create a run from an existing immutable version.
-app.post(
-  "/api/v1/workflows/:workflowId/runs",
-  { preHandler: (request, reply) => app.authenticate(request, reply) },
-  async (request, reply) => {
-    const { workflowId } = request.params as { workflowId: string };
-    const parsed = createRunSchema.safeParse(request.body);
+app.post("/api/v1/workflows/:workflowId/runs", async (request, reply) => {
+  const access = await getRunAccess(request, reply);
+  if (!access) return reply;
+  const { workflowId } = request.params as { workflowId: string };
+  const parsed = createRunSchema.safeParse(request.body);
 
-    if (!uuidSchema.safeParse(workflowId).success || !parsed.success) {
-      return reply
-        .status(400)
-        .type("application/problem+json")
-        .send(
-          problem(
-            400,
-            "A valid workflow ID, versionId and JSON input are required. If provided, maxDurationMs must be an integer between 1 and 2147483647.",
-            request.url,
-          ),
-        );
-    }
+  if (!uuidSchema.safeParse(workflowId).success || !parsed.success) {
+    return reply
+      .status(400)
+      .type("application/problem+json")
+      .send(
+        problem(
+          400,
+          "A valid workflow ID, versionId and JSON input are required. If provided, maxDurationMs must be an integer between 1 and 2147483647.",
+          request.url,
+        ),
+      );
+  }
 
-    const workflow = await getWorkflowForUser(request.user.sub, workflowId);
-    if (!workflow) {
-      return reply
-        .status(404)
-        .type("application/problem+json")
-        .send(problem(404, "Workflow not found.", request.url));
-    }
+  const workflow =
+    "workspaceId" in access
+      ? await db.query.workflows.findFirst({
+          columns: { id: true },
+          where: and(eq(workflows.id, workflowId), eq(workflows.workspaceId, access.workspaceId)),
+        })
+      : await getWorkflowForUser(access.userId, workflowId);
+  if (!workflow) {
+    return reply
+      .status(404)
+      .type("application/problem+json")
+      .send(problem(404, "Workflow not found.", request.url));
+  }
 
-    const { versionId, input } = parsed.data;
-    const version = await db.query.workflowVersions.findFirst({
-      where: and(
-        eq(workflowVersions.id, versionId),
-        eq(workflowVersions.workflowId, workflow.id),
-      ),
-    });
-    if (!version) {
-      return reply
-        .status(404)
-        .type("application/problem+json")
-        .send(problem(404, "Workflow version not found.", request.url));
-    }
+  const { versionId, input } = parsed.data;
+  const version = await db.query.workflowVersions.findFirst({
+    where: and(eq(workflowVersions.id, versionId), eq(workflowVersions.workflowId, workflow.id)),
+  });
+  if (!version) {
+    return reply
+      .status(404)
+      .type("application/problem+json")
+      .send(problem(404, "Workflow version not found.", request.url));
+  }
 
-    return startVersionRun(request, reply, version, input, {
-      maxDurationMs: parsed.data.maxDurationMs,
-    });
-  },
-);
+  return startVersionRun(request, reply, version, input, {
+    maxDurationMs: parsed.data.maxDurationMs,
+  });
+});
+
+app.get<{ Params: { runId: string } }>("/api/v1/runs/:runId", async (request, reply) => {
+  const access = await getRunAccess(request, reply);
+  if (!access) return reply;
+  const { runId } = request.params;
+  if (!uuidSchema.safeParse(runId).success) {
+    return sendProblem(reply, 400, "Invalid run ID.", request.url);
+  }
+  const result = await readRun(runId, access);
+  if (!result) return sendProblem(reply, 404, "Run not found.", request.url);
+  return reply.header("Cache-Control", "no-store").send(result);
+});
 
 app.post<{ Params: { workflowId: string } }>(
   "/api/v1/workflows/:workflowId/publish",

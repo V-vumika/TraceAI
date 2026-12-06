@@ -2,9 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import {
+  apiKeys,
   db,
+  memberships,
   scheduleTriggers,
   stepRuns,
+  users,
   webhookTriggers,
   workflowRuns,
   workflowVersions,
@@ -764,5 +767,122 @@ describe("Workflow routes", () => {
     await workflow.saveDraft(smallGraph);
     expect((await workflow.publish(owner)).statusCode).toBe(201);
     expect(await schedule()).toBeUndefined();
+  });
+
+  async function createWorkspaceForKeyTest(headers: AuthHeaders) {
+    const response = await app.inject({
+      method: "POST",
+      url: "/workspaces",
+      headers,
+      payload: { name: "API key tests" },
+    });
+    expect(response.statusCode).toBe(201);
+    return response.json<{ workspace: { id: string } }>().workspace.id;
+  }
+
+  const keysPath = (id: string) => `/api/v1/workspaces/${id}/api-keys`;
+
+  function issueKey(id: string, headers?: AuthHeaders) {
+    return app.inject({
+      method: "POST",
+      url: keysPath(id),
+      headers,
+      payload: { name: "Run integration" },
+    });
+  }
+
+  it("shows a new key once and restricts metadata and management to workspace owners", async () => {
+    const id = await createWorkspaceForKeyTest(owner);
+    expect((await issueKey(id)).statusCode).toBe(401);
+    expect((await issueKey(id, stranger)).statusCode).toBe(404);
+    const member = await db.query.users.findFirst({
+      where: eq(users.email, `wf-stranger-${runId}@example.com`),
+    });
+    if (!member) throw new Error("Expected a workspace member fixture.");
+    await db.insert(memberships).values({ workspaceId: id, userId: member.id, role: "member" });
+    expect((await issueKey(id, stranger)).statusCode).toBe(403);
+    expect(
+      (await app.inject({ method: "GET", url: keysPath(id), headers: stranger })).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: keysPath(id),
+          headers: owner,
+          payload: { name: " " },
+        })
+      ).statusCode,
+    ).toBe(400);
+
+    const created = await issueKey(id, owner);
+    expect(created.statusCode).toBe(201);
+    expect(created.headers["cache-control"]).toBe("no-store");
+    const { key, apiKey } = created.json<{ key: string; apiKey: { id: string; name: string } }>();
+    expect(/^traceai_[A-Za-z0-9_-]{43}$/.test(key)).toBe(true);
+    expect(apiKey).toMatchObject({ workspaceId: id, name: "Run integration" });
+    const stored = await db.query.apiKeys.findFirst({ where: eq(apiKeys.id, apiKey.id) });
+    const digest = createHash("sha256").update(key).digest("hex");
+    expect(stored?.keyHash).toBe(digest);
+    expect(JSON.stringify(stored).includes(key)).toBe(false);
+    const listing = await app.inject({ method: "GET", url: keysPath(id), headers: owner });
+    expect(listing.statusCode).toBe(200);
+    expect(listing.json()).toEqual({ apiKeys: [apiKey] });
+    expect(listing.body.includes(key) || listing.body.includes(digest)).toBe(false);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `/api/v1/api-keys/${apiKey.id}`,
+          headers: stranger,
+        })
+      ).statusCode,
+    ).toBe(404);
+  });
+
+  it("authenticates only run creation and reads, and rejects cross-workspace or revoked keys", async () => {
+    const versionId = await storeVersion(1000, smallGraph);
+    const created = await issueKey(workspaceId, owner);
+    expect(created.statusCode).toBe(201);
+    const { key, apiKey } = created.json<{ key: string; apiKey: { id: string } }>();
+    const headers = { authorization: `Bearer ${key}` };
+    const foreignWorkspaceId = await createWorkspaceForKeyTest(stranger);
+    const foreign = await issueKey(foreignWorkspaceId, stranger);
+    expect(foreign.statusCode).toBe(201);
+    const foreignHeaders = { authorization: `Bearer ${foreign.json<{ key: string }>().key}` };
+    const input = { sample: 42 };
+    const accepted = await startRun(versionId, input, headers);
+    expect(accepted.statusCode).toBe(202);
+    const { runId: id } = accepted.json<{ runId: string }>();
+    const runPath = `/api/v1/runs/${id}`;
+    const read = (auth?: AuthHeaders) => app.inject({ method: "GET", url: runPath, headers: auth });
+    const result = await read(headers);
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toMatchObject({
+      run: { id, workflowId, versionId, status: "succeeded" },
+      steps: [{ nodeId: triggerNode.id, status: "succeeded", output: input }],
+    });
+    expect((await read(owner)).json()).toEqual(result.json());
+    expect((await read(stranger)).statusCode).toBe(404);
+    expect((await read(foreignHeaders)).statusCode).toBe(404);
+    expect((await startRun(versionId, input, foreignHeaders)).statusCode).toBe(404);
+    expect((await read()).statusCode).toBe(401);
+    expect((await read({ authorization: "Bearer traceai_" + "A".repeat(43) })).statusCode).toBe(
+      401,
+    );
+    expect(
+      (await app.inject({ method: "POST", url: runPath + "/cancel", headers })).statusCode,
+    ).toBe(401);
+    expect((await issueKey(workspaceId, headers)).statusCode).toBe(401);
+
+    const revoked = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/api-keys/${apiKey.id}`,
+      headers: owner,
+    });
+    expect(revoked.statusCode).toBe(204);
+    expect(await db.query.apiKeys.findFirst({ where: eq(apiKeys.id, apiKey.id) })).toBeUndefined();
+    expect((await read(headers)).statusCode).toBe(401);
+    expect((await startRun(versionId, input, headers)).statusCode).toBe(401);
   });
 });

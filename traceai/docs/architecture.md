@@ -208,8 +208,9 @@ workspaces(id uuid pk, name, slug unique, retention_days int default 30,
 memberships(workspace_id fk, user_id fk, role text check (role in ('owner','editor','viewer')),
             created_at, primary key (workspace_id, user_id))
 
-api_keys(id uuid pk, workspace_id fk, name, key_prefix text, key_hash text,  -- only hash stored
-         scopes text[], last_used_at, expires_at, created_by fk, created_at)
+api_keys(id uuid pk, workspace_id fk, name, key_hash text unique,
+         created_by fk, created_at)
+-- Planned API key fields: scopes, last_used_at, expires_at.
 
 credentials(id uuid pk, workspace_id fk, name, type text,             -- 'openai','anthropic','http_bearer','slack',...
             ciphertext bytea, iv bytea, auth_tag bytea,
@@ -626,6 +627,7 @@ GET    /api/v1/credentials/:id                (metadata only)
 PATCH  /api/v1/credentials/:id
 DELETE /api/v1/credentials/:id
 POST   /api/v1/workspaces/:ws/api-keys          (returns the key once)
+GET    /api/v1/workspaces/:ws/api-keys          (metadata only)
 DELETE /api/v1/api-keys/:id
 ```
 
@@ -649,10 +651,10 @@ GET    /api/v1/nodes                              (node catalog: types + schemas
 ```
 POST   /api/v1/workflows/:id/triggers            { type: "webhook" } → 201 { webhookPath }
 PATCH  /api/v1/triggers/:id                       (planned trigger settings)
-POST   /api/v1/workflows/:id/runs                 { input, versionId?, mode? }  → 202 { runId }
+POST   /api/v1/workflows/:id/runs                 { input, versionId, maxDurationMs? } → 202 { runId }
 POST   /api/v1/workflows/:id/test-runs            { input, draftGraph }        → 202 { runId }
 GET    /api/v1/workspaces/:ws/runs                ?workflowId&status&from&to&minCost&q&cursor
-GET    /api/v1/runs/:runId                         (run + step summaries)
+GET    /api/v1/runs/:runId                         (run status and step outputs)
 GET    /api/v1/runs/:runId/steps/:stepId           (input, output, error)
 POST   /api/v1/runs/:runId/cancel
 POST   /api/v1/runs/:runId/rerun                   { versionId? }
@@ -712,7 +714,7 @@ Server → { "type": "log",          "runId", "stepId", "level", "message", "ts"
 
 | Area | Design |
 |------|--------|
-| **Authentication** | Auth.js sessions in web; short-lived JWT (15 min) + refresh token (rotating, httpOnly cookie) for API; workspace API keys (prefix + SHA-256 hash stored) |
+| **Authentication** | Users get a 15-minute JWT and a rotating HTTP-only refresh cookie. Workspace API keys use 32 random bytes and store a SHA-256 digest. Keys grant access to run creation and results within their workspace. |
 | **Authorization** | Every query scoped by `workspace_id`; role checks in a Fastify preHandler (owner/editor/viewer matrix) |
 | **Credential encryption** | `@traceai/crypto` generates a random 256-bit data key for each encryption and seals the value with AES-256-GCM. The local master key wraps the data key. The API stores the envelope in PostgreSQL and returns metadata. The worker uses the saved `key_version` to decrypt the value in memory when the OpenAI executor needs it. |
 | **Secrets in traces** | Credential values never enter node inputs/outputs; HTTP auth headers are stripped from spans; redaction rules applied at ingest |

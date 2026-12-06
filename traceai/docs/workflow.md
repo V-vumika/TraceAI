@@ -61,7 +61,7 @@ The editor's Publish button, version notes, and restore controls are planned. Th
 | Manual | "Run" button or `POST /api/v1/workflows/:id/runs` |
 | Webhook | `POST /hooks/:webhookToken` with a JSON body returns `202 { runId }`. Synchronous responses via a "Respond to Webhook" node are planned. |
 | Schedule | The scheduler starts runs from the published Schedule Trigger's cron expression and time zone. |
-| API | `POST /api/v1/workflows/:id/runs` with a workspace API key |
+| API | `POST /api/v1/workflows/:workflowId/runs` with a workspace API key and a published version ID |
 
 To set up a webhook:
 
@@ -80,6 +80,14 @@ Unknown and replaced tokens return `404`. An unpublished workflow or a published
 The cron settings use local clock time. A daily 2:30 a.m. schedule runs at 3:30 a.m. when the spring clock change skips that hour. The scheduler calculates the next occurrence from the stored fire time to handle delayed polls during the repeated fall hour. [cron-parser time zone options](https://github.com/harrisiirak/cron-parser#options)
 
 Republishing with the same timing keeps the next occurrence and updates the version. After downtime, the scheduler fires one overdue occurrence and advances to a future time. Creating the run and advancing the schedule happen in one PostgreSQL transaction. The scheduler locks the due row before firing, then enqueues ready steps after commit. The reconciler can recover them if Redis is unavailable.
+
+#### Use a workspace API key
+
+1. As a signed-in workspace owner, send `POST /api/v1/workspaces/:workspaceId/api-keys` with `{"name":"Backend integration"}`. The `201` response contains `{ apiKey, key }`. Save `key` when you receive it. TraceAI stores its SHA-256 digest and returns metadata from the list route.
+2. Send `Authorization: Bearer <key>` to `POST /api/v1/workflows/:workflowId/runs` with `{ versionId, input }`. Use a published version with a Manual Trigger. A successful request returns `202 { runId }`.
+3. Use the same header on `GET /api/v1/runs/:runId` to get the status and step outputs. The key grants access to these two run endpoints for its workspace.
+
+Owners can list key metadata with `GET /api/v1/workspaces/:workspaceId/api-keys` and revoke a key with `DELETE /api/v1/api-keys/:keyId`. The delete returns `204`, and future requests with that key return `401`. A valid key receives `404` for a run or workflow in another workspace.
 
 ### A6. Monitor
 

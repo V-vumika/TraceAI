@@ -237,6 +237,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | 4. Idempotency and workspace concurrency | Done (tasks 75–76). Workers enforce a shared limit on active steps per workspace. |
 | **4** | 5. Credential security, HTTP safety, and JavaScript isolation | Done (tasks 77–81). The worker decrypts credentials on demand, guards HTTP destinations, and runs JavaScript in a child process with a fresh isolate. |
 | **4** | Webhook and schedule triggers | Done (tasks 82–83). Webhooks return HTTP 202 with a run ID. Published schedules start runs at their configured local times. |
+| **4** | Workspace API keys | Done (task 84). Owners issue and revoke keys. Keys start runs and read results in their workspace. PostgreSQL stores the secret as a SHA-256 hash. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -262,6 +263,9 @@ Finish the core path first: **build, run, trace, replay, eval, gated publish**. 
 | `POST /api/v1/workflows/:workflowId/triggers` | Issue or replace the workflow's webhook path. Requires workspace access. |
 | `POST /hooks/:webhookToken` | Start a run from the latest published version using the JSON request body. Returns `202 { runId }`. |
 | `POST /api/v1/workflows/:workflowId/runs` | Create a run and its steps from a workflow version, then dispatch ready steps after commit |
+| `GET /api/v1/runs/:runId` | Read run status and step results with a user token or workspace API key |
+| `GET` and `POST /api/v1/workspaces/:workspaceId/api-keys` | List metadata or create a key. Creation returns the secret once. |
+| `DELETE /api/v1/api-keys/:keyId` | Revoke a workspace API key |
 
 Access rules: a workflow of another workspace answers `404` (its existence is not revealed). Listing or creating in a workspace you are not in answers `403`.
 
@@ -335,7 +339,7 @@ The design docs describe the finished product. The code is earlier and some choi
 | **Table names** | `runs`, `step_runs` | `workflow_runs`, `step_runs` | Rename or keep, but update `architecture.md` |
 | **`workflows` table** | `draft_graph`, `published_version_id`, `created_by` | `draft_graph`, `definition` (not null), no `published_version_id` | Replace `definition` with `published_version_id` when versions are built |
 | **`workflow_versions`** | `graph`, `status`, `note`, `created_by` | `definition`, `version` | Rename to `graph` and add the missing columns |
-| **Other tables** | `triggers`, `api_keys`, `approvals`, datasets, evals, alerts, `model_pricing`, `audit_logs` | `webhook_triggers` and `schedule_triggers` store the active triggers. | Add tables with their features. |
+| **Other tables** | `triggers`, `api_keys`, `approvals`, datasets, evals, alerts, `model_pricing`, `audit_logs` | `webhook_triggers` and `schedule_triggers` store the active triggers. Migration `0013_api_keys` stores key hashes and workspace ownership. | Add tables with their features. |
 | **`workspaces`, `users`** | `slug`, `retention_days`, `citext` email, `avatar_url` | name only, plain `text` email | Add when needed |
 | **API paths** | `/api/v1/auth/...`, `/api/v1/workspaces/...` | Auth, workspace, and draft routes use their original paths. Publishing, trigger setup, runs, credentials, and the node catalog use `/api/v1`. Public deliveries use `/hooks/:webhookToken`. | Migrate the remaining routes to `/api/v1`. |
 | **Env variables** | `JWT_SECRET` | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Update `architecture.md` section 13.3 |
@@ -408,7 +412,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Implement workspace API keys** (task 84). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Execute 200 runs of a ten-node workflow with the mock LLM** (task 85). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
