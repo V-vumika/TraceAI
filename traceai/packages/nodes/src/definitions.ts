@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { scheduleConfig } from './schedule';
 import type { NodeDefinition } from './types';
 
 // Note: url, expression and prompt fields are plain strings (not z.url())
@@ -92,6 +93,13 @@ export const nodeDefinitions: NodeDefinition[] = [
     description: 'Start a run when a webhook receives JSON',
     category: 'Triggers',
     configSchema: triggerConfig,
+  },
+  {
+    type: 'schedule-trigger',
+    label: 'Schedule Trigger',
+    description: 'Start runs on a cron schedule in a chosen time zone',
+    category: 'Triggers',
+    configSchema: scheduleConfig,
   },
   {
     type: 'llm',

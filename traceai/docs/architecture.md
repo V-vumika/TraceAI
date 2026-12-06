@@ -181,6 +181,8 @@ erDiagram
     workspaces ||--o{ alert_rules : owns
     workflows ||--o{ workflow_versions : has
     workflows ||--o| webhook_triggers : has
+    workflows ||--o| schedule_triggers : has
+    workflow_versions ||--o| schedule_triggers : pins
     workflow_versions ||--o{ runs : executes
     runs ||--o{ step_runs : contains
     runs ||--o{ approvals : may_have
@@ -228,7 +230,8 @@ workflow_versions(id uuid pk, workflow_id fk, version int,
 webhook_triggers(workflow_id uuid pk fk, token_hash text unique,
                  window_started_at timestamptz, request_count int)
 
--- Planned schedule fields: cron, timezone, enabled, next_fire_at.
+schedule_triggers(workflow_id uuid pk fk, workflow_version_id fk, cron text,
+                  timezone text, next_fire_at timestamptz indexed)
 
 -- Execution -----------------------------------------------------------------
 runs(id uuid pk, workspace_id fk, workflow_id fk, version_id fk,
@@ -634,7 +637,7 @@ GET    /api/v1/workflows/:id
 PATCH  /api/v1/workflows/:id                    (name, draft_graph — autosave)
 DELETE /api/v1/workflows/:id
 POST   /api/v1/workflows/:id/validate
-POST   /api/v1/workflows/:id/publish             → 201 { versionId, version }
+POST   /api/v1/workflows/:id/publish             → 201 { versionId, version, nextFireAt? }
 GET    /api/v1/workflows/:id/versions
 GET    /api/v1/versions/:versionId
 GET    /api/v1/versions/:a/diff/:b

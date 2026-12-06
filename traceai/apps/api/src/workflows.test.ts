@@ -1,7 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { db, stepRuns, webhookTriggers, workflowRuns, workflowVersions } from "@traceai/db";
+import {
+  db,
+  scheduleTriggers,
+  stepRuns,
+  webhookTriggers,
+  workflowRuns,
+  workflowVersions,
+} from "@traceai/db";
 import { app } from "./server";
 import { persistRun } from "./runs";
 import { StepDispatcher } from "@traceai/engine";
@@ -508,12 +515,12 @@ describe("Workflow routes", () => {
     })).toBeUndefined();
   });
 
-  async function createWebhookWorkflow() {
+  async function createTriggerWorkflow() {
     const response = await app.inject({
       method: "POST",
       url: `/workspaces/${workspaceId}/workflows`,
       headers: owner,
-      payload: { name: "Webhook workflow" },
+      payload: { name: "Trigger workflow" },
     });
     expect(response.statusCode).toBe(201);
     const id = response.json<{ workflow: { id: string } }>().workflow.id;
@@ -554,7 +561,7 @@ describe("Workflow routes", () => {
   }
 
   it("protects webhook setup and hides tokens from storage and errors", async () => {
-    const workflow = await createWebhookWorkflow();
+    const workflow = await createTriggerWorkflow();
     expect((await workflow.issue()).statusCode).toBe(401);
     expect((await workflow.issue(stranger)).statusCode).toBe(404);
     expect((await workflow.publish()).statusCode).toBe(401);
@@ -598,7 +605,7 @@ describe("Workflow routes", () => {
   });
 
   it("pins deliveries to the latest published version and dispatches after commit", async () => {
-    const workflow = await createWebhookWorkflow();
+    const workflow = await createTriggerWorkflow();
     await workflow.saveDraft(webhookGraph);
     const publishes = await Promise.all([workflow.publish(owner), workflow.publish(owner)]);
     expect(publishes.map(({ statusCode }) => statusCode)).toEqual([201, 201]);
@@ -666,7 +673,7 @@ describe("Workflow routes", () => {
   });
 
   it("limits concurrent deliveries and revokes the previous path on rotation", async () => {
-    const workflow = await createWebhookWorkflow();
+    const workflow = await createTriggerWorkflow();
     await workflow.saveDraft({ nodes: [webhookNode], edges: [] });
     expect((await workflow.publish(owner)).statusCode).toBe(201);
     const issued = await workflow.issue(owner);
@@ -702,5 +709,60 @@ describe("Workflow routes", () => {
       .set({ windowStartedAt: new Date(Date.now() - 61_000) })
       .where(eq(webhookTriggers.workflowId, workflow.id));
     expect((await deliverWebhook(newPath, null)).statusCode).toBe(202);
+  });
+
+  it("activates, updates, and pauses a schedule only when publishing a valid draft", async () => {
+    const workflow = await createTriggerWorkflow();
+    const schedule = () =>
+      db.query.scheduleTriggers.findFirst({ where: eq(scheduleTriggers.workflowId, workflow.id) });
+    const cron = "0 9 * * *";
+    const timezone = "Asia/Kolkata";
+    const scheduleGraph = (config: unknown) => ({
+      nodes: [{ ...triggerNode, data: { nodeType: "schedule-trigger", config } }],
+      edges: [],
+    });
+
+    await workflow.saveDraft(scheduleGraph({ cron, timezone }));
+    expect(await schedule()).toBeUndefined();
+    const response = await workflow.publish(owner);
+    expect(response.statusCode).toBe(201);
+    const first = response.json<{ versionId: string; nextFireAt: string }>();
+    expect(first.nextFireAt).toMatch(/T03:30:00\.000Z$/);
+    expect(await schedule()).toMatchObject({
+      workflowVersionId: first.versionId,
+      cron,
+      timezone,
+      nextFireAt: new Date(first.nextFireAt),
+    });
+
+    await workflow.saveDraft(scheduleGraph({ cron, timezone: "Invalid/Zone" }));
+    expect((await workflow.publish(owner)).statusCode).toBe(422);
+    await workflow.saveDraft(scheduleGraph("invalid settings"));
+    expect((await workflow.publish(owner)).statusCode).toBe(422);
+    expect(await schedule()).toMatchObject({ workflowVersionId: first.versionId });
+    await workflow.saveDraft(scheduleGraph({ cron, timezone }));
+    const republished = (await workflow.publish(owner)).json<{
+      versionId: string;
+      nextFireAt: string;
+    }>();
+    expect(republished.versionId).not.toBe(first.versionId);
+    expect(republished.nextFireAt).toBe(first.nextFireAt);
+    expect(await schedule()).toMatchObject({ workflowVersionId: republished.versionId });
+
+    await workflow.saveDraft(scheduleGraph({ cron, timezone: "Asia/Tokyo" }));
+    const changed = await workflow.publish(owner);
+    expect(changed.statusCode).toBe(201);
+    expect(changed.json().nextFireAt).toMatch(/T00:00:00\.000Z$/);
+    expect(await schedule()).toMatchObject({ timezone: "Asia/Tokyo" });
+
+    await workflow.saveDraft(scheduleGraph({ cron, timezone, enabled: false }));
+    expect((await workflow.publish(owner)).json().nextFireAt).toBeNull();
+    expect(await schedule()).toBeUndefined();
+    await workflow.saveDraft(scheduleGraph({ cron, timezone }));
+    expect((await workflow.publish(owner)).statusCode).toBe(201);
+    expect(await schedule()).toBeDefined();
+    await workflow.saveDraft(smallGraph);
+    expect((await workflow.publish(owner)).statusCode).toBe(201);
+    expect(await schedule()).toBeUndefined();
   });
 });

@@ -3,3 +3,4 @@ export * from './definitions';
 export * from './common-settings';
 export * from './expression-hints';
 export * from './graph-validator';
+export * from './schedule';

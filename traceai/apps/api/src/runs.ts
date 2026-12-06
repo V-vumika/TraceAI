@@ -1,48 +1,22 @@
 import {
   cancelRemainingSteps,
   db,
+  insertRun,
   memberships,
-  stepRuns,
+  scheduleTriggers,
   transitionRun,
   workflowRuns,
   workflows,
+  type RunTransaction,
 } from "@traceai/db";
-import {
-  compileGraph,
-  GraphCompilationError,
-  nextPendingStatus,
-  type StepJob,
-} from "@traceai/engine";
-import { getNodeDefinition, type Graph } from "@traceai/nodes";
-import { and, eq, inArray } from "drizzle-orm";
+import { GraphCompilationError, planInitialSteps, type RunTriggerType } from "@traceai/engine";
+import { nextCronFire, scheduleConfig, type Graph, type GraphNode } from "@traceai/nodes";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 export type RunOptions = {
   maxDurationMs?: number | undefined;
-  triggerType?: "manual-trigger" | "webhook-trigger";
+  triggerType?: RunTriggerType;
 };
-
-export function selectRunTrigger(graph: Graph, triggerType?: RunOptions["triggerType"]) {
-  const triggers = graph.nodes.filter(
-    ({ data }) =>
-      typeof data.nodeType === "string" &&
-      getNodeDefinition(data.nodeType)?.category === "Triggers",
-  );
-  const [trigger] = triggers;
-  if (!trigger || triggers.length !== 1 || (triggerType && trigger.data.nodeType !== triggerType)) {
-    const label = triggerType === "webhook-trigger" ? "webhook trigger" : "manual trigger";
-    throw new GraphCompilationError([
-      {
-        code: "no-trigger",
-        message: triggerType
-          ? `The workflow must have one trigger, a ${label}.`
-          : "The workflow must have exactly one trigger.",
-        nodeIds: triggers.map(({ id }) => id),
-        edgeIds: [],
-      },
-    ]);
-  }
-  return trigger;
-}
 
 export async function persistRun(
   workflowId: string,
@@ -50,50 +24,58 @@ export async function persistRun(
   graph: Graph,
   input: unknown,
   { maxDurationMs, triggerType = "manual-trigger" }: RunOptions = {},
-): Promise<{ runId: string; readySteps: StepJob[] }> {
-  const compiled = compileGraph(graph);
-  const trigger = selectRunTrigger(graph, triggerType);
+) {
+  const steps = planInitialSteps(graph, triggerType);
+  return db.transaction((tx) =>
+    insertRun(tx, { workflowId, versionId, input, maxDurationMs, steps }),
+  );
+}
 
-  return db.transaction(async (tx) => {
-    const now = new Date();
-    const triggerOnly = compiled.topologicalOrder.length === 1;
-    const [run] = await tx
-      .insert(workflowRuns)
-      .values({
-        workflowId,
-        workflowVersionId: versionId,
-        status: triggerOnly ? "succeeded" : "queued",
-        input,
-        maxDurationMs,
-        startedAt: triggerOnly ? now : undefined,
-        finishedAt: triggerOnly ? now : undefined,
-      })
-      .returning({ id: workflowRuns.id });
-    if (!run) throw new Error("Failed to create workflow run.");
+export async function updatePublishedSchedule(
+  tx: RunTransaction,
+  workflowId: string,
+  workflowVersionId: string,
+  trigger: GraphNode,
+) {
+  const config =
+    trigger.data.nodeType === "schedule-trigger"
+      ? scheduleConfig.safeParse(trigger.data.config ?? {})
+      : undefined;
+  if (config && !config.success) {
+    throw new GraphCompilationError([
+      {
+        code: "invalid-config",
+        message: "The Schedule Trigger has invalid settings.",
+        nodeIds: [trigger.id],
+        edgeIds: [],
+      },
+    ]);
+  }
+  const schedule = config?.data;
+  if (!schedule?.enabled) {
+    await tx.delete(scheduleTriggers).where(eq(scheduleTriggers.workflowId, workflowId));
+    return schedule ? null : undefined;
+  }
 
-    const readySteps: StepJob[] = [];
-    const completedSteps = new Map([[trigger.id, { status: "succeeded", branch: null }]]);
-    await tx.insert(stepRuns).values(
-      compiled.topologicalOrder.map((nodeId) => {
-        const step = { runId: run.id, nodeId, iteration: 0 };
-        if (nodeId === trigger.id) {
-          return {
-            ...step,
-            status: "succeeded",
-            input,
-            output: input,
-            startedAt: now,
-            finishedAt: now,
-          };
-        }
-        const status = nextPendingStatus(compiled, nodeId, completedSteps);
-        if (status === "queued") readySteps.push({ ...step, attempt: 1 });
-        return { ...step, status, queuedAt: status === "queued" ? now : undefined };
-      }),
-    );
-
-    return { runId: run.id, readySteps };
-  });
+  const { cron, timezone } = schedule;
+  const nextFireAt = nextCronFire(cron, timezone, new Date());
+  const [active] = await tx
+    .insert(scheduleTriggers)
+    .values({ workflowId, workflowVersionId, cron, timezone, nextFireAt })
+    .onConflictDoUpdate({
+      target: scheduleTriggers.workflowId,
+      set: {
+        workflowVersionId,
+        cron,
+        timezone,
+        nextFireAt: sql`case
+          when ${scheduleTriggers.cron} = excluded.cron and ${scheduleTriggers.timezone} = excluded.timezone
+          then ${scheduleTriggers.nextFireAt} else excluded.next_fire_at end`,
+      },
+    })
+    .returning({ nextFireAt: scheduleTriggers.nextFireAt });
+  if (!active) throw new Error("Failed to activate workflow schedule.");
+  return active.nextFireAt;
 }
 
 export async function cancelRun(runId: string, userId: string) {

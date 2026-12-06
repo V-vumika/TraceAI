@@ -9,6 +9,7 @@ async function main() {
   if (existsSync(envPath)) process.loadEnvFile(envPath);
   const { client } = await import('@traceai/db');
   const { runReconciler } = await import('./reconciler');
+  const { runSchedules } = await import('./schedules');
 
   const options = {
     lazyConnect: true,
@@ -35,7 +36,7 @@ async function main() {
       retryStrategy: () => null,
     },
   });
-  let reconciliation = Promise.resolve();
+  let leadershipWork = Promise.resolve();
   const stop = () => shutdown.abort();
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
@@ -49,17 +50,19 @@ async function main() {
         signal.addEventListener('abort', () => console.info('Scheduler gave up leadership'), {
           once: true,
         });
-        reconciliation = reconciliation
-          .then(() => runReconciler(dispatcher, signal))
+        leadershipWork = leadershipWork
+          .then(async () => {
+            await Promise.all([runReconciler(dispatcher, signal), runSchedules(dispatcher, signal)]);
+          })
           .catch((error: unknown) => {
-            console.error('Scheduler reconciliation stopped', error);
+            console.error('Scheduler work stopped', error);
           });
       },
       onError: () => console.warn('Scheduler could not confirm its Redis lease'),
     });
   } finally {
     redis.disconnect();
-    await reconciliation;
+    await leadershipWork;
     await Promise.all([dispatcher.close(), client.end()]);
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);

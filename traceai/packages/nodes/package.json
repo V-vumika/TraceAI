@@ -8,6 +8,7 @@
         "test": "vitest run"
     },
     "dependencies": {
+        "cron-parser": "5.10.7",
         "zod": "^4.6.7"
     },
     "devDependencies": {

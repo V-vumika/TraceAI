@@ -236,7 +236,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | 3. Durable Delay, cancellation, run deadline | Done (tasks 72–74). The worker and scheduler enforce the optional run duration. |
 | **4** | 4. Idempotency and workspace concurrency | Done (tasks 75–76). Workers enforce a shared limit on active steps per workspace. |
 | **4** | 5. Credential security, HTTP safety, and JavaScript isolation | Done (tasks 77–81). The worker decrypts credentials on demand, guards HTTP destinations, and runs JavaScript in a child process with a fresh isolate. |
-| **4** | Webhook trigger | Done (task 82). Public deliveries start runs from the latest published workflow and return HTTP 202 with a run ID. |
+| **4** | Webhook and schedule triggers | Done (tasks 82–83). Webhooks return HTTP 202 with a run ID. Published schedules start runs at their configured local times. |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -258,7 +258,7 @@ Finish the core path first: **build, run, trace, replay, eval, gated publish**. 
 | `GET /workspaces/:workspaceId/workflows` | List workflows |
 | `GET /workflows/:workflowId` | Read a workflow |
 | `PATCH /workflows/:workflowId/draft` | Save the draft graph (shape check, max 500 nodes and 2000 edges) |
-| `POST /api/v1/workflows/:workflowId/publish` | Validate the saved draft and create an immutable version. Returns the version ID and number. |
+| `POST /api/v1/workflows/:workflowId/publish` | Validate the saved draft and create an immutable version. Applies schedule settings and returns the next fire time for a Schedule Trigger. |
 | `POST /api/v1/workflows/:workflowId/triggers` | Issue or replace the workflow's webhook path. Requires workspace access. |
 | `POST /hooks/:webhookToken` | Start a run from the latest published version using the JSON request body. Returns `202 { runId }`. |
 | `POST /api/v1/workflows/:workflowId/runs` | Create a run and its steps from a workflow version, then dispatch ready steps after commit |
@@ -297,9 +297,9 @@ Each step has a stable `ExecContext.idempotencyKey`. The HTTP node uses it by de
 Workers use Redis to share workspace capacity. The default is 20 active steps per workspace, set by `WORKSPACE_STEP_CONCURRENCY`. Full workspaces defer steps without using a retry attempt.
 
 ### Packages
-- **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `credentials`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`, and `webhook_triggers`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Migration `0009_run_recovery` adds `queued_at`, `resume_at`, and `max_duration_ms`. Migration `0010_credentials` adds the credential metadata and envelope table. Migration `0011_webhook_triggers` adds a table for webhook token hashes and rate-limit counters. Seed the demo with `pnpm --filter @traceai/db seed`.
+- **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `credentials`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`, `webhook_triggers`, and `schedule_triggers`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Migration `0009_run_recovery` adds `queued_at`, `resume_at`, and `max_duration_ms`. Migration `0010_credentials` adds the credential metadata and envelope table. Migration `0011_webhook_triggers` stores webhook token hashes and rate-limit counters. Migration `0012_schedule_triggers` stores each active schedule's version and next fire time. Seed the demo with `pnpm --filter @traceai/db seed`.
 - **Run and step transitions:** `transitionRun` and `transitionStep` update a row only if its current status matches the expected status. A successful update returns the row with its new status and timestamps. Stale updates return `undefined`. Invalid transition pairs throw before writing.
-- **`@traceai/nodes`** (source-only, web uses `transpilePackages`): `NodeDefinition` type, 8 node definitions (`manual-trigger`, `webhook-trigger`, `llm`, `condition`, `merge`, `delay`, `http`, `javascript`) with Zod config schemas, `commonSettingsSchema`, expression variable and function lists, and the **shared graph validator**.
+- **`@traceai/nodes`** (source-only, web uses `transpilePackages`): Shared graph validation and schemas for Manual, Webhook, and Schedule triggers plus LLM, Condition, Merge, Delay, HTTP, and JavaScript. Uses `cron-parser` to validate cron expressions and calculate their next fire time.
 - **`@traceai/engine`:** `NodeResult`, `ExecContext`, `StepError` types and `createStepError` / `describeStepError` helpers.
 - **`@traceai/llm`:** `LLMProvider` types, `MockProvider` for local tests, and `OpenAIProvider` for chat with a caller-supplied API key. Run `pnpm --filter @traceai/llm test` for provider tests. See [architecture section 7.4](./architecture.md#74-llm-adapter-packagesllm).
 
@@ -335,7 +335,7 @@ The design docs describe the finished product. The code is earlier and some choi
 | **Table names** | `runs`, `step_runs` | `workflow_runs`, `step_runs` | Rename or keep, but update `architecture.md` |
 | **`workflows` table** | `draft_graph`, `published_version_id`, `created_by` | `draft_graph`, `definition` (not null), no `published_version_id` | Replace `definition` with `published_version_id` when versions are built |
 | **`workflow_versions`** | `graph`, `status`, `note`, `created_by` | `definition`, `version` | Rename to `graph` and add the missing columns |
-| **Other tables** | `triggers`, `api_keys`, `approvals`, datasets, evals, alerts, `model_pricing`, `audit_logs` | `webhook_triggers` stores one webhook per workflow. The other tables are planned. | Add tables with their features. |
+| **Other tables** | `triggers`, `api_keys`, `approvals`, datasets, evals, alerts, `model_pricing`, `audit_logs` | `webhook_triggers` and `schedule_triggers` store the active triggers. | Add tables with their features. |
 | **`workspaces`, `users`** | `slug`, `retention_days`, `citext` email, `avatar_url` | name only, plain `text` email | Add when needed |
 | **API paths** | `/api/v1/auth/...`, `/api/v1/workspaces/...` | Auth, workspace, and draft routes use their original paths. Publishing, trigger setup, runs, credentials, and the node catalog use `/api/v1`. Public deliveries use `/hooks/:webhookToken`. | Migrate the remaining routes to `/api/v1`. |
 | **Env variables** | `JWT_SECRET` | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Update `architecture.md` section 13.3 |
@@ -408,7 +408,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Implement time zone-aware cron triggers** (task 83). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Implement workspace API keys** (task 84). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

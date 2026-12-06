@@ -83,7 +83,7 @@
 - [x] **80.** SSRF guard for HTTP node
 - [x] **81.** JS node in isolated-vm with limits
 - [x] **82.** Webhook trigger (202 + run id)
-- [ ] **83.** Cron trigger, timezone aware
+- [x] **83.** Cron trigger, timezone aware
 - [ ] **84.** API keys (hash only, shown once)
 - [ ] **85.** 200 runs of a 10-node workflow with mock LLM
 - [ ] **86.** Kill a random worker every 10s

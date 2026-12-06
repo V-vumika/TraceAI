@@ -60,7 +60,7 @@ The editor's Publish button, version notes, and restore controls are planned. Th
 |---------|------------------|
 | Manual | "Run" button or `POST /api/v1/workflows/:id/runs` |
 | Webhook | `POST /hooks/:webhookToken` with a JSON body returns `202 { runId }`. Synchronous responses via a "Respond to Webhook" node are planned. |
-| Schedule | The scheduler service fires cron triggers (timezone-aware) |
+| Schedule | The scheduler starts runs from the published Schedule Trigger's cron expression and time zone. |
 | API | `POST /api/v1/workflows/:id/runs` with a workspace API key |
 
 To set up a webhook:
@@ -70,6 +70,16 @@ To set up a webhook:
 3. Send a `POST` to the webhook URL with `Content-Type: application/json` and a body up to 1 MiB. TraceAI uses the entire body as the run input and trigger output. The run is pinned to the latest published version when the request is accepted.
 
 Unknown and replaced tokens return `404`. An unpublished workflow or a published graph without a single Webhook Trigger returns `422`. A workflow accepts up to 60 deliveries per minute and returns `429` with `Retry-After` above that limit. Accepted runs keep their run ID if Redis dispatch fails. The scheduler can recover queued steps from PostgreSQL.
+
+#### Schedule a workflow
+
+1. Replace the default **Manual Trigger** with a **Schedule Trigger**. Enter a five-field cron expression and an IANA time zone. For example, `0 9 * * 1-5` in `Asia/Kolkata` runs at 9 a.m. Monday through Friday.
+2. Save and publish the draft. The publish response includes `nextFireAt` in UTC. Republish with **Enabled** off to pause it. The response returns `nextFireAt: null` for a paused schedule.
+3. Start the scheduler with `pnpm --filter @traceai/scheduler start` and the worker with `pnpm --filter @traceai/worker start`. The scheduler checks for due schedules about every five seconds. Each run receives `{ scheduledAt, timezone }` and uses the version attached to the schedule.
+
+The cron settings use local clock time. A daily 2:30 a.m. schedule runs at 3:30 a.m. when the spring clock change skips that hour. The scheduler calculates the next occurrence from the stored fire time to handle delayed polls during the repeated fall hour. [cron-parser time zone options](https://github.com/harrisiirak/cron-parser#options)
+
+Republishing with the same timing keeps the next occurrence and updates the version. After downtime, the scheduler fires one overdue occurrence and advances to a future time. Creating the run and advancing the schedule happen in one PostgreSQL transaction. The scheduler locks the due row before firing, then enqueues ready steps after commit. The reconciler can recover them if Redis is unavailable.
 
 ### A6. Monitor
 

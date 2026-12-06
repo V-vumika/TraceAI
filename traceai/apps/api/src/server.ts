@@ -14,8 +14,14 @@ import {
   workflows,
   workflowVersions,
 } from "@traceai/db";
-import { compileGraph, GraphCompilationError, StepDispatcher, stepRedisConnection } from "@traceai/engine";
-import { cancelRun, persistRun, selectRunTrigger, type RunOptions } from "./runs";
+import {
+  compileGraph,
+  GraphCompilationError,
+  selectRunTrigger,
+  StepDispatcher,
+  stepRedisConnection,
+} from "@traceai/engine";
+import { cancelRun, persistRun, updatePublishedSchedule, type RunOptions } from "./runs";
 import { credentialRoutes } from "./credentials";
 import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
 import argon2 from "argon2";
@@ -504,16 +510,16 @@ app.post<{ Params: { workflowId: string } }>(
 
     try {
       const version = await db.transaction(async (tx) => {
-        // Serialise concurrent publishes of the same draft and read its current state.
+        // Serialise publishes while allowing run inserts to reference the workflow.
         const [locked] = await tx
           .select({ draftGraph: workflows.draftGraph })
           .from(workflows)
           .where(eq(workflows.id, workflow.id))
-          .for("update");
+          .for("no key update");
         const graph = graphSchema.safeParse(locked?.draftGraph);
         if (!graph.success) return;
         compileGraph(graph.data);
-        selectRunTrigger(graph.data);
+        const trigger = selectRunTrigger(graph.data);
 
         const [latest] = await tx
           .select({ version: workflowVersions.version })
@@ -529,11 +535,13 @@ app.post<{ Params: { workflowId: string } }>(
             definition: graph.data,
           })
           .returning({ id: workflowVersions.id, version: workflowVersions.version });
-        return published;
+        if (!published) throw new Error("Failed to publish workflow version.");
+        const nextFireAt = await updatePublishedSchedule(tx, workflow.id, published.id, trigger);
+        return { versionId: published.id, version: published.version, nextFireAt };
       });
       if (!version)
         return sendProblem(reply, 422, "The workflow draft has an invalid graph.", request.url);
-      return reply.status(201).send({ versionId: version.id, version: version.version });
+      return reply.status(201).send(version);
     } catch (error) {
       if (!(error instanceof GraphCompilationError)) throw error;
       return sendGraphProblem(reply, request.url, error);

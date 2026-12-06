@@ -94,6 +94,22 @@ export const webhookTriggers = pgTable("webhook_triggers", {
   requestCount: integer("request_count").default(0).notNull(),
 });
 
+export const scheduleTriggers = pgTable(
+  "schedule_triggers",
+  {
+    workflowId: uuid("workflow_id")
+      .primaryKey()
+      .references(() => workflows.id, { onDelete: "cascade" }),
+    workflowVersionId: uuid("workflow_version_id")
+      .notNull()
+      .references(() => workflowVersions.id),
+    cron: text("cron").notNull(),
+    timezone: text("timezone").notNull(),
+    nextFireAt: timestamp("next_fire_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("schedule_triggers_next_fire_at_idx").on(table.nextFireAt)],
+);
+
   export const workflowRuns = pgTable("workflow_runs", {
   id: uuid("id").defaultRandom().primaryKey(),
   workflowId: uuid("workflow_id")

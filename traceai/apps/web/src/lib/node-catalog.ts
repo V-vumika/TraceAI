@@ -28,6 +28,12 @@ export const nodeCatalog: NodeCatalogItem[] = [
     category: 'Triggers',
   },
   {
+    type: 'schedule-trigger',
+    label: 'Schedule Trigger',
+    description: 'Start runs on a cron schedule in a chosen time zone',
+    category: 'Triggers',
+  },
+  {
     type: 'llm',
     label: 'LLM',
     description: 'Send a prompt to a language model',

@@ -13,6 +13,7 @@
   "dependencies": {
     "@traceai/db": "workspace:*",
     "@traceai/engine": "workspace:*",
+    "@traceai/nodes": "workspace:*",
     "drizzle-orm": "0.44.7",
     "ioredis": "5.11.1"
   },
