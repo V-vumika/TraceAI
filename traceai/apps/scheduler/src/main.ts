@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { StepDispatcher, stepRedisConnection } from '@traceai/engine';
+import { createRunEventPublisher, StepDispatcher, stepRedisConnection } from '@traceai/engine';
 import { Redis } from 'ioredis';
 import { runLeaderElection } from './leader-election';
 
@@ -28,6 +28,7 @@ async function main() {
       });
 
   const shutdown = new AbortController();
+  const runEvents = createRunEventPublisher(process.env);
   const dispatcher = new StepDispatcher({
     connection: {
       ...stepRedisConnection(process.env),
@@ -52,7 +53,10 @@ async function main() {
         });
         leadershipWork = leadershipWork
           .then(async () => {
-            await Promise.all([runReconciler(dispatcher, signal), runSchedules(dispatcher, signal)]);
+            await Promise.all([
+              runReconciler(dispatcher, signal, runEvents.publish),
+              runSchedules(dispatcher, signal, runEvents.publish),
+            ]);
           })
           .catch((error: unknown) => {
             console.error('Scheduler work stopped', error);
@@ -63,6 +67,7 @@ async function main() {
   } finally {
     redis.disconnect();
     await leadershipWork;
+    runEvents.close();
     await Promise.all([dispatcher.close(), client.end()]);
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);

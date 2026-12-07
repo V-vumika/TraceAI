@@ -19,6 +19,7 @@ import {
   GraphCompilationError,
   selectRunTrigger,
   StepDispatcher,
+  createRunEventPublisher,
   stepRedisConnection,
 } from "@traceai/engine";
 import {
@@ -169,7 +170,11 @@ const stepDispatcher = new StepDispatcher({
     retryStrategy: (times) => times <= 1 ? 100 : null,
   },
 });
-app.addHook("onClose", () => stepDispatcher.close());
+const runEvents = createRunEventPublisher(process.env);
+app.addHook("onClose", async () => {
+  runEvents.close();
+  await stepDispatcher.close();
+});
 
 app.register(fastifyCookie);
 
@@ -434,6 +439,7 @@ async function startVersionRun(
       graph.data,
       input,
       options,
+      runEvents.publish,
     );
     try {
       await stepDispatcher.enqueue(readySteps);
@@ -665,7 +671,7 @@ app.post<{ Params: { runId: string } }>(
     }
 
     const runId = parsed.data.toLowerCase();
-    const run = await cancelRun(runId, request.user.sub);
+    const run = await cancelRun(runId, request.user.sub, runEvents.publish);
     if (!run) {
       return reply
         .status(404)

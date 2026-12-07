@@ -1,5 +1,16 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { db, lockRun, overdueRun, stepRuns, timeOutRun, workflowRuns } from '@traceai/db';
+import {
+  db,
+  lockRun,
+  overdueRun,
+  recordStepUpdates,
+  stepEventColumns,
+  stepRuns,
+  timeOutRun,
+  withRunEvents,
+  workflowRuns,
+  type PublishRunEvents,
+} from '@traceai/db';
 import type { StepDispatcher, StepJob } from '@traceai/engine';
 import { and, eq, gt, inArray, lte, or, sql } from 'drizzle-orm';
 
@@ -21,7 +32,11 @@ const recoverableStep = or(
   expiredLease,
 );
 
-async function timeOutRuns(database: RecoveryDatabase, signal: AbortSignal) {
+async function timeOutRuns(
+  database: RecoveryDatabase,
+  signal: AbortSignal,
+  publish?: PublishRunEvents,
+) {
   let after: string | undefined;
   while (!signal.aborted) {
     const rows: { id: string }[] = await database
@@ -32,7 +47,7 @@ async function timeOutRuns(database: RecoveryDatabase, signal: AbortSignal) {
       .limit(batchSize);
     for (const { id } of rows) {
       signal.throwIfAborted();
-      await database.transaction(async (tx) => {
+      await withRunEvents(database, publish, async (tx) => {
         await timeOutRun(tx, id);
         signal.throwIfAborted();
       });
@@ -47,12 +62,13 @@ async function prepareJob(
   id: string,
   runId: string,
   signal: AbortSignal,
+  publish?: PublishRunEvents,
 ): Promise<StepJob | undefined> {
-  return database.transaction(async (tx) => {
+  return withRunEvents(database, publish, async (tx) => {
     const run = await lockRun(tx, runId);
     signal.throwIfAborted();
     if (run?.status === 'cancelled') {
-      await tx
+      const cancelled = await tx
         .update(stepRuns)
         .set({
           status: 'cancelled',
@@ -62,7 +78,9 @@ async function prepareJob(
           leaseId: null,
           leaseExpiresAt: null,
         })
-        .where(and(eq(stepRuns.id, id), expiredLease));
+        .where(and(eq(stepRuns.id, id), expiredLease))
+        .returning(stepEventColumns);
+      recordStepUpdates(tx, cancelled);
       return;
     }
     if (!run || !runStatuses.includes(run.status)) return;
@@ -92,8 +110,9 @@ async function prepareJob(
           retryAt: status === 'retrying' ? clock : null,
         })
         .where(and(eq(stepRuns.id, id), expiredLease))
-        .returning({ id: stepRuns.id });
+        .returning(stepEventColumns);
       if (!reset) return;
+      recordStepUpdates(tx, [reset]);
     }
 
     const { nodeId, iteration, attempt, resumeAt } = step;
@@ -105,8 +124,9 @@ export async function reconcileOnce(
   dispatcher: Pick<StepDispatcher, 'recoverJob'>,
   signal: AbortSignal,
   database: RecoveryDatabase = db,
+  publish?: PublishRunEvents,
 ) {
-  await timeOutRuns(database, signal);
+  await timeOutRuns(database, signal, publish);
   let after: string | undefined;
   while (!signal.aborted) {
     const rows: { id: string; runId: string }[] = await database
@@ -126,7 +146,7 @@ export async function reconcileOnce(
       .limit(batchSize);
     for (const { id, runId } of rows) {
       signal.throwIfAborted();
-      const job = await prepareJob(database, id, runId, signal);
+      const job = await prepareJob(database, id, runId, signal, publish);
       signal.throwIfAborted();
       if (job) {
         try {
@@ -145,11 +165,12 @@ export async function reconcileOnce(
 export async function runReconciler(
   dispatcher: Pick<StepDispatcher, 'recoverJob'>,
   signal: AbortSignal,
+  publish?: PublishRunEvents,
 ) {
   while (!signal.aborted) {
     const nextPass = performance.now() + 30_000;
     try {
-      await reconcileOnce(dispatcher, signal);
+      await reconcileOnce(dispatcher, signal, db, publish);
     } catch (error) {
       if (!signal.aborted) console.warn('Scheduler reconciliation pass failed', error);
     }

@@ -8,6 +8,8 @@ import {
   transitionRun,
   workflowRuns,
   workflows,
+  withRunEvents,
+  type PublishRunEvents,
   type RunTransaction,
 } from "@traceai/db";
 import { GraphCompilationError, planInitialSteps, type RunTriggerType } from "@traceai/engine";
@@ -81,9 +83,10 @@ export async function persistRun(
   graph: Graph,
   input: unknown,
   { maxDurationMs, triggerType = "manual-trigger" }: RunOptions = {},
+  publish?: PublishRunEvents,
 ) {
   const steps = planInitialSteps(graph, triggerType);
-  return db.transaction((tx) =>
+  return withRunEvents(db, publish, (tx) =>
     insertRun(tx, { workflowId, versionId, input, maxDurationMs, steps }),
   );
 }
@@ -135,8 +138,8 @@ export async function updatePublishedSchedule(
   return active.nextFireAt;
 }
 
-export async function cancelRun(runId: string, userId: string) {
-  return db.transaction(async (tx) => {
+export async function cancelRun(runId: string, userId: string, publish?: PublishRunEvents) {
+  return withRunEvents(db, publish, async (tx) => {
     const [run] = await tx
       .select({ status: workflowRuns.status })
       .from(workflowRuns)

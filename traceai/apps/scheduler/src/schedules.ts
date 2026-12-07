@@ -1,5 +1,12 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { db, insertRun, scheduleTriggers, workflowVersions } from '@traceai/db';
+import {
+  db,
+  insertRun,
+  scheduleTriggers,
+  withRunEvents,
+  workflowVersions,
+  type PublishRunEvents,
+} from '@traceai/db';
 import { planInitialSteps, type StepDispatcher, type StepJob } from '@traceai/engine';
 import { nextCronFire, type Graph } from '@traceai/nodes';
 import { and, eq, lte } from 'drizzle-orm';
@@ -13,6 +20,7 @@ export async function fireDueSchedules(
   signal: AbortSignal,
   now = new Date(),
   database: ScheduleDatabase = db,
+  publish?: PublishRunEvents,
 ) {
   signal.throwIfAborted();
   const due = await database
@@ -26,7 +34,7 @@ export async function fireDueSchedules(
   for (const { workflowId } of due) {
     signal.throwIfAborted();
     try {
-      const jobs = await database.transaction(async (tx) => {
+      const jobs = await withRunEvents(database, publish, async (tx) => {
         // Recheck the due time under a row lock so a stale leader cannot fire twice.
         const [schedule] = await tx
           .select({
@@ -83,11 +91,12 @@ export async function fireDueSchedules(
 export async function runSchedules(
   dispatcher: Pick<StepDispatcher, 'enqueue'>,
   signal: AbortSignal,
+  publish?: PublishRunEvents,
 ) {
   while (!signal.aborted) {
     const nextPass = performance.now() + pollIntervalMs;
     try {
-      await fireDueSchedules(dispatcher, signal);
+      await fireDueSchedules(dispatcher, signal, new Date(), db, publish);
     } catch (error) {
       if (!signal.aborted) console.warn('Scheduler could not process due schedules', error);
     }

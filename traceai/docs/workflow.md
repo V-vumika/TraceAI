@@ -400,12 +400,16 @@ Workspace owners and members can call `POST /api/v1/runs/:runId/cancel`. The res
 ### B11. Live UI Updates
 
 ```
-Worker commits a state change
-  → publishes { runId, stepId, nodeId, status, durationMs, outputPreview } to Redis channel run:{runId}
+API, worker, or scheduler commits a run or step status change
+  → publishes step.updated and run.updated events to Redis channel run:{runId}
   → API WebSocket gateway is subscribed for runs that clients are watching
   → pushes to browser → canvas node badge and timeline update
-On (re)connect, the client fetches the full run state over REST, then applies live events (no missed updates).
+On (re)connect, the client fetches the full run state over REST, then applies live events.
 ```
+
+The publisher sends status metadata after PostgreSQL commits. Step events include `runId`, `stepId`, `nodeId`, `iteration`, `status`, `attempt`, and `durationMs`. Run events include `runId`, `status`, and `finishedAt`. Step duration is calculated from the saved start and finish times when both exist. The payloads omit inputs, outputs, and errors.
+
+Redis events are best effort. If publishing fails or a subscriber is disconnected, the run continues and the REST endpoint can provide its saved state. The WebSocket gateway and browser reconnect flow are the next roadmap tasks. [Redis Pub/Sub delivery](https://redis.io/docs/latest/develop/pubsub/#delivery-semantics)
 
 ### B12. Tracing & Ingestion Pipeline
 

@@ -9,11 +9,15 @@ import {
   stepRuns,
   transitionRun,
   transitionStep,
+  withRunEvents,
   workflowRuns,
   workflows,
   workspaces,
+  type RunEvent,
 } from '@traceai/db';
 import {
+  createRunEventPublisher,
+  runEventChannel,
   StepDispatcher,
   stepJobId,
   stepQueueName,
@@ -226,6 +230,75 @@ describe('worker claims in PostgreSQL', () => {
       expect.any(AbortSignal),
     );
   });
+
+  it('publishes only committed worker status changes on the run channel', async () => {
+    const [run] = await db
+      .insert(workflowRuns)
+      .values({ workflowId, status: 'queued' })
+      .returning();
+    if (!run) throw new Error('Failed to create test run');
+    const data = { ...job('publish-event'), runId: run.id };
+    const events: RunEvent[] = [];
+    const subscriber = redis.duplicate({ lazyConnect: true });
+    const publisher = createRunEventPublisher(process.env);
+    try {
+      const [step] = await db
+        .insert(stepRuns)
+        .values({ ...data, status: 'queued' })
+        .returning();
+      if (!step) throw new Error('Failed to create test step');
+      await subscriber.connect();
+      subscriber.on('message', (_, message) => events.push(JSON.parse(message) as RunEvent));
+      await subscriber.subscribe(runEventChannel(run.id));
+
+      await expect(
+        withRunEvents(db, publisher.publish, async (tx) => {
+          await transitionRun(tx, run.id, 'queued', 'cancelled');
+          throw new Error('Abort test transaction');
+        }),
+      ).rejects.toThrow('Abort test transaction');
+
+      await processStepJob(
+        data,
+        redis,
+        async () => {
+          await vi.waitFor(() => expect(events).toHaveLength(2));
+          expect(
+            await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, run.id) }),
+          ).toMatchObject({ status: 'running' });
+          return { status: 'success', output: 'private result', logs: [], durationMs: 5 };
+        },
+        dispatcher,
+        1,
+        publisher.publish,
+      );
+
+      const stepEvent = {
+        type: 'step.updated',
+        runId: run.id,
+        stepId: step.id,
+        nodeId: data.nodeId,
+        iteration: 0,
+        attempt: 1,
+      };
+      const runEvent = { type: 'run.updated', runId: run.id };
+      await vi.waitFor(() =>
+        expect(events).toEqual([
+          { ...stepEvent, status: 'running', durationMs: null },
+          { ...runEvent, status: 'running', finishedAt: null },
+          { ...stepEvent, status: 'succeeded', durationMs: expect.any(Number) },
+          { ...runEvent, status: 'succeeded', finishedAt: expect.any(String) },
+        ]),
+      );
+    } finally {
+      subscriber.disconnect();
+      publisher.close();
+      await db.transaction(async (tx) => {
+        await tx.delete(stepRuns).where(eq(stepRuns.runId, run.id));
+        await tx.delete(workflowRuns).where(eq(workflowRuns.id, run.id));
+      });
+    }
+  }, 30000);
 
   it('consumes a task 51 job and acknowledges a duplicate delivery', async () => {
     const row = await seedStep('from-queue');

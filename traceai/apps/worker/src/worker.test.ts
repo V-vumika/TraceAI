@@ -26,6 +26,7 @@ vi.mock('@traceai/db', () => ({
   renewStepLease: vi.fn(),
   timeOutRun: vi.fn(),
   transitionRun: vi.fn(),
+  withRunEvents: (_database: unknown, _publish: unknown, run: (tx: object) => unknown) => run({}),
 }));
 vi.mock('./run-graph', () => ({ loadRunGraph: vi.fn() }));
 vi.mock('./claim', () => ({ claimStep: vi.fn() }));

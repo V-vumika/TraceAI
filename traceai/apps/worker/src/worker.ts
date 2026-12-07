@@ -6,6 +6,8 @@ import {
   renewStepLease,
   timeOutRun,
   transitionRun,
+  withRunEvents,
+  type PublishRunEvents,
 } from '@traceai/db';
 import type { Redis } from 'ioredis';
 import { loadRunGraph } from './run-graph';
@@ -43,11 +45,12 @@ export async function processStepJob(
   onClaimed: ClaimedHandler,
   dispatcher: Dispatcher,
   workspaceConcurrency = defaultWorkspaceStepConcurrency,
+  publish?: PublishRunEvents,
 ): Promise<void | 'deferred'> {
   let permit: WorkspaceSlot | undefined;
   let ready: StepDispatch[] | undefined;
   try {
-    const claimed = await db.transaction(async (tx) => {
+    const claimed = await withRunEvents(db, publish, async (tx) => {
       // Use the same lock order as advance, which may cancel queued steps.
       const run = await lockRun(tx, job.runId);
       if (
@@ -83,7 +86,7 @@ export async function processStepJob(
       }
       return { step, graph, deadlineAt, slot };
     });
-    if (claimed) ready = await executeWithLease(job, redis, onClaimed, claimed);
+    if (claimed) ready = await executeWithLease(job, redis, onClaimed, claimed, publish);
   } catch (error) {
     if (error === workspaceSlotUnavailable) return 'deferred';
     throw error;
@@ -109,11 +112,12 @@ async function executeWithLease(
     deadlineAt: number | null;
     slot: WorkspaceSlot;
   },
+  publish?: PublishRunEvents,
 ) {
   const leaseId = claimed.slot.token;
   const remainingMs = claimed.deadlineAt === null ? null : claimed.deadlineAt - performance.now();
   if (remainingMs !== null && remainingMs <= 0) {
-    await db.transaction((tx) => timeOutRun(tx, job.runId));
+    await withRunEvents(db, publish, (tx) => timeOutRun(tx, job.runId));
     return;
   }
 
@@ -185,12 +189,19 @@ async function executeWithLease(
     }
     if (ownership.signal.aborted) return;
     if (!result) {
-      if (deadline.signal.aborted) await db.transaction((tx) => timeOutRun(tx, job.runId));
+      if (deadline.signal.aborted) {
+        await withRunEvents(db, publish, (tx) => timeOutRun(tx, job.runId));
+      }
       return;
     }
-    return await db.transaction((tx) => advance(tx, job, claimed.graph, result, leaseId), {
-      isolationLevel: 'read committed',
-    });
+    return await withRunEvents(
+      db,
+      publish,
+      (tx) => advance(tx, job, claimed.graph, result, leaseId),
+      {
+        isolationLevel: 'read committed',
+      },
+    );
   } finally {
     finished = true;
     clearTimeout(deadlineTimer);
@@ -206,6 +217,7 @@ export function createStepWorker(
   onClaimed: ClaimedHandler,
   dispatcher: Dispatcher,
   workspaceConcurrency = defaultWorkspaceStepConcurrency,
+  publish?: PublishRunEvents,
 ) {
   return new Worker<StepJob, void>(
     stepQueueName,
@@ -216,6 +228,7 @@ export function createStepWorker(
         onClaimed,
         dispatcher,
         workspaceConcurrency,
+        publish,
       );
       if (outcome !== 'deferred') return;
       await job.moveToDelayed(Date.now() + 1000 + Math.floor(Math.random() * 250), token);

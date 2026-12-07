@@ -1,5 +1,11 @@
 import { and, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { db } from './client';
+import {
+  recordRunUpdate,
+  recordStepUpdates,
+  runEventColumns,
+  stepEventColumns,
+} from './run-events';
 import { stepRuns, workflowRuns } from './schema';
 
 const runTransitions = {
@@ -65,9 +71,10 @@ export async function timeOutRun(tx: RunTransaction, runId: string): Promise<boo
     .update(workflowRuns)
     .set({ status: 'timed_out', finishedAt: sql`clock_timestamp() AT TIME ZONE 'UTC'` })
     .where(and(eq(workflowRuns.id, runId), overdueRun))
-    .returning({ id: workflowRuns.id });
+    .returning(runEventColumns);
   if (!run) return false;
   await cancelRemainingSteps(tx, runId, true);
+  recordRunUpdate(tx, run);
   return true;
 }
 
@@ -78,7 +85,7 @@ export async function cancelRemainingSteps(
 ) {
   const open = ['pending', 'queued', 'retrying', 'waiting'];
   if (includeRunning) open.push('running');
-  await tx
+  const cancelled = await tx
     .update(stepRuns)
     .set({
       status: 'cancelled',
@@ -88,7 +95,9 @@ export async function cancelRemainingSteps(
       leaseId: null,
       leaseExpiresAt: null,
     })
-    .where(and(eq(stepRuns.runId, runId), inArray(stepRuns.status, open)));
+    .where(and(eq(stepRuns.runId, runId), inArray(stepRuns.status, open)))
+    .returning(stepEventColumns);
+  recordStepUpdates(tx, cancelled);
 }
 
 export function ownsStepLease(leaseId: string) {
@@ -136,6 +145,7 @@ export async function transitionRun(
     })
     .where(and(eq(workflowRuns.id, runId), eq(workflowRuns.status, from)))
     .returning();
+  recordRunUpdate(connection, row);
   return row;
 }
 
@@ -205,5 +215,6 @@ export async function transitionStep(
       ),
     )
     .returning();
+  if (row) recordStepUpdates(connection, [row]);
   return row;
 }

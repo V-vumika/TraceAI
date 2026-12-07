@@ -20,3 +20,4 @@ export { client };
 export * from "./schema";
 export * from "./state-machine";
 export * from "./create-run";
+export * from "./run-events";

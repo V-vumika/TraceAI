@@ -1,3 +1,9 @@
+import {
+  recordRunUpdate,
+  recordStepUpdates,
+  runEventColumns,
+  stepEventColumns,
+} from './run-events';
 import { stepRuns, workflowRuns } from './schema';
 import type { RunTransaction } from './state-machine';
 
@@ -26,7 +32,7 @@ export async function insertRun(
       startedAt: triggerOnly ? now : undefined,
       finishedAt: triggerOnly ? now : undefined,
     })
-    .returning({ id: workflowRuns.id });
+    .returning(runEventColumns);
   if (!run) throw new Error('Failed to create workflow run.');
 
   const rows = steps.map(({ nodeId, status }) => {
@@ -39,7 +45,9 @@ export async function insertRun(
     }
     return step;
   });
-  await tx.insert(stepRuns).values(rows);
+  const inserted = await tx.insert(stepRuns).values(rows).returning(stepEventColumns);
+  recordRunUpdate(tx, run);
+  recordStepUpdates(tx, inserted);
   const readySteps = steps
     .filter(({ status }) => status === 'queued')
     .map(({ nodeId }) => ({ runId: run.id, nodeId, iteration: 0, attempt: 1 }));

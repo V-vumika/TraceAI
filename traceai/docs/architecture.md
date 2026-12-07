@@ -435,7 +435,7 @@ A similar `run_metrics_1m` view (from `span_kind = 'run'`) powers run success ra
 | Step job queue | BullMQ queue | `bull:steps:*` |
 | Eval scoring queue | BullMQ queue | `bull:scoring:*` |
 | KB ingestion queue | BullMQ queue | `bull:kb-ingest:*` |
-| Live run events | Pub/Sub channel | `run:{runId}` |
+| Live run events | Best-effort Pub/Sub after PostgreSQL commits | `run:{runId}` |
 | Span buffer | Stream + consumer group `writers` | `spans:stream`, `spans:dlq` |
 | Run cancellation flags | String with one-hour TTL. The API sets it after the PostgreSQL commit. | `cancel:{runId}` |
 | Workspace concurrency semaphore | Sorted set. Each active step uses its lease ID as a token with a 60-second expiry. | `sem:ws:{workspaceId}` |
@@ -707,6 +707,7 @@ Server → { "type": "log",          "runId", "stepId", "level", "message", "ts"
 
 - The gateway authenticates the socket with a JWT and checks workspace access per subscription.
 - Fan-out: each API instance subscribes to Redis `run:{runId}` channels only for runs its clients watch.
+- The API, worker, and scheduler publish committed run and step status events on the run channel. They use a Redis connection separate from the job queue and do not replay events after a Redis outage. PostgreSQL and the REST run endpoint hold the saved state. The current messages carry status metadata and timing. Output previews, costs, and log streaming are planned in the protocol above. [Run event payloads](./workflow.md#b11-live-ui-updates)
 
 ---
 
