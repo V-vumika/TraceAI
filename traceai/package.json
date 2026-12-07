@@ -13,7 +13,8 @@
     "infra:ps": "docker compose ps",
     "db:generate": "pnpm --filter @traceai/db generate",
     "db:migrate": "pnpm --filter @traceai/db migrate",
-    "bench:mock-workflow": "node bench/chaos/mock-workflow.mjs"
+    "bench:mock-workflow": "node bench/chaos/mock-workflow.mjs",
+    "bench:worker-crashes": "pnpm --filter @traceai/api exec tsx ../../bench/chaos/worker-crashes.cjs"
   },
   "devDependencies": {
     "prettier": "^3.9.9",

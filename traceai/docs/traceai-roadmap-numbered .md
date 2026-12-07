@@ -86,7 +86,7 @@
 - [x] **83.** Cron trigger, timezone aware
 - [x] **84.** API keys (hash only, shown once)
 - [x] **85.** 200 runs of a 10-node workflow with mock LLM
-- [ ] **86.** Kill a random worker every 10s
+- [x] **86.** Kill a random worker every 10s
 - [ ] **87.** Check: all runs terminal, no step succeeded twice
 - [ ] **88.** Fix every bug found
 - [ ] **89.** Publish step/run events to Redis run:{runId}

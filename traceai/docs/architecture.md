@@ -870,6 +870,7 @@ The local 200-run baseline uses `pnpm bench:mock-workflow` to exercise the API, 
 - `webhook_spike.js`: 0 → 500 RPS spike on a webhook → API latency, queue growth, drain time.
 
 **Chaos (`bench/chaos`):**
+- `pnpm bench:worker-crashes` reuses the local 200-run workflow. It replaces one randomly selected test worker every ten seconds while the scheduler recovers missed jobs and expired leases. [Local setup](./workflow.md#worker-crash-benchmark)
 - Start 10,000 runs; every 5–15 s kill a random worker container (`docker kill`); restart it.
 - **Invariant checker** (SQL) after completion:
   - every run is terminal

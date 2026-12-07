@@ -586,6 +586,14 @@ The command creates a test workspace, publishes one workflow, and submits 200 ru
 
 The local baseline ran on Windows x64 with Node.js 24.14.0, four logical processors, and one worker processing one job at a time. All 200 runs and 2,000 steps succeeded, all 400 mock replies matched, and all 1,800 worker jobs completed. Submission through result verification took 448.59 seconds.
 
+#### Worker crash benchmark
+
+Set `DATABASE_URL` to a local, migrated test database without workflows and `REDIS_URL` to an empty local Redis database with a nonzero index. Run `pnpm bench:worker-crashes` from the repository root. The runner starts a local API, the scheduler, and three workers for the same 200-run workload.
+
+Every ten seconds, the runner randomly selects one of its workers, terminates it with `SIGKILL`, waits for it to exit, and starts a replacement. The scheduler keeps running to recover interrupted work. The command reports each termination and leaves the test records available for inspection. [Node.js child process signals](https://nodejs.org/api/child_process.html#subprocesskillsignal)
+
+The local Windows run recorded 53 terminations and replacements at ten-second intervals. All 200 runs, 2,000 steps, and 400 mock replies passed. Submission through result verification took 530.55 seconds. A stalled BullMQ job recovered, and the scheduler regained its Redis lease after briefly losing leadership.
+
 ### D4. Release & Environments
 
 | Env | Purpose | Data |
