@@ -871,6 +871,7 @@ The local 200-run baseline uses `pnpm bench:mock-workflow` to exercise the API, 
 
 **Chaos (`bench/chaos`):**
 - `pnpm bench:worker-crashes` reuses the local 200-run workflow. It replaces one randomly selected test worker every ten seconds while the scheduler recovers missed jobs and expired leases. [Local setup](./workflow.md#worker-crash-benchmark)
+- The local checker records successful status writes in `traceai_bench.step_successes`. It checks for terminal runs, repeated success writes grouped by run, node, and iteration, and any differences between the history and the final step rows.
 - Start 10,000 runs; every 5–15 s kill a random worker container (`docker kill`); restart it.
 - **Invariant checker** (SQL) after completion:
   - every run is terminal

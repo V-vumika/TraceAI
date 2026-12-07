@@ -4,6 +4,7 @@ const { randomInt } = require('node:crypto');
 const { createRequire } = require('node:module');
 const { resolve } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
+const { installStepSuccessLog, verifyCrashInvariants } = require('./crash-invariants.cjs');
 
 const root = resolve(__dirname, '../..');
 const workerDirectory = resolve(root, 'apps/worker');
@@ -40,6 +41,15 @@ function launch(name, args, cwd, env = process.env) {
 
 function launchWorker(slot) {
   return launch(`worker ${slot + 1}`, ['--import', 'tsx', 'src/main.ts'], workerDirectory);
+}
+
+async function stopChildProcesses() {
+  await Promise.all(
+    [...children].map(({ child, exited }) => {
+      child.kill('SIGKILL');
+      return exited;
+    }),
+  );
 }
 
 async function runWithCrashes(benchmark, scheduler, workers) {
@@ -101,6 +111,7 @@ async function main() {
     assert.equal(database.occupied, false, 'Use a migrated PostgreSQL database without workflows');
     await redis.connect();
     assert.equal(await redis.dbsize(), 0, 'Use an empty Redis database');
+    await installStepSuccessLog(client);
 
     ({ app } = require('../../apps/api/src/server.ts'));
     app.log.level = 'warn';
@@ -118,21 +129,25 @@ async function main() {
 
     const crashes = await runWithCrashes(benchmark, scheduler, workers);
     assert.ok(crashes > 0, 'The workload finished before the first worker crash');
+    await stopChildProcesses();
+    const invariants = await verifyCrashInvariants(client, {
+      expectedRuns: 200,
+      expectedSteps: 2000,
+    });
+    console.log('Crash invariants passed', JSON.stringify(invariants));
     console.log(`Worker crash benchmark passed with ${crashes} terminations and replacements.`);
   } finally {
-    await Promise.all(
-      [...children].map(({ child, exited }) => {
-        child.kill('SIGKILL');
-        return exited;
-      }),
-    );
+    await stopChildProcesses();
     await app?.close();
     redis.disconnect();
     await client.end();
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+process.exitCode = 1;
+main().then(
+  () => {
+    process.exitCode = 0;
+  },
+  (error) => console.error(error),
+);

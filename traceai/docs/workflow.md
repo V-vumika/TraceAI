@@ -592,7 +592,11 @@ Set `DATABASE_URL` to a local, migrated test database without workflows and `RED
 
 Every ten seconds, the runner randomly selects one of its workers, terminates it with `SIGKILL`, waits for it to exit, and starts a replacement. The scheduler keeps running to recover interrupted work. The command reports each termination and leaves the test records available for inspection. [Node.js child process signals](https://nodejs.org/api/child_process.html#subprocesskillsignal)
 
-The local Windows run recorded 53 terminations and replacements at ten-second intervals. All 200 runs, 2,000 steps, and 400 mock replies passed. Submission through result verification took 530.55 seconds. A stalled BullMQ job recovered, and the scheduler regained its Redis lease after briefly losing leadership.
+Before the workload starts, a trigger in the test database records each successful step status write by run ID, node ID, and iteration. The history is written in the same transaction as the step. After stopping the benchmark processes, the checker requires all 200 runs to be terminal and all 2,000 successful steps to have one matching history entry each. [PostgreSQL trigger behavior](https://www.postgresql.org/docs/current/trigger-definition.html)
+
+The task 86 run on Windows recorded 53 terminations and replacements at ten-second intervals. All 200 runs, 2,000 steps, and 400 mock replies passed. Submission through result verification took 530.55 seconds. A stalled BullMQ job recovered, and the scheduler regained its Redis lease after briefly losing leadership.
+
+The task 87 run reached 61 worker replacements before the workload timed out. The scheduler and workers resumed the same batch with crash injection stopped. The checker found 200 terminal runs and 2,000 committed success writes with zero duplicates. All runs succeeded, and the database confirmed 400 expected mock replies and 200 final outputs.
 
 ### D4. Release & Environments
 
