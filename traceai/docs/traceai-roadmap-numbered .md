@@ -88,7 +88,7 @@
 - [x] **85.** 200 runs of a 10-node workflow with mock LLM
 - [x] **86.** Kill a random worker every 10s
 - [x] **87.** Check: all runs terminal, no step succeeded twice
-- [ ] **88.** Fix every bug found
+- [x] **88.** Fix every bug found
 - [ ] **89.** Publish step/run events to Redis run:{runId}
 - [ ] **90.** WebSocket gateway with JWT + workspace check
 - [ ] **91.** Reconnect: load REST state first, then apply events

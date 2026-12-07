@@ -508,7 +508,7 @@ export type NodeResult<T> =
 ### 7.3 Concurrency & Correctness
 
 - **Per-run serialization:** Worker claims and `advance()` take `SELECT ... FOR UPDATE` on the run row before updating step rows. This prevents duplicate scheduling and prevents a claim from racing with run closure.
-- **Per-workspace concurrency:** All workers use the same `WORKSPACE_STEP_CONCURRENCY` value (default 20). An atomic Redis script removes expired tokens and admits a step only if its workspace has capacity. A full workspace rolls back the step claim and delays the same BullMQ job. Workers renew the permit with the step lease and release it after execution. [Redis EVAL](https://redis.io/docs/latest/commands/eval/)
+- **Per-workspace concurrency:** All workers use the same `WORKSPACE_STEP_CONCURRENCY` value (default 20). An atomic Redis script removes expired tokens and admits a step only if its workspace has capacity. If Redis cannot confirm a permit or the workspace is full, the worker rolls back the claim and delays the same BullMQ job. Workers renew the permit with the step lease and release it after execution. [Redis EVAL](https://redis.io/docs/latest/commands/eval/)
 - **Claiming:** a status- and attempt-guarded update sets the row to `running`, gives it a fresh `lease_id`, and sets `lease_expires_at` 60 seconds ahead using the PostgreSQL clock.
 - **Leases:** workers extend matching unexpired leases every 20 seconds. The same ownership check protects input and completion writes. The reconciler clears expired leases before re-enqueuing the same attempt.
 - **Job IDs:** `runId:nodeId:iteration:attempt` — BullMQ deduplicates identical job IDs, so a double-enqueue is harmless.

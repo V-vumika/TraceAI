@@ -339,7 +339,7 @@ The planned tracing records each attempt in its own span with the `attempt` attr
 
 Each successful claim writes a unique `lease_id` and sets `lease_expires_at` to 60 seconds from the PostgreSQL clock. The worker renews the same lease every 20 seconds while the attempt is active. Input and completion writes require the matching unexpired lease. A retry or terminal transition clears it. If a renewal fails or the worker loses ownership, it aborts the executor and discards its result.
 
-**Workspace capacity.** Set `WORKSPACE_STEP_CONCURRENCY` to the same positive integer on all workers. The default is 20 active steps per workspace across all its runs and workflows. If the workspace is full, the worker rolls back the claim and delays the same BullMQ job for about one second. The step keeps its attempt number and saved retry or resume time. The worker renews a permit every 20 seconds and releases it when the claim ends. A crashed worker's permit expires after 60 seconds. If Redis cannot confirm capacity, the worker leaves the step unstarted for normal recovery. [BullMQ delayed-job pattern](https://docs.bullmq.io/patterns/process-step-jobs)
+**Workspace capacity.** Set `WORKSPACE_STEP_CONCURRENCY` to the same positive integer on all workers. The default is 20 active steps per workspace across all its runs and workflows. If the workspace is full or Redis cannot confirm the permit, the worker rolls back the claim and delays the same BullMQ job for about one second. The step keeps its attempt number and saved retry or resume time. If Redis loses a reply, the worker tries to release the token in case Redis reserved it. The worker renews a permit every 20 seconds and releases it when the claim ends. A crashed worker's permit expires after 60 seconds. [BullMQ delayed-job pattern](https://docs.bullmq.io/patterns/process-step-jobs)
 
 Three layers:
 
@@ -592,11 +592,15 @@ Set `DATABASE_URL` to a local, migrated test database without workflows and `RED
 
 Every ten seconds, the runner randomly selects one of its workers, terminates it with `SIGKILL`, waits for it to exit, and starts a replacement. The scheduler keeps running to recover interrupted work. The command reports each termination and leaves the test records available for inspection. [Node.js child process signals](https://nodejs.org/api/child_process.html#subprocesskillsignal)
 
+The crash workload waits ten seconds between status sweeps to reduce load on the API and database. It has a thirteen-minute deadline that includes submitting and checking all 200 runs.
+
 Before the workload starts, a trigger in the test database records each successful step status write by run ID, node ID, and iteration. The history is written in the same transaction as the step. After stopping the benchmark processes, the checker requires all 200 runs to be terminal and all 2,000 successful steps to have one matching history entry each. [PostgreSQL trigger behavior](https://www.postgresql.org/docs/current/trigger-definition.html)
 
 The task 86 run on Windows recorded 53 terminations and replacements at ten-second intervals. All 200 runs, 2,000 steps, and 400 mock replies passed. Submission through result verification took 530.55 seconds. A stalled BullMQ job recovered, and the scheduler regained its Redis lease after briefly losing leadership.
 
 The task 87 run reached 61 worker replacements before the workload timed out. The scheduler and workers resumed the same batch with crash injection stopped. The checker found 200 terminal runs and 2,000 committed success writes with zero duplicates. All runs succeeded, and the database confirmed 400 expected mock replies and 200 final outputs.
+
+After the task 88 fixes, the command passed in one invocation. It verified 200 successful runs, 2,000 success writes, zero duplicates, and 400 mock replies after 43 worker replacements. Submission through result verification took 431.06 seconds. The scheduler regained its Redis lease and the stalled job recovered during the benchmark.
 
 ### D4. Release & Environments
 

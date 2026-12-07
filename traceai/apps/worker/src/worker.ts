@@ -35,7 +35,7 @@ type ClaimedHandler = (
 ) => void | StepCompletion | Promise<void | StepCompletion>;
 
 type Dispatcher = Pick<StepDispatcher, 'enqueue'>;
-const workspaceAtCapacity = new Error('Workspace is at capacity');
+const workspaceSlotUnavailable = new Error('Workspace slot is unavailable');
 
 export async function processStepJob(
   job: StepJob,
@@ -67,8 +67,8 @@ export async function processStepJob(
         step.leaseId,
         workspaceConcurrency,
       );
-      // Roll back the claim so capacity deferral preserves the attempt and its timing.
-      if (!slot) throw workspaceAtCapacity;
+      // Roll back the claim so deferral preserves the attempt and its timing.
+      if (!slot) throw workspaceSlotUnavailable;
       permit = slot;
       const graph = await loadRunGraph(redis, step.runId, tx);
       const remainingMs =
@@ -85,7 +85,7 @@ export async function processStepJob(
     });
     if (claimed) ready = await executeWithLease(job, redis, onClaimed, claimed);
   } catch (error) {
-    if (error === workspaceAtCapacity) return 'deferred';
+    if (error === workspaceSlotUnavailable) return 'deferred';
     throw error;
   } finally {
     if (permit) {

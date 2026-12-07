@@ -122,10 +122,12 @@ async function main() {
       resolve(root, 'apps/scheduler'),
     );
     const workers = Array.from({ length: workerCount }, (_, slot) => launchWorker(slot));
-    const benchmark = launch('benchmark', [resolve(__dirname, 'mock-workflow.mjs')], root, {
-      ...process.env,
-      TRACEAI_BENCH_API_URL: baseUrl,
-    });
+    const benchmark = launch(
+      'benchmark',
+      [resolve(__dirname, 'mock-workflow.mjs'), '--worker-crashes'],
+      root,
+      { ...process.env, TRACEAI_BENCH_API_URL: baseUrl },
+    );
 
     const crashes = await runWithCrashes(benchmark, scheduler, workers);
     assert.ok(crashes > 0, 'The workload finished before the first worker crash');

@@ -5,7 +5,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 const baseUrl = process.env.TRACEAI_BENCH_API_URL ?? 'http://127.0.0.1:4000';
 const runCount = 200;
 const requestConcurrency = 10;
-const deadlineMs = 10 * 60_000;
+const withWorkerCrashes = process.argv.includes('--worker-crashes');
+const deadlineMs = (withWorkerCrashes ? 13 : 10) * 60_000;
+const pollIntervalMs = withWorkerCrashes ? 10_000 : 1_000;
 const models = [
   { id: 'classify', prompt: 'Classify' },
   { id: 'summarize', prompt: 'Summarize' },
@@ -153,7 +155,7 @@ async function main() {
     });
     if (pending.size !== countBefore)
       console.log(`Succeeded ${runCount - pending.size}/${runCount}.`);
-    if (pending.size) await delay(1_000);
+    if (pending.size) await delay(pollIntervalMs);
   }
   console.log(
     JSON.stringify(

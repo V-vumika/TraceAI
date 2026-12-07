@@ -184,6 +184,35 @@ describe('worker claims in PostgreSQL', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it('defers the same attempt when Redis loses the workspace permit reply', async () => {
+    const row = await seedStep('lost-permit-reply');
+    const data = job(row.nodeId);
+    const handler = vi.fn();
+    const evalSpy = vi
+      .spyOn(redis, 'eval')
+      .mockImplementationOnce(async (_, _count, key, token) => {
+        await redis.zadd(String(key), Date.now() + 60_000, String(token));
+        throw new Error('Command timed out');
+      });
+    try {
+      const defer = await processStepJob(data, redis, handler, dispatcher);
+      expect(defer).toBe('deferred');
+      expect(handler).not.toHaveBeenCalled();
+      expect(await db.query.stepRuns.findFirst({ where: eq(stepRuns.id, row.id) })).toEqual(row);
+      expect(await redis.zcard('sem:ws:' + workspaceId)).toBe(0);
+
+      await processStepJob(data, redis, handler, dispatcher);
+      expect(handler).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: row.id, attempt: 1, status: 'running' }),
+        data,
+        undefined,
+        expect.any(AbortSignal),
+      );
+    } finally {
+      evalSpy.mockRestore();
+    }
+  }, 30000);
+
   it('lets exactly one concurrent claimant enter processing', async () => {
     const row = await seedStep('contended');
     const handler = vi.fn();

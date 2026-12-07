@@ -48,9 +48,15 @@ export async function tryAcquireWorkspaceSlot(
     .where(eq(workflowRuns.id, runId));
   if (!run) throw new Error('Could not find the workspace for the claimed step.');
 
-  const key = 'sem:ws:' + run.workspaceId;
-  if ((await redis.eval(acquire, 1, key, token, limit, leaseMs)) !== 1) return undefined;
-  return { key, token };
+  const slot = { key: 'sem:ws:' + run.workspaceId, token };
+  try {
+    if ((await redis.eval(acquire, 1, slot.key, token, limit, leaseMs)) === 1) return slot;
+  } catch (error) {
+    // A lost reply may still have reserved this exact token.
+    void releaseWorkspaceSlot(redis, slot).catch(() => undefined);
+    console.warn('Workspace permit unavailable; step will be deferred', { runId, error });
+  }
+  return undefined;
 }
 
 export async function renewWorkspaceSlot(redis: Redis, { key, token }: WorkspaceSlot) {

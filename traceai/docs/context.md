@@ -241,6 +241,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | Ten-node mock workflow baseline | Done (task 85). All 200 runs succeeded, with 2,000 successful steps and 400 verified mock replies. See the [baseline command and result](./workflow.md#ten-node-mock-workflow-baseline). |
 | **4** | Worker crash benchmark | Done (task 86). The 200-run batch succeeded with 53 worker terminations and replacements at ten-second intervals. See the [crash benchmark](./workflow.md#worker-crash-benchmark). |
 | **4** | Crash benchmark invariant check | Done (task 87). After 61 worker replacements and recovery, all 200 runs finished and all 2,000 successful steps had exactly one committed success write. See the [crash benchmark result](./workflow.md#worker-crash-benchmark). |
+| **4** | Crash benchmark fixes | Done (task 88). Workers defer the same attempt if Redis cannot confirm a workspace permit. The benchmark polls less often and passed in one invocation with 43 worker replacements. See the [crash benchmark result](./workflow.md#worker-crash-benchmark). |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -415,7 +416,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Fix the bugs found in reliability testing** (task 88). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Publish step and run events to Redis** (task 89). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
