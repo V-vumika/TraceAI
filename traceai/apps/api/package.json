@@ -13,6 +13,7 @@
         "@fastify/cookie": "^11.1.3",
         "@fastify/cors": "^11.3.1",
         "@fastify/jwt": "^10.2.4",
+        "@fastify/websocket": "^11.3.8",
         "@traceai/crypto": "workspace:*",
         "@traceai/db": "workspace:*",
         "@traceai/engine": "workspace:*",
@@ -21,6 +22,7 @@
         "dotenv": "^18.0.9",
         "drizzle-orm": "0.44.7",
         "fastify": "^5.0.0",
+        "ioredis": "5.11.1",
         "jsonwebtoken": "^9.0.3",
         "zod": "^4.0.0"
     },
@@ -28,6 +30,7 @@
         "@eslint/js": "^10.0.1",
         "@types/jsonwebtoken": "^9.0.10",
         "@types/node": "^22.0.0",
+        "@types/ws": "^8.18.2",
         "cross-env": "^10.1.0",
         "eslint": "^10.14.0",
         "tsx": "^4.0.0",

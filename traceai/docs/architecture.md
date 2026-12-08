@@ -697,17 +697,23 @@ GET    /api/v1/knowledge-bases/:id/documents
 
 ### 9.2 WebSocket Protocol
 
+The API serves `GET /api/v1/runs/live` as a WebSocket upgrade. Browser clients offer the protocols `traceai.run-events.v1` and `bearer.<access JWT>`. The gateway selects `traceai.run-events.v1`. Clients that can set request headers can send `Authorization: Bearer <access JWT>`. If an `Origin` header is present, it must match `WEB_ORIGIN`, which defaults to `http://localhost:3000` and also configures REST CORS.
+
 ```
 Client → { "type": "subscribe",   "runId": "..." }
 Client → { "type": "unsubscribe", "runId": "..." }
-Server → { "type": "step.updated", "runId", "stepId", "nodeId", "iteration", "status", "attempt", "durationMs", "outputPreview" }
-Server → { "type": "run.updated",  "runId", "status", "finishedAt", "totalCostUsd" }
-Server → { "type": "log",          "runId", "stepId", "level", "message", "ts" }
+Server → { "type": "subscribed",   "runId": "..." }
+Server → { "type": "unsubscribed", "runId": "..." }
+Server → { "type": "error", "code": "run_not_found", "runId": "..." }
+Server → { "type": "step.updated", "runId", "stepId", "nodeId", "iteration", "status", "attempt", "durationMs" }
+Server → { "type": "run.updated",  "runId", "status", "finishedAt" }
 ```
 
-- The gateway authenticates the socket with a JWT and checks workspace access per subscription.
-- Fan-out: each API instance subscribes to Redis `run:{runId}` channels only for runs its clients watch.
-- The API, worker, and scheduler publish committed run and step status events on the run channel. They use a Redis connection separate from the job queue and do not replay events after a Redis outage. PostgreSQL and the REST run endpoint hold the saved state. The current messages carry status metadata and timing. Output previews, costs, and log streaming are planned in the protocol above. [Run event payloads](./workflow.md#b11-live-ui-updates)
+- The handshake returns HTTP 401 for invalid credentials and HTTP 403 for a disallowed origin. The socket closes when its JWT expires.
+- A subscription requires the same owner or member access as the REST run endpoint. A missing run and a run outside the client's workspace both return `run_not_found`.
+- Send one command at a time and wait for its acknowledgement or error before sending the next. The gateway reports `request_pending` for an overlapping command, `invalid_message` for an invalid command, `subscription_limit` after 32 watched runs, and `subscription_unavailable` when it cannot establish a subscription.
+- Each API instance shares one Redis subscription per watched run and releases it when the last watcher leaves. If the Redis subscription connection drops, the gateway closes affected sockets. PostgreSQL and the REST run endpoint hold the saved state. [Run event payloads](./workflow.md#b11-live-ui-updates)
+- Output previews, cost totals, and per-step log streaming are planned extensions.
 
 ---
 

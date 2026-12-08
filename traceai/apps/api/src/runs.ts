@@ -23,23 +23,33 @@ export type RunOptions = {
 
 export type RunAccess = { userId: string } | { workspaceId: string };
 
-export async function readRun(runId: string, access: RunAccess) {
-  const workspaceScope =
-    "workspaceId" in access
-      ? eq(workflows.workspaceId, access.workspaceId)
-      : inArray(
-          workflows.workspaceId,
-          db
-            .select({ workspaceId: memberships.workspaceId })
-            .from(memberships)
-            .where(
-              and(
-                eq(memberships.userId, access.userId),
-                inArray(memberships.role, ["owner", "member"]),
-              ),
-            ),
-        );
+function runWorkspaceScope(access: RunAccess) {
+  if ("workspaceId" in access) return eq(workflows.workspaceId, access.workspaceId);
+  return inArray(
+    workflows.workspaceId,
+    db
+      .select({ workspaceId: memberships.workspaceId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.userId, access.userId),
+          inArray(memberships.role, ["owner", "member"]),
+        ),
+      ),
+  );
+}
 
+export async function canReadRun(runId: string, access: RunAccess): Promise<boolean> {
+  const [run] = await db
+    .select({ id: workflowRuns.id })
+    .from(workflowRuns)
+    .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+    .where(and(eq(workflowRuns.id, runId), runWorkspaceScope(access)))
+    .limit(1);
+  return Boolean(run);
+}
+
+export async function readRun(runId: string, access: RunAccess) {
   return db.transaction(
     async (tx) => {
       const [run] = await tx
@@ -55,7 +65,7 @@ export async function readRun(runId: string, access: RunAccess) {
         })
         .from(workflowRuns)
         .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
-        .where(and(eq(workflowRuns.id, runId), workspaceScope));
+        .where(and(eq(workflowRuns.id, runId), runWorkspaceScope(access)));
       if (!run) return;
 
       const steps = await tx

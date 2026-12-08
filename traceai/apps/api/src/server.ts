@@ -6,6 +6,8 @@ import { config } from "dotenv";
 import path from "node:path";
 import fastifyJwt from "@fastify/jwt";
 import fastifyCookie from "@fastify/cookie";
+import websocket from "@fastify/websocket";
+import { runGateway, runGatewayWebsocketOptions } from "./run-gateway";
 import {
   db,
   users,
@@ -62,6 +64,9 @@ config({ path: path.resolve(process.cwd(), "../../.env") });
 const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   HOST: z.string().default("127.0.0.1"),
+  WEB_ORIGIN: z.url({ protocol: /^https?$/ })
+    .default("http://localhost:3000")
+    .transform((url) => new URL(url).origin),
   DATABASE_URL: z.string().min(1),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
@@ -179,7 +184,7 @@ app.addHook("onClose", async () => {
 app.register(fastifyCookie);
 
 app.register(fastifyCors, {
-  origin: "http://localhost:3000",
+  origin: env.WEB_ORIGIN,
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
 });
@@ -187,6 +192,8 @@ app.register(fastifyCors, {
 app.register(fastifyJwt, {
   secret: env.JWT_ACCESS_SECRET,
 });
+app.register(websocket, runGatewayWebsocketOptions);
+app.register(runGateway, { origin: env.WEB_ORIGIN });
 
 app.decorate(
   "authenticate",

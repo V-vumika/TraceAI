@@ -90,7 +90,7 @@
 - [x] **87.** Check: all runs terminal, no step succeeded twice
 - [x] **88.** Fix every bug found
 - [x] **89.** Publish step/run events to Redis run:{runId}
-- [ ] **90.** WebSocket gateway with JWT + workspace check
+- [x] **90.** WebSocket gateway with JWT + workspace check
 - [ ] **91.** Reconnect: load REST state first, then apply events
 - [ ] **92.** Live node states on canvas
 - [ ] **93.** Node inspector: input, output, logs, error
