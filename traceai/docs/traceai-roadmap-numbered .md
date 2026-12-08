@@ -93,7 +93,7 @@
 - [x] **90.** WebSocket gateway with JWT + workspace check
 - [x] **91.** Reconnect: load REST state first, then apply events
 - [x] **92.** Live node states on canvas
-- [ ] **93.** Node inspector: input, output, logs, error
+- [x] **93.** Node inspector: input, output, logs, error
 - [ ] **94.** Test run button with sample input
 - [ ] **95.** Strict validation + compile + immutable version
 - [ ] **96.** Version history list + restore as draft

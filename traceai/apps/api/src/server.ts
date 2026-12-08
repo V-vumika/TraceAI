@@ -28,6 +28,7 @@ import {
   cancelRun,
   persistRun,
   readRun,
+  readRunStep,
   updatePublishedSchedule,
   type RunAccess,
   type RunOptions,
@@ -543,6 +544,24 @@ app.get<{ Params: { runId: string } }>("/api/v1/runs/:runId", async (request, re
   if (!result) return sendProblem(reply, 404, "Run not found.", request.url);
   return reply.header("Cache-Control", "no-store").send(result);
 });
+
+app.get<{ Params: { runId: string; stepId: string } }>(
+  "/api/v1/runs/:runId/steps/:stepId",
+  async (request, reply) => {
+    try {
+      await request.jwtVerify();
+    } catch {
+      return sendProblem(reply, 401, "Unauthorized.", request.url);
+    }
+    const { runId, stepId } = request.params;
+    if (!uuidSchema.safeParse(runId).success || !uuidSchema.safeParse(stepId).success) {
+      return sendProblem(reply, 400, "Valid run and step IDs are required.", request.url);
+    }
+    const step = await readRunStep(runId, stepId, request.user.sub);
+    if (!step) return sendProblem(reply, 404, "Step not found.", request.url);
+    return reply.header("Cache-Control", "no-store").send({ step });
+  },
+);
 
 app.post<{ Params: { workflowId: string } }>(
   "/api/v1/workflows/:workflowId/publish",

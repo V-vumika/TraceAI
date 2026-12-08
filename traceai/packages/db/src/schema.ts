@@ -162,6 +162,7 @@ export const scheduleTriggers = pgTable(
   input: jsonb("input"),
   output: jsonb("output"),
   error: jsonb("error"),
+  logs: jsonb("logs").$type<string[]>(),
   startedAt: timestamp("started_at"),
   finishedAt: timestamp("finished_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),

@@ -10,6 +10,20 @@ export type RunGraph = {
   edges: { id: string; source: string; target: string; sourceHandle?: string | null }[];
 };
 
+export type RunStep = {
+  id: string;
+  nodeId: string;
+  iteration: number;
+  status: string;
+  attempt: number;
+};
+export type RunStepDetails = RunStep & {
+  input: unknown;
+  output: unknown;
+  logs: string[] | null;
+  error: unknown;
+};
+
 export type RunSnapshot = {
   run: {
     id: string;
@@ -17,18 +31,23 @@ export type RunSnapshot = {
     status: string;
     finishedAt: string | null;
   };
-  steps: { id: string; nodeId: string; iteration: number; status: string; attempt: number }[];
+  steps: RunStep[];
   graph?: RunGraph;
 };
 
 export type RunConnection = 'connecting' | 'live' | 'reconnecting';
 
-export function buildRunCanvasNodes(nodes: RunGraph['nodes'], steps: RunSnapshot['steps']) {
-  const latest = new Map<string, RunSnapshot['steps'][number]>();
+export function latestRunSteps(steps: RunStep[]) {
+  const latest = new Map<string, RunStep>();
   for (const step of steps) {
     const previous = latest.get(step.nodeId);
     if (!previous || step.iteration > previous.iteration) latest.set(step.nodeId, step);
   }
+  return latest;
+}
+
+export function buildRunCanvasNodes(nodes: RunGraph['nodes'], steps: RunStep[]) {
+  const latest = latestRunSteps(steps);
   return nodes.map((node) => ({
     ...node,
     type: 'workflow' as const,
@@ -44,6 +63,14 @@ type RunObserver = {
 
 export function fetchRun(runId: string, signal: AbortSignal): Promise<RunSnapshot> {
   return apiFetch(`/api/v1/runs/${encodeURIComponent(runId)}`, { cache: 'no-store', signal });
+}
+
+export async function fetchRunStep(runId: string, stepId: string, signal: AbortSignal) {
+  const { step } = await apiFetch<{ step: RunStepDetails }>(
+    `/api/v1/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}`,
+    { cache: 'no-store', signal },
+  );
+  return step;
 }
 
 const messageSchema = z.object({

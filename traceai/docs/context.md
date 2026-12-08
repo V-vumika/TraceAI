@@ -246,6 +246,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **5** | Authenticated WebSocket gateway | Done (task 90). The API checks the access JWT and workspace membership before forwarding run events. It shares one Redis subscription for each watched run. See the [WebSocket protocol](./architecture.md#92-websocket-protocol). |
 | **5** | Reconnect run status | Done (task 91). `/runs/<runId>` loads saved state before connecting and refreshes after subscribing. The client recovered a final status after a controlled disconnect in a local HTTP and WebSocket test. See the [live run flow](./workflow.md#b11-live-ui-updates). |
 | **5** | Live node states on the canvas | Done (task 92). The run page draws the published version with a live badge for each node. A local gateway test verified `queued`, `running`, and `succeeded` badge data. See the [live run flow](./workflow.md#b11-live-ui-updates). |
+| **5** | Node inspector | Done (task 93). The run page shows the selected step's saved input, output, log lines, and error. A local smoke check verified that real JavaScript success and failure outcomes reach the inspector API. See the [live run flow](./workflow.md#b11-live-ui-updates). |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -272,6 +273,7 @@ Finish the core path first: **build, run, trace, replay, eval, gated publish**. 
 | `POST /hooks/:webhookToken` | Start a run from the latest published version using the JSON request body. Returns `202 { runId }`. |
 | `POST /api/v1/workflows/:workflowId/runs` | Create a run and its steps from a workflow version, then dispatch ready steps after commit |
 | `GET /api/v1/runs/:runId` | Read run status and step results with a user token or workspace API key |
+| `GET /api/v1/runs/:runId/steps/:stepId` | Read one step's saved input, output, logs, and error with a user access token and run workspace membership |
 | `GET` and `POST /api/v1/workspaces/:workspaceId/api-keys` | List metadata or create a key. Creation returns the secret once. |
 | `DELETE /api/v1/api-keys/:keyId` | Revoke a workspace API key |
 
@@ -309,7 +311,7 @@ Each step has a stable `ExecContext.idempotencyKey`. The HTTP node uses it by de
 Workers use Redis to share workspace capacity. The default is 20 active steps per workspace, set by `WORKSPACE_STEP_CONCURRENCY`. Full workspaces defer steps without using a retry attempt.
 
 ### Packages
-- **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `credentials`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`, `webhook_triggers`, and `schedule_triggers`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Migration `0009_run_recovery` adds `queued_at`, `resume_at`, and `max_duration_ms`. Migration `0010_credentials` adds the credential metadata and envelope table. Migration `0011_webhook_triggers` stores webhook token hashes and rate-limit counters. Migration `0012_schedule_triggers` stores each active schedule's version and next fire time. Seed the demo with `pnpm --filter @traceai/db seed`.
+- **`@traceai/db`:** tables `users`, `workspaces`, `memberships`, `credentials`, `workflows` (with `draft_graph`), `workflow_versions`, `workflow_runs`, `step_runs`, `webhook_triggers`, and `schedule_triggers`. Run `pnpm db:migrate` to apply pending migrations. Migration `0007_step_retry` adds `attempt` and `retry_at`. Migration `0008_step_lease` adds `lease_id` and `lease_expires_at`. Migration `0009_run_recovery` adds `queued_at`, `resume_at`, and `max_duration_ms`. Migration `0010_credentials` adds the credential metadata and envelope table. Migration `0011_webhook_triggers` stores webhook token hashes and rate-limit counters. Migration `0012_schedule_triggers` stores each active schedule's version and next fire time. Migration `0014_step_logs` adds nullable `step_runs.logs` for the node inspector. Seed the demo with `pnpm --filter @traceai/db seed`.
 - **Run and step transitions:** `transitionRun` and `transitionStep` update a row only if its current status matches the expected status. A successful update returns the row with its new status and timestamps. Stale updates return `undefined`. Invalid transition pairs throw before writing.
 - **`@traceai/nodes`** (source-only, web uses `transpilePackages`): Shared graph validation and schemas for Manual, Webhook, and Schedule triggers plus LLM, Condition, Merge, Delay, HTTP, and JavaScript. Uses `cron-parser` to validate cron expressions and calculate their next fire time.
 - **`@traceai/engine`:** `NodeResult`, `ExecContext`, `StepError` types and `createStepError` / `describeStepError` helpers.
@@ -420,7 +422,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add the node inspector for input, output, logs, and errors** (task 93). The demo path still needs tracing, replay, evals, and gated publish.
+2. **Add the test run button with sample input** (task 94). The demo path still needs tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

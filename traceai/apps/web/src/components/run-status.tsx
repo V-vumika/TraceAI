@@ -2,10 +2,12 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApiError } from '@/lib/api';
-import { fetchRun, watchRun, type RunConnection } from '@/lib/run-stream';
+import { fetchRun, latestRunSteps, watchRun, type RunConnection } from '@/lib/run-stream';
 import { RunCanvas } from '@/components/run-canvas';
+import { RunNodeInspector } from '@/components/run-node-inspector';
+import { cn } from '@/lib/utils';
 
 const connectionLabel = {
   connecting: 'Connecting…',
@@ -18,11 +20,22 @@ export function RunStatus({ runId }: { runId: string }) {
   const [connection, setConnection] = useState<RunConnection>('connecting');
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<ApiError>();
+  const [inspected, setInspected] = useState<{ nodeId: string; stepId?: string } | null>(null);
+  const inspectorTrigger = useRef<HTMLButtonElement>(null);
   const { data } = useQuery({
     queryKey: ['run', runId],
     queryFn: ({ signal }) => fetchRun(runId, signal),
     enabled: false,
   });
+  const latestSteps = useMemo(() => latestRunSteps(data?.steps ?? []), [data?.steps]);
+  const inspect = useCallback((nodeId: string, trigger: HTMLButtonElement, stepId?: string) => {
+    inspectorTrigger.current = trigger;
+    setInspected({ nodeId, stepId });
+  }, []);
+  const inspectedNode = data?.graph?.nodes.find((node) => node.id === inspected?.nodeId);
+  const inspectedStep = inspected?.stepId
+    ? data?.steps.find((step) => step.id === inspected.stepId)
+    : inspected && latestSteps.get(inspected.nodeId);
 
   useEffect(
     () =>
@@ -59,25 +72,51 @@ export function RunStatus({ runId }: { runId: string }) {
             {connectionLabel[connection]}
           </p>
           {loaded && data && (
-            <section aria-label="Run status" className="overflow-hidden rounded-lg border">
-              <h2 className="border-b px-4 py-3 font-medium capitalize">
-                {data.run.status.replaceAll('_', ' ')}
-              </h2>
-              {data.graph?.nodes.length ? (
-                <RunCanvas graph={data.graph} steps={data.steps} />
-              ) : (
-                <ul className="divide-y">
-                  {data.steps.map((step) => (
-                    <li key={step.id} className="flex justify-between gap-4 px-4 py-3 text-sm">
-                      <span className="break-all">{step.nodeId}</span>
-                      <span className="capitalize text-muted-foreground">
-                        {step.status.replaceAll('_', ' ')}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+            <div className={cn('grid gap-4', inspected && 'lg:grid-cols-[minmax(0,1fr)_22rem]')}>
+              <section aria-label="Run status" className="overflow-hidden rounded-lg border">
+                <h2 className="border-b px-4 py-3 font-medium capitalize">
+                  {data.run.status.replaceAll('_', ' ')}
+                </h2>
+                {data.graph?.nodes.length ? (
+                  <RunCanvas
+                    graph={data.graph}
+                    steps={data.steps}
+                    inspectedNodeId={inspected?.nodeId ?? null}
+                    onInspect={inspect}
+                  />
+                ) : (
+                  <ul className="divide-y">
+                    {data.steps.map((step) => (
+                      <li key={step.id}>
+                        <button
+                          type="button"
+                          aria-expanded={inspected?.stepId === step.id}
+                          onClick={(event) => inspect(step.nodeId, event.currentTarget, step.id)}
+                          className="flex w-full cursor-pointer justify-between gap-4 px-4 py-3 text-left text-sm hover:bg-muted"
+                        >
+                          <span className="break-all">{step.nodeId}</span>
+                          <span className="capitalize text-muted-foreground">
+                            {step.status.replaceAll('_', ' ')}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+              {inspected && (
+                <RunNodeInspector
+                  key={inspected.stepId ?? inspected.nodeId}
+                  runId={runId}
+                  label={inspectedNode?.data.label || inspected.nodeId}
+                  step={inspectedStep ?? undefined}
+                  onClose={() => {
+                    setInspected(null);
+                    inspectorTrigger.current?.focus();
+                  }}
+                />
               )}
-            </section>
+            </div>
           )}
         </>
       )}

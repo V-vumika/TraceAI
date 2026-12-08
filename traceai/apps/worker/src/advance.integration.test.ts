@@ -282,14 +282,23 @@ it.each(['succeeded', 'failed'] as const)(
     const execute = vi.fn(
       async (...[step, data, graph, signal]: Parameters<typeof executeClaimedStep>) => {
         if (data.attempt === 2) {
+          expect(step.logs).toBeNull();
           // A completion from the previous attempt must not overwrite a newer running attempt.
           expect(
             await db.transaction((tx) =>
-              advance(tx, first, graph, success, step.leaseId ?? undefined),
+              advance(
+                tx,
+                first,
+                graph,
+                { ...success, logs: ['Stale attempt'] },
+                step.leaseId ?? undefined,
+              ),
             ),
           ).toEqual([]);
+          expect((await readSteps(runId)).find(({ nodeId }) => nodeId === 'chat')?.logs).toBeNull();
         }
-        return executeClaimedStep(step, data, graph, signal, 'example-key');
+        const result = await executeClaimedStep(step, data, graph, signal, 'example-key');
+        return result && { ...result, logs: [`Attempt ${data.attempt}`] };
       },
     );
     const worker = createStepWorker({ ...options, autorun: false }, redis, execute, dispatcher);
@@ -305,6 +314,7 @@ it.each(['succeeded', 'failed'] as const)(
         finishedAt: null,
         leaseId: null,
         leaseExpiresAt: null,
+        logs: ['Attempt 1'],
         error: { code: 'provider-error', retryable: true, details: { status: 429 } },
       });
       expect(step?.retryAt?.getTime()).toBeGreaterThanOrEqual(started + 5000);
@@ -338,6 +348,7 @@ it.each(['succeeded', 'failed'] as const)(
         status: expectedStatus,
         attempt: 2,
         retryAt: null,
+        logs: ['Attempt 2'],
         finishedAt: expect.any(Date),
         ...(expectedStatus === 'succeeded'
           ? { output: 'Done', error: null }

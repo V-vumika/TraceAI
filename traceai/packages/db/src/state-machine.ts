@@ -158,6 +158,7 @@ export async function transitionStep(
     input,
     output,
     error,
+    logs,
     branch,
     attempt,
     retryAt,
@@ -166,6 +167,7 @@ export async function transitionStep(
     input?: unknown;
     output?: unknown;
     error?: unknown;
+    logs?: string[];
     branch?: string | null;
     attempt?: number;
     retryAt?: Date;
@@ -180,6 +182,7 @@ export async function transitionStep(
       input,
       output,
       error,
+      logs: from === 'retrying' && to === 'running' ? null : logs,
       branch,
       attempt,
       retryAt: from === 'retrying' ? null : retryAt,

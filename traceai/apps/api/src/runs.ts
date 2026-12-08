@@ -70,6 +70,26 @@ export async function canReadRun(runId: string, access: RunAccess): Promise<bool
   return Boolean(run);
 }
 
+export async function readRunStep(runId: string, stepId: string, userId: string) {
+  const [step] = await db
+    .select({
+      id: stepRuns.id,
+      nodeId: stepRuns.nodeId,
+      iteration: stepRuns.iteration,
+      attempt: stepRuns.attempt,
+      status: stepRuns.status,
+      input: stepRuns.input,
+      output: stepRuns.output,
+      logs: stepRuns.logs,
+      error: stepRuns.error,
+    })
+    .from(stepRuns)
+    .innerJoin(workflowRuns, eq(workflowRuns.id, stepRuns.runId))
+    .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+    .where(and(eq(stepRuns.id, stepId), eq(stepRuns.runId, runId), runWorkspaceScope({ userId })));
+  return step;
+}
+
 export async function readRun(runId: string, access: RunAccess) {
   return db.transaction(
     async (tx) => {

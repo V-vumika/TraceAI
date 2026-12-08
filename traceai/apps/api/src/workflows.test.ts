@@ -392,6 +392,30 @@ describe("Workflow routes", () => {
     expect(response.statusCode).toBe(400);
   });
 
+  it("returns stored node details only to members of the step’s run workspace", async () => {
+    const [run] = await db.insert(workflowRuns).values({ workflowId, status: "failed" }).returning();
+    if (!run) throw new Error("Expected an inspector run fixture.");
+    const fields = {
+      nodeId: "inspect",
+      status: "failed",
+      input: { document: 42 },
+      output: null,
+      logs: ["Read the document"],
+      error: { code: "node-error", message: "Could not finish", retryable: false },
+    };
+    const [step] = await db.insert(stepRuns).values({ runId: run.id, ...fields }).returning();
+    if (!step) throw new Error("Expected an inspector step fixture.");
+    const url = `/api/v1/runs/${run.id}/steps/${step.id}`;
+    const response = await app.inject({ method: "GET", url, headers: owner });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.json()).toEqual({ step: { id: step.id, iteration: 0, attempt: 1, ...fields } });
+    expect((await app.inject({ method: "GET", url, headers: stranger })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: `/api/v1/runs/${randomUUID()}/steps/${step.id}`, headers: owner })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: `/api/v1/runs/${run.id}/steps/invalid`, headers: owner })).statusCode).toBe(400);
+  });
+
   it("queues an any-mode merge directly from the trigger while its other parent waits", async () => {
     const versionId = await storeVersion(6, {
       nodes: [
@@ -876,6 +900,10 @@ describe("Workflow routes", () => {
       steps: [{ nodeId: triggerNode.id, status: "succeeded", output: input }],
     });
     expect((await read(owner)).json()).toEqual(result.json());
+    const stepUrl = `${runPath}/steps/${result.json().steps[0].id}`;
+    const stepRead = await app.inject({ method: "GET", url: stepUrl, headers: owner });
+    expect(stepRead.json()).toMatchObject({ step: { input, output: input, logs: null, error: null } });
+    expect((await app.inject({ method: "GET", url: stepUrl, headers })).statusCode).toBe(401);
     expect((await read(stranger)).statusCode).toBe(404);
     expect((await read(foreignHeaders)).statusCode).toBe(404);
     expect((await startRun(versionId, input, foreignHeaders)).statusCode).toBe(404);

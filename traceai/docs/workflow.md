@@ -414,6 +414,8 @@ Open `/runs/<runId>` in the web app while signed in to view a run and its step s
 
 The read-only canvas shows the graph from the version used by the run. Each node badge uses the status from that node's latest recorded iteration. A node without a step record shows `idle`. Runs without a saved graph layout show the step list.
 
+Select a node to inspect the latest iteration, or select an individual step from the list when a graph layout is unavailable. The inspector reads the selected step's saved input, output, log lines, and error. Log lines appear when the worker commits an outcome. While a retry is queued, the inspector shows the previous attempt's logs until the worker claims the next one. Older steps with no stored logs show an empty log state.
+
 When run or step events arrive, the client refreshes the saved snapshot. A burst of events during a read triggers one follow-up read. On disconnect, the page keeps the last snapshot visible and retries with a fresh REST read before resubscribing. A stale socket's outstanding reads are aborted, and an access error stops retries. [Redis Pub/Sub delivery](https://redis.io/docs/latest/develop/pubsub/#delivery-semantics)
 
 ### B12. Tracing & Ingestion Pipeline

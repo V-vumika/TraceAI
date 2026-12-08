@@ -57,6 +57,7 @@ const claimed: ClaimedStep = {
   input: null,
   output: null,
   error: null,
+  logs: null,
 };
 
 const get = vi.fn();

@@ -41,9 +41,11 @@ export async function advance(
     return [];
   }
   const step = leaseId === undefined ? job : { ...job, leaseId };
+  const captured = result.logs.length > 0 ? { logs: result.logs } : {};
 
   if (run.status === 'cancelled') {
     await transitionStep(tx, step, 'running', 'cancelled', {
+      ...captured,
       branch: null,
       output: result.status === 'success' ? result.output : undefined,
       error: result.status === 'error' ? result.error : null,
@@ -52,7 +54,7 @@ export async function advance(
   }
 
   if (result.status === 'waiting' && run.status !== 'running') {
-    await transitionStep(tx, step, 'running', 'cancelled');
+    await transitionStep(tx, step, 'running', 'cancelled', captured);
     return [];
   }
 
@@ -67,6 +69,7 @@ export async function advance(
       const retryAt = new Date(nowMs + delay);
       const attempt = job.attempt + 1;
       const scheduled = await transitionStep(tx, step, 'running', 'retrying', {
+        ...captured,
         attempt,
         retryAt,
         error: result.error,
@@ -79,13 +82,18 @@ export async function advance(
   const completed =
     result.status === 'success'
       ? await transitionStep(tx, step, 'running', 'succeeded', {
+          ...captured,
           output: result.output,
           branch: result.branch ?? null,
           ...(job.attempt > 1 && { error: null }),
         })
       : result.status === 'waiting'
-        ? await transitionStep(tx, step, 'running', 'waiting', { resumeAt: result.resumeAt })
+        ? await transitionStep(tx, step, 'running', 'waiting', {
+            ...captured,
+            resumeAt: result.resumeAt,
+          })
         : await transitionStep(tx, step, 'running', 'failed', {
+            ...captured,
             error: result.error,
             branch: null,
             output: graph?.continueOnError.has(job.nodeId) ? { error: result.error } : undefined,
