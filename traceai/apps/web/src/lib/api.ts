@@ -55,6 +55,13 @@ export type SaveDraftResponse = {
 let accessToken: string | null = null;
 let refreshInFlight: Promise<string | null> | null = null;
 
+export function openRunSocket(): WebSocket {
+  if (!accessToken) throw new ApiError(401, 'Sign in to watch this run.');
+  const url = new URL(`${API_URL}/api/v1/runs/live`, window.location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return new WebSocket(url, ['traceai.run-events.v1', `bearer.${accessToken}`]);
+}
+
 async function refreshAccessToken(): Promise<string | null> {
   // Many requests may need a new token at once. They all share one refresh call.
   if (!refreshInFlight) {

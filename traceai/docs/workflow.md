@@ -410,7 +410,9 @@ The publisher sends status metadata after PostgreSQL commits. Step events includ
 
 The gateway accepts connections at `/api/v1/runs/live`. Use a current access JWT and send a `subscribe` message with the run ID. The gateway shares the Redis subscription across clients watching the same run. Send `unsubscribe` or close the socket to stop watching. [WebSocket handshake and messages](./architecture.md#92-websocket-protocol)
 
-Redis events are best effort. The browser reconnect flow in task 91 will fetch a fresh run state over REST and then apply live events. [Redis Pub/Sub delivery](https://redis.io/docs/latest/develop/pubsub/#delivery-semantics)
+Open `/runs/<runId>` in the web app while signed in to view a run and its step statuses. The page loads saved state over REST first. After the socket acknowledges its subscription, a second REST read picks up changes made during the handshake.
+
+When run or step events arrive, the client refreshes the saved snapshot. A burst of events during a read triggers one follow-up read. On disconnect, the page keeps the last snapshot visible and retries with a fresh REST read before resubscribing. A stale socket's outstanding reads are aborted, and an access error stops retries. [Redis Pub/Sub delivery](https://redis.io/docs/latest/develop/pubsub/#delivery-semantics)
 
 ### B12. Tracing & Ingestion Pipeline
 

@@ -244,6 +244,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **4** | Crash benchmark fixes | Done (task 88). Workers defer the same attempt if Redis cannot confirm a workspace permit. The benchmark polls less often and passed in one invocation with 43 worker replacements. See the [crash benchmark result](./workflow.md#worker-crash-benchmark). |
 | **5** | Redis run and step events | Done (task 89). The API, worker, and scheduler publish committed status changes to `run:{runId}`. See the [event payloads and delivery behavior](./workflow.md#b11-live-ui-updates). |
 | **5** | Authenticated WebSocket gateway | Done (task 90). The API checks the access JWT and workspace membership before forwarding run events. It shares one Redis subscription for each watched run. See the [WebSocket protocol](./architecture.md#92-websocket-protocol). |
+| **5** | Reconnect run status | Done (task 91). `/runs/<runId>` loads saved state before connecting and refreshes after subscribing. The client recovered a final status after a controlled disconnect in a local HTTP and WebSocket test. See the [live run flow](./workflow.md#b11-live-ui-updates). |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -418,7 +419,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Load the REST run state on WebSocket reconnect, then apply live events** (task 91). The demo path still needs live status on the canvas, the node inspector, tracing, replay, evals, and gated publish.
+2. **Show live node states on the workflow canvas** (task 92). The demo path still needs the node inspector, tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

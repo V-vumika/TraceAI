@@ -713,6 +713,7 @@ Server → { "type": "run.updated",  "runId", "status", "finishedAt" }
 - A subscription requires the same owner or member access as the REST run endpoint. A missing run and a run outside the client's workspace both return `run_not_found`.
 - Send one command at a time and wait for its acknowledgement or error before sending the next. The gateway reports `request_pending` for an overlapping command, `invalid_message` for an invalid command, `subscription_limit` after 32 watched runs, and `subscription_unavailable` when it cannot establish a subscription.
 - Each API instance shares one Redis subscription per watched run and releases it when the last watcher leaves. If the Redis subscription connection drops, the gateway closes affected sockets. PostgreSQL and the REST run endpoint hold the saved state. [Run event payloads](./workflow.md#b11-live-ui-updates)
+- The web client loads `GET /api/v1/runs/:runId` before opening each socket and reads it again after `subscribed` to catch changes made during the handshake. Run and step events trigger coalesced snapshot reads so delayed events cannot overwrite saved status. A disconnected socket retries with backoff, and its outstanding reads are aborted.
 - Output previews, cost totals, and per-step log streaming are planned extensions.
 
 ---
