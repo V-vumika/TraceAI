@@ -6,33 +6,50 @@ import { nodeCatalog } from '@/lib/node-catalog';
 import { cn } from '@/lib/utils';
 import { useGraphStore } from '@/stores/graph-store';
 
-export type NodeStatus = 'idle' | 'running' | 'success' | 'error';
-
 export type WorkflowNodeData = {
-  label: string;
+  label?: string;
   nodeType: string;
-  status: NodeStatus;
+  status: string;
 };
 
 export type WorkflowNodeType = Node<WorkflowNodeData, 'workflow'>;
 
-const statusStyles: Record<NodeStatus, string> = {
-  idle: 'bg-muted text-muted-foreground',
+const statusStyles: Record<string, string> = {
+  queued: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
   running: 'bg-blue-500/15 text-blue-600 dark:text-blue-400',
+  waiting: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  retrying: 'bg-orange-500/15 text-orange-800 dark:text-orange-300',
+  succeeded: 'bg-green-500/15 text-green-700 dark:text-green-300',
+  failed: 'bg-red-500/15 text-red-700 dark:text-red-300',
   success: 'bg-green-500/15 text-green-600 dark:text-green-400',
   error: 'bg-red-500/15 text-red-600 dark:text-red-400',
 };
 
 const handleStyle = { width: 10, height: 10 };
 
-export function WorkflowNode({
-  id,
-  data,
-  selected,
-}: NodeProps<WorkflowNodeType>) {
-  const problemText = useGraphStore((state) =>
-    getNodeProblemText(state.nodes, state.edges, id),
+export function WorkflowNode({ id, data, selected, isConnectable }: NodeProps<WorkflowNodeType>) {
+  const problemText = useGraphStore((state) => getNodeProblemText(state.nodes, state.edges, id));
+  return (
+    <WorkflowNodeCard
+      data={data}
+      selected={selected}
+      connectable={isConnectable}
+      problemText={problemText}
+    />
   );
+}
+
+export function WorkflowNodeCard({
+  data,
+  selected = false,
+  connectable = false,
+  problemText = '',
+}: {
+  data: WorkflowNodeData;
+  selected?: boolean;
+  connectable?: boolean;
+  problemText?: string;
+}) {
   const hasProblems = problemText !== '';
 
   const item = nodeCatalog.find((entry) => entry.type === data.nodeType);
@@ -56,27 +73,37 @@ export function WorkflowNode({
       )}
 
       {!isTrigger && (
-        <Handle type="target" position={Position.Left} style={handleStyle} />
+        <Handle
+          type="target"
+          position={Position.Left}
+          style={handleStyle}
+          isConnectable={connectable}
+        />
       )}
 
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-sm font-medium">{data.label}</p>
-          <p className="text-xs text-muted-foreground">
-            {item?.category ?? 'Node'}
-          </p>
+          <p className="text-sm font-medium">{data.label || item?.label || data.nodeType}</p>
+          <p className="text-xs text-muted-foreground">{item?.category ?? 'Node'}</p>
         </div>
         <span
           className={cn(
-            'rounded-full px-2 py-0.5 text-xs',
-            statusStyles[data.status],
+            'rounded-full px-2 py-0.5 text-xs capitalize',
+            Object.hasOwn(statusStyles, data.status)
+              ? statusStyles[data.status]
+              : 'bg-muted text-muted-foreground',
           )}
         >
           {data.status}
         </span>
       </div>
 
-      <Handle type="source" position={Position.Right} style={handleStyle} />
+      <Handle
+        type="source"
+        position={Position.Right}
+        style={handleStyle}
+        isConnectable={connectable}
+      />
     </div>
   );
 }

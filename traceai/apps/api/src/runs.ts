@@ -7,6 +7,7 @@ import {
   stepRuns,
   transitionRun,
   workflowRuns,
+  workflowVersions,
   workflows,
   withRunEvents,
   type PublishRunEvents,
@@ -15,6 +16,7 @@ import {
 import { GraphCompilationError, planInitialSteps, type RunTriggerType } from "@traceai/engine";
 import { nextCronFire, scheduleConfig, type Graph, type GraphNode } from "@traceai/nodes";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
 
 export type RunOptions = {
   maxDurationMs?: number | undefined;
@@ -22,6 +24,25 @@ export type RunOptions = {
 };
 
 export type RunAccess = { userId: string } | { workspaceId: string };
+
+// Expose the canvas layout without copying executable node configuration.
+const runGraphSchema = z.object({
+  nodes: z.array(
+    z.object({
+      id: z.string(),
+      position: z.object({ x: z.number(), y: z.number() }),
+      data: z.object({ nodeType: z.string(), label: z.string().optional() }),
+    }),
+  ),
+  edges: z.array(
+    z.object({
+      id: z.string(),
+      source: z.string(),
+      target: z.string(),
+      sourceHandle: z.string().nullable().optional(),
+    }),
+  ),
+});
 
 function runWorkspaceScope(access: RunAccess) {
   if ("workspaceId" in access) return eq(workflows.workspaceId, access.workspaceId);
@@ -52,7 +73,7 @@ export async function canReadRun(runId: string, access: RunAccess): Promise<bool
 export async function readRun(runId: string, access: RunAccess) {
   return db.transaction(
     async (tx) => {
-      const [run] = await tx
+      const [row] = await tx
         .select({
           id: workflowRuns.id,
           workflowId: workflowRuns.workflowId,
@@ -62,11 +83,21 @@ export async function readRun(runId: string, access: RunAccess) {
           createdAt: workflowRuns.createdAt,
           startedAt: workflowRuns.startedAt,
           finishedAt: workflowRuns.finishedAt,
+          definition: workflowVersions.definition,
         })
         .from(workflowRuns)
         .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+        .leftJoin(
+          workflowVersions,
+          and(
+            eq(workflowVersions.id, workflowRuns.workflowVersionId),
+            eq(workflowVersions.workflowId, workflowRuns.workflowId),
+          ),
+        )
         .where(and(eq(workflowRuns.id, runId), runWorkspaceScope(access)));
-      if (!run) return;
+      if (!row) return;
+      const { definition, ...run } = row;
+      const graph = runGraphSchema.safeParse(definition);
 
       const steps = await tx
         .select({
@@ -81,7 +112,7 @@ export async function readRun(runId: string, access: RunAccess) {
         .from(stepRuns)
         .where(eq(stepRuns.runId, run.id))
         .orderBy(stepRuns.iteration, stepRuns.nodeId);
-      return { run, steps };
+      return { run, steps, ...(graph.success && { graph: graph.data }) };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );

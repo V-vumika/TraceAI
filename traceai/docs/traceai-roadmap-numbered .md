@@ -92,7 +92,7 @@
 - [x] **89.** Publish step/run events to Redis run:{runId}
 - [x] **90.** WebSocket gateway with JWT + workspace check
 - [x] **91.** Reconnect: load REST state first, then apply events
-- [ ] **92.** Live node states on canvas
+- [x] **92.** Live node states on canvas
 - [ ] **93.** Node inspector: input, output, logs, error
 - [ ] **94.** Test run button with sample input
 - [ ] **95.** Strict validation + compile + immutable version

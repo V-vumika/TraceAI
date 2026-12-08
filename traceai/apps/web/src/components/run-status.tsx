@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { ApiError } from '@/lib/api';
 import { fetchRun, watchRun, type RunConnection } from '@/lib/run-stream';
+import { RunCanvas } from '@/components/run-canvas';
 
 const connectionLabel = {
   connecting: 'Connecting…',
@@ -37,7 +38,7 @@ export function RunStatus({ runId }: { runId: string }) {
   );
 
   return (
-    <main className="mx-auto max-w-3xl space-y-6 px-6 py-10">
+    <main className="mx-auto max-w-6xl space-y-6 px-6 py-10">
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold">Workflow run</h1>
         <p className="break-all font-mono text-sm text-muted-foreground">{runId}</p>
@@ -62,16 +63,20 @@ export function RunStatus({ runId }: { runId: string }) {
               <h2 className="border-b px-4 py-3 font-medium capitalize">
                 {data.run.status.replaceAll('_', ' ')}
               </h2>
-              <ul className="divide-y">
-                {data.steps.map((step) => (
-                  <li key={step.id} className="flex justify-between gap-4 px-4 py-3 text-sm">
-                    <span className="break-all">{step.nodeId}</span>
-                    <span className="capitalize text-muted-foreground">
-                      {step.status.replaceAll('_', ' ')}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              {data.graph?.nodes.length ? (
+                <RunCanvas graph={data.graph} steps={data.steps} />
+              ) : (
+                <ul className="divide-y">
+                  {data.steps.map((step) => (
+                    <li key={step.id} className="flex justify-between gap-4 px-4 py-3 text-sm">
+                      <span className="break-all">{step.nodeId}</span>
+                      <span className="capitalize text-muted-foreground">
+                        {step.status.replaceAll('_', ' ')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
           )}
         </>

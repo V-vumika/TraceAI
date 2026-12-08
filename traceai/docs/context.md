@@ -245,6 +245,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **5** | Redis run and step events | Done (task 89). The API, worker, and scheduler publish committed status changes to `run:{runId}`. See the [event payloads and delivery behavior](./workflow.md#b11-live-ui-updates). |
 | **5** | Authenticated WebSocket gateway | Done (task 90). The API checks the access JWT and workspace membership before forwarding run events. It shares one Redis subscription for each watched run. See the [WebSocket protocol](./architecture.md#92-websocket-protocol). |
 | **5** | Reconnect run status | Done (task 91). `/runs/<runId>` loads saved state before connecting and refreshes after subscribing. The client recovered a final status after a controlled disconnect in a local HTTP and WebSocket test. See the [live run flow](./workflow.md#b11-live-ui-updates). |
+| **5** | Live node states on the canvas | Done (task 92). The run page draws the published version with a live badge for each node. A local gateway test verified `queued`, `running`, and `succeeded` badge data. See the [live run flow](./workflow.md#b11-live-ui-updates). |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -419,7 +420,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Show live node states on the workflow canvas** (task 92). The demo path still needs the node inspector, tracing, replay, evals, and gated publish.
+2. **Add the node inspector for input, output, logs, and errors** (task 93). The demo path still needs tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

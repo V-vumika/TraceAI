@@ -1,11 +1,45 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from './api';
-import { watchRun, type fetchRun, type RunSnapshot } from './run-stream';
+import { buildRunCanvasNodes, watchRun, type fetchRun, type RunSnapshot } from './run-stream';
 
 const runId = '4f6272e1-758a-4cac-983c-62988feaebcd';
 const snapshot = (status: string): RunSnapshot => ({
   run: { id: runId, workflowId: 'workflow', status, finishedAt: null },
   steps: [],
+});
+
+it('updates canvas badges from the newest iteration and leaves missing steps idle', () => {
+  const nodes = ['condition', 'branch', 'unstarted'].map((id) => ({
+    id,
+    position: { x: 0, y: 0 },
+    data: { nodeType: 'condition' },
+  }));
+  const steps = [
+    { id: 'newer', nodeId: 'condition', iteration: 2, status: 'waiting', attempt: 1 },
+    { id: 'older', nodeId: 'condition', iteration: 1, status: 'succeeded', attempt: 2 },
+    { id: 'skipped', nodeId: 'branch', iteration: 2, status: 'skipped', attempt: 1 },
+  ];
+  expect(buildRunCanvasNodes(nodes, steps).map((node) => node.data.status)).toEqual([
+    'waiting',
+    'skipped',
+    'idle',
+  ]);
+  const updated = [
+    ...steps,
+    {
+      id: 'latest',
+      nodeId: 'condition',
+      iteration: 3,
+      status: 'running',
+      attempt: 1,
+    },
+  ];
+  expect(buildRunCanvasNodes(nodes, updated).map((node) => node.data.status)).toEqual([
+    'running',
+    'skipped',
+    'idle',
+  ]);
+  expect(nodes[0]?.data).toEqual({ nodeType: 'condition' });
 });
 
 class Socket {

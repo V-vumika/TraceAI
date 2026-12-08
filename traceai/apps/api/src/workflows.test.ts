@@ -363,6 +363,19 @@ describe("Workflow routes", () => {
       { nodeId: "d", status: "queued", iteration: 0 },
       { nodeId: "e", status: "pending", iteration: 0 },
     ]);
+
+    const runPath = `/api/v1/runs/${createdId}`;
+    const read = await app.inject({ method: "GET", url: runPath, headers: owner });
+    expect(read.statusCode).toBe(200);
+    const { graph } = read.json();
+    expect(graph.nodes.map((node: { id: string }) => node.id)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(graph.nodes[1]).toEqual({
+      id: llmNode.id,
+      position: llmNode.position,
+      data: { label: llmNode.data.label, nodeType: llmNode.data.nodeType },
+    });
+    expect(graph.edges[0]).toEqual({ id: "e1", source: "a", target: "b", sourceHandle: null });
+    expect((await app.inject({ method: "GET", url: runPath, headers: stranger })).statusCode).toBe(404);
   });
 
   it("rejects a run when the version is missing or the user lacks access", async () => {

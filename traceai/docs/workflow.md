@@ -412,6 +412,8 @@ The gateway accepts connections at `/api/v1/runs/live`. Use a current access JWT
 
 Open `/runs/<runId>` in the web app while signed in to view a run and its step statuses. The page loads saved state over REST first. After the socket acknowledges its subscription, a second REST read picks up changes made during the handshake.
 
+The read-only canvas shows the graph from the version used by the run. Each node badge uses the status from that node's latest recorded iteration. A node without a step record shows `idle`. Runs without a saved graph layout show the step list.
+
 When run or step events arrive, the client refreshes the saved snapshot. A burst of events during a read triggers one follow-up read. On disconnect, the page keeps the last snapshot visible and retries with a fresh REST read before resubscribing. A stale socket's outstanding reads are aborted, and an access error stops retries. [Redis Pub/Sub delivery](https://redis.io/docs/latest/develop/pubsub/#delivery-semantics)
 
 ### B12. Tracing & Ingestion Pipeline

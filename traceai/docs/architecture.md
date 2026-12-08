@@ -714,6 +714,7 @@ Server → { "type": "run.updated",  "runId", "status", "finishedAt" }
 - Send one command at a time and wait for its acknowledgement or error before sending the next. The gateway reports `request_pending` for an overlapping command, `invalid_message` for an invalid command, `subscription_limit` after 32 watched runs, and `subscription_unavailable` when it cannot establish a subscription.
 - Each API instance shares one Redis subscription per watched run and releases it when the last watcher leaves. If the Redis subscription connection drops, the gateway closes affected sockets. PostgreSQL and the REST run endpoint hold the saved state. [Run event payloads](./workflow.md#b11-live-ui-updates)
 - The web client loads `GET /api/v1/runs/:runId` before opening each socket and reads it again after `subscribed` to catch changes made during the handshake. Run and step events trigger coalesced snapshot reads so delayed events cannot overwrite saved status. A disconnected socket retries with backoff, and its outstanding reads are aborted.
+- The REST run snapshot includes a `graph` when the run has a usable published version. It contains node IDs, labels, types, positions, and edge endpoints and branch labels. The run canvas combines this layout with step statuses from the same snapshot.
 - Output previews, cost totals, and per-step log streaming are planned extensions.
 
 ---

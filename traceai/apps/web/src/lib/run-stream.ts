@@ -1,6 +1,15 @@
 import { z } from 'zod';
 import { ApiError, apiFetch, openRunSocket } from './api';
 
+export type RunGraph = {
+  nodes: {
+    id: string;
+    position: { x: number; y: number };
+    data: { nodeType: string; label?: string };
+  }[];
+  edges: { id: string; source: string; target: string; sourceHandle?: string | null }[];
+};
+
 export type RunSnapshot = {
   run: {
     id: string;
@@ -9,9 +18,23 @@ export type RunSnapshot = {
     finishedAt: string | null;
   };
   steps: { id: string; nodeId: string; iteration: number; status: string; attempt: number }[];
+  graph?: RunGraph;
 };
 
 export type RunConnection = 'connecting' | 'live' | 'reconnecting';
+
+export function buildRunCanvasNodes(nodes: RunGraph['nodes'], steps: RunSnapshot['steps']) {
+  const latest = new Map<string, RunSnapshot['steps'][number]>();
+  for (const step of steps) {
+    const previous = latest.get(step.nodeId);
+    if (!previous || step.iteration > previous.iteration) latest.set(step.nodeId, step);
+  }
+  return nodes.map((node) => ({
+    ...node,
+    type: 'workflow' as const,
+    data: { ...node.data, status: latest.get(node.id)?.status ?? 'idle' },
+  }));
+}
 
 type RunObserver = {
   snapshot: (snapshot: RunSnapshot) => void;
