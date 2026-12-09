@@ -608,6 +608,100 @@ describe("Workflow routes", () => {
     });
   }
 
+  function compareVersions(from: string, to: string, headers?: AuthHeaders) {
+    return app.inject({ method: "GET", url: `/api/v1/versions/${from}/diff/${to}`, headers });
+  }
+
+  it("reports directional node, configuration, and edge changes by ID", async () => {
+    const workflow = await createTriggerWorkflow();
+    const removedNode = {
+      id: "c", position: { x: 420, y: 0 }, data: { nodeType: "delay", config: { seconds: 1 } },
+    };
+    const addedNode = { ...removedNode, id: "d" };
+    const editedNode = {
+      ...llmNode,
+      position: { x: 288, y: 80 },
+      data: { ...llmNode.data, config: { ...llmNode.data.config, prompt: "Welcome {{ input }}" } },
+    };
+    const removedEdge = { id: "side-c", source: "a", target: "c" };
+    const addedEdge = { id: "side-d", source: "a", target: "d" };
+    const previousEdge = { id: "next", source: "b", target: "c" };
+    const editedEdge = { ...previousEdge, target: "d" };
+    const first = await workflow.publish(owner, { draftGraph: {
+      nodes: [triggerNode, llmNode, removedNode], edges: [...fullGraph.edges, previousEdge, removedEdge],
+    } });
+    const second = await workflow.publish(owner, { draftGraph: {
+      nodes: [addedNode, editedNode, triggerNode], edges: [addedEdge, editedEdge, ...fullGraph.edges],
+    } });
+    expect(first.statusCode).toBe(201);
+    expect(second.statusCode).toBe(201);
+    const { versionId: from } = first.json<{ versionId: string }>();
+    const { versionId: to } = second.json<{ versionId: string }>();
+
+    const diff = await compareVersions(from, to.toUpperCase(), owner);
+    expect(diff.statusCode).toBe(200);
+    expect(diff.headers["cache-control"]).toBe("no-store");
+    expect(diff.json()).toEqual({
+      from: { id: from, version: 1 },
+      to: { id: to, version: 2 },
+      nodes: { added: [addedNode], removed: [removedNode], changed: [{ id: "b", before: llmNode, after: editedNode }] },
+      edges: { added: [addedEdge], removed: [removedEdge], changed: [{ id: "next", before: previousEdge, after: editedEdge }] },
+    });
+    const reverse = await compareVersions(to, from, owner);
+    expect(reverse.statusCode).toBe(200);
+    expect(reverse.json().nodes).toEqual({
+      added: [removedNode], removed: [addedNode], changed: [{ id: "b", before: editedNode, after: llmNode }],
+    });
+    const same = await compareVersions(from, from, owner);
+    expect(same.statusCode).toBe(200);
+    const empty = { added: [], removed: [], changed: [] };
+    expect(same.json()).toMatchObject({ nodes: empty, edges: empty });
+  });
+
+  it("scopes comparison to published versions of one accessible workflow", async () => {
+    const workflow = await createTriggerWorkflow();
+    const other = await createTriggerWorkflow();
+    const first = await workflow.publish(owner, { draftGraph: smallGraph });
+    const second = await other.publish(owner, { draftGraph: smallGraph });
+    expect(first.statusCode).toBe(201);
+    expect(second.statusCode).toBe(201);
+    const { versionId: id } = first.json<{ versionId: string }>();
+    const { versionId: otherId } = second.json<{ versionId: string }>();
+    const snapshot = await workflow.testRun(smallGraph, {}, owner);
+    expect(snapshot.statusCode).toBe(202);
+    const run = await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, snapshot.json().runId) });
+    expect(run?.workflowVersionId).toBeTruthy();
+
+    expect((await compareVersions(id, id)).statusCode).toBe(401);
+    expect((await compareVersions(id, "invalid", owner)).statusCode).toBe(400);
+    expect((await compareVersions(id, id, stranger)).statusCode).toBe(404);
+    expect((await compareVersions(id, otherId, owner)).statusCode).toBe(404);
+    expect((await compareVersions(randomUUID(), id, owner)).statusCode).toBe(404);
+    expect((await compareVersions(id, run!.workflowVersionId!, owner)).statusCode).toBe(404);
+  });
+
+  it("compares older graph formats by ID and rejects ambiguous saved graphs", async () => {
+    const workflow = await createTriggerWorkflow();
+    const before = randomUUID();
+    const after = randomUUID();
+    const malformed = randomUUID();
+    const duplicate = randomUUID();
+    const old = { id: "legacy", config: { values: [1, 2] } };
+    const updated = { id: "legacy", config: { values: [2, 1] } };
+    await db.insert(workflowVersions).values([
+      { id: before, workflowId: workflow.id, version: 1, definition: { nodes: [old], edges: [] } },
+      { id: after, workflowId: workflow.id, version: 2, definition: { nodes: [updated], edges: [] } },
+      { id: malformed, workflowId: workflow.id, version: 3, definition: { nodes: [{}], edges: [] } },
+      { id: duplicate, workflowId: workflow.id, version: 4, definition: { nodes: [old, updated], edges: [] } },
+    ]);
+
+    const legacy = await compareVersions(before, after, owner);
+    expect(legacy.statusCode).toBe(200);
+    expect(legacy.json().nodes.changed).toEqual([{ id: "legacy", before: old, after: updated }]);
+    expect((await compareVersions(before, malformed, owner)).statusCode).toBe(422);
+    expect((await compareVersions(before, duplicate, owner)).statusCode).toBe(422);
+  });
+
   it("lists published versions newest first and restores only the editable draft", async () => {
     const workflow = await createTriggerWorkflow();
     const historyUrl = `/api/v1/workflows/${workflow.id}/versions`;

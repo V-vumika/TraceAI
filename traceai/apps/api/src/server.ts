@@ -1,6 +1,6 @@
 import Fastify, { FastifyReply, FastifyRequest } from "fastify";
 import { STATUS_CODES } from "node:http";
-import { and, desc, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { config } from "dotenv";
 import path from "node:path";
@@ -37,6 +37,7 @@ import {
 import { credentialRoutes, validatePublishCredentials } from "./credentials";
 import { apiKeyRoutes, apiKeyWorkspace, readWorkspaceBearer } from "./api-keys";
 import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
+import { compareVersionGraphs } from "./version-diff";
 import argon2 from "argon2";
 import jwt from "jsonwebtoken";
 import fastifyCors from "@fastify/cors";
@@ -108,6 +109,7 @@ const createWorkspaceSchema = z.object({
 });
 
 const uuidSchema = z.uuid();
+const versionDiffParams = z.object({ a: uuidSchema, b: uuidSchema });
 
 const createWorkflowSchema = z.object({
   name: z.string().trim().min(2).max(100),
@@ -682,6 +684,38 @@ app.get<{ Params: { workflowId: string } }>(
       .orderBy(desc(workflowVersions.version));
 
     return reply.header("Cache-Control", "no-store").send({ versions });
+  },
+);
+
+app.get(
+  "/api/v1/versions/:a/diff/:b",
+  { preHandler: async (request) => { await request.jwtVerify(); } },
+  async (request, reply) => {
+    const params = versionDiffParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, "Two valid version IDs are required.", request.url);
+
+    const fromId = params.data.a.toLowerCase();
+    const toId = params.data.b.toLowerCase();
+    const versions = await db.query.workflowVersions.findMany({
+      columns: { id: true, workflowId: true, version: true, definition: true },
+      where: and(inArray(workflowVersions.id, [fromId, toId]), isNotNull(workflowVersions.version)),
+    });
+    const from = versions.find(({ id }) => id === fromId);
+    const to = versions.find(({ id }) => id === toId);
+    if (!from || !to || from.workflowId !== to.workflowId) {
+      return sendProblem(reply, 404, "Workflow versions not found.", request.url);
+    }
+    const workflow = await getWorkflowForUser(request.user.sub, from.workflowId);
+    if (!workflow) return sendProblem(reply, 404, "Workflow versions not found.", request.url);
+
+    const diff = compareVersionGraphs(from.definition, to.definition);
+    if (!diff) return sendProblem(reply, 422, "These version graphs cannot be compared.", request.url);
+
+    return reply.header("Cache-Control", "no-store").send({
+      from: { id: from.id, version: from.version },
+      to: { id: to.id, version: to.version },
+      ...diff,
+    });
   },
 );
 
