@@ -98,7 +98,7 @@
 - [x] **95.** Strict validation + compile + immutable version
 - [x] **96.** Version history list + restore as draft
 - [x] **97.** Simple version diff endpoint
-- [ ] **98.** OTel SDK with async batch exporter
+- [x] **98.** OTel SDK with async batch exporter
 - [ ] **99.** Spans: workflow.run, workflow.step, gen_ai, http.client
 - [ ] **100.** Store trace_id on runs and span_id on step_runs
 - [ ] **101.** GenAI attributes (model, tokens, finish reason)

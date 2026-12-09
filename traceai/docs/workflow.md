@@ -429,6 +429,8 @@ When run or step events arrive, the client refreshes the saved snapshot. A burst
 
 ### B12. Tracing & Ingestion Pipeline
 
+The worker SDK and background batch exporter are wired. Configure an OTLP endpoint to enable export. Workflow spans and the ingest service are the next tracing milestones. See [Observability Design](./architecture.md#8-observability-design) for worker settings.
+
 ```mermaid
 flowchart LR
     W[Workers<br/>OTel SDK] -- OTLP/HTTP batches --> I[Ingest Service]
@@ -447,7 +449,7 @@ flowchart LR
    - `workflow.step` (one per step attempt)
    - `gen_ai.*` child spans for LLM calls (model, tokens, finish reason)
    - `http.client` spans for HTTP nodes
-2. A batch span processor exports asynchronously over OTLP/HTTP to the **ingest service** — this never blocks step execution. Buffer limits apply; dropped spans are counted in a metric.
+2. A batch span processor queues completed spans and exports them asynchronously over OTLP/HTTP. The queue is bounded. A metric for dropped spans is planned.
 3. The ingest service:
    - authenticates (internal token / workspace API key)
    - validates the schema

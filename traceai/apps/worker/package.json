@@ -16,6 +16,7 @@
     "@traceai/engine": "workspace:*",
     "@traceai/llm": "workspace:*",
     "@traceai/nodes": "workspace:*",
+    "@traceai/telemetry": "workspace:*",
     "bullmq": "^5.81.6",
     "drizzle-orm": "0.44.7",
     "ioredis": "5.11.1",

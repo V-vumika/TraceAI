@@ -562,6 +562,10 @@ The guard rejects private, loopback, link-local, and IANA special-purpose ranges
 
 ## 8. Observability Design
 
+The worker starts the OpenTelemetry Node SDK when it has an OTLP endpoint. The SDK batches finished spans in a bounded queue and sends them over HTTP with protobuf encoding. Exports happen in the background with a three-second timeout per batch. After the worker finishes active steps during shutdown, it asks the SDK to flush its queue.
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to a base URL or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full trace URL. The worker uses `traceai-worker` as its service name, with `OTEL_SERVICE_NAME` as an optional override. `INGEST_INTERNAL_TOKEN`, when set, is sent as an Authorization bearer token. Leave the endpoints blank or set `OTEL_SDK_DISABLED=true` to keep export off. [OpenTelemetry OTLP exporter configuration](https://opentelemetry.io/docs/specs/otel/protocol/exporter/)
+
 ### 8.1 Span Model
 
 ```
@@ -836,7 +840,8 @@ DATABASE_URL, REDIS_URL, CLICKHOUSE_URL, CLICKHOUSE_USER, CLICKHOUSE_PASSWORD
 S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY
 MASTER_KEY (local, base64 for 32 bytes) | KMS_KEY_ID (planned production wiring)
 JWT_SECRET, AUTH_GITHUB_ID/SECRET, AUTH_GOOGLE_ID/SECRET
-INGEST_INTERNAL_TOKEN, OTEL_EXPORTER_OTLP_ENDPOINT
+INGEST_INTERNAL_TOKEN, OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+OTEL_SERVICE_NAME, OTEL_SDK_DISABLED
 WORKER_CONCURRENCY=20, STEP_LEASE_SECONDS=60, RECONCILER_INTERVAL_SECONDS=30
 WORKSPACE_STEP_CONCURRENCY=20
 PAYLOAD_OFFLOAD_BYTES=262144, SPAN_PAYLOAD_OFFLOAD_BYTES=32768

@@ -1,5 +1,6 @@
 import { client } from '@traceai/db';
 import { createRunEventPublisher, StepDispatcher, stepRedisConnection } from '@traceai/engine';
+import { startTelemetry } from '@traceai/telemetry';
 import { createGraphRedis } from './graph-cache';
 import { localWorkerKeyring } from './credentials';
 import { executeClaimedStep } from './execute-step';
@@ -13,6 +14,7 @@ if (!Number.isSafeInteger(workspaceConcurrency) || workspaceConcurrency < 1) {
   throw new Error('WORKSPACE_STEP_CONCURRENCY must be a positive integer.');
 }
 
+const stopTelemetry = startTelemetry('traceai-worker');
 const graphRedis = createGraphRedis(process.env);
 graphRedis.on('error', (error) => console.warn('Graph cache connection error', error.message));
 const connection = stepRedisConnection(process.env);
@@ -45,7 +47,7 @@ async function shutdown() {
   } finally {
     graphRedis.disconnect();
     runEvents.close();
-    await Promise.all([dispatcher.close(), client.end()]);
+    await Promise.all([dispatcher.close(), client.end(), stopTelemetry?.()]);
   }
 }
 

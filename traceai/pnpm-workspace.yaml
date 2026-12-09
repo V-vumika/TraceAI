@@ -7,3 +7,5 @@ allowBuilds:
   isolated-vm: true
   unrs-resolver: false
   msgpackr-extract: false
+  # ProtobufJS ships its runtime. Its postinstall only checks version ranges.
+  protobufjs: false

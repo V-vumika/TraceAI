@@ -194,6 +194,8 @@ The worker classifies failures and saves the result in `StepError.retryable`. Te
 
 ## 7. Observability design (summary)
 
+The worker now starts an OpenTelemetry SDK when an OTLP endpoint is configured (task 98). It batches exports in the background and flushes at shutdown. Workflow span creation is task 99 and the ingest endpoint is task 102. See [Observability Design](./architecture.md#8-observability-design).
+
 One trace per run, one span per step, child spans for LLM, tool and HTTP calls, following OpenTelemetry with GenAI attributes (model, tokens, finish reason). Spans go to the ingest service (redaction, cost from `model_pricing`), into a Redis Stream, then a batch writer inserts into ClickHouse (batches of 10k rows or 1 s, dead-letter queue after 5 failures). Live UI updates use Redis Pub/Sub on `run:{runId}` and a WebSocket gateway.
 
 ---
@@ -394,9 +396,9 @@ Requirement IDs referenced, tests added, traces and metrics for new execution pa
 
 ## 13. Local development
 
-Prerequisites: Node.js 22 or newer, pnpm, Docker Desktop (running).
+Prerequisites: Node.js 22.15 or newer, pnpm, Docker Desktop (running).
 
-Use Node.js 22 or 24 for the worker's packaged `isolated-vm` 6.2.0 binaries on Windows x64, Linux x64 or ARM64, and macOS ARM64. Other platforms or Node versions may require a native build. [isolated-vm requirements](https://github.com/laverdet/isolated-vm#requirements)
+Use Node.js 22.15 or later on the 22.x line, or Node.js 24, for the worker's packaged `isolated-vm` 6.2.0 binaries on Windows x64, Linux x64 or ARM64, and macOS ARM64. Other platforms or Node versions may require a native build. [isolated-vm requirements](https://github.com/laverdet/isolated-vm#requirements)
 
 ```bash
 pnpm install
@@ -430,7 +432,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Set up the OpenTelemetry SDK with an asynchronous batch exporter** (task 98). The demo path still needs tracing, replay, evals, and gated publish.
+2. **Add workflow, step, GenAI, and HTTP spans** (task 99). The demo path still needs ingest, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
