@@ -1,6 +1,6 @@
 import Fastify, { FastifyReply, FastifyRequest } from "fastify";
 import { STATUS_CODES } from "node:http";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { config } from "dotenv";
 import path from "node:path";
@@ -27,6 +27,7 @@ import {
 import {
   cancelRun,
   persistRun,
+  persistTestRun,
   readRun,
   readRunStep,
   updatePublishedSchedule,
@@ -136,6 +137,7 @@ const graphSchema = z.object({
 });
 
 const saveDraftSchema = z.object({ graph: graphSchema });
+const testRunSchema = z.object({ input: z.json(), draftGraph: graphSchema });
 const createRunSchema = z.object({
   versionId: uuidSchema,
   input: z.json(),
@@ -441,7 +443,7 @@ async function startVersionRun(
   }
 
   try {
-    const { runId, readySteps } = await persistRun(
+    const run = await persistRun(
       version.workflowId,
       version.id,
       graph.data,
@@ -449,17 +451,25 @@ async function startVersionRun(
       options,
       runEvents.publish,
     );
-    try {
-      await stepDispatcher.enqueue(readySteps);
-    } catch (err) {
-      // Queued steps remain durable and the scheduler can recover them.
-      request.log.error({ err, runId, readySteps }, "Step dispatch failed after run commit");
-    }
-    return reply.status(202).send({ runId });
+    return dispatchRun(request, reply, run);
   } catch (error) {
     if (!(error instanceof GraphCompilationError)) throw error;
     return sendGraphProblem(reply, instance, error);
   }
+}
+
+async function dispatchRun(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  { runId, readySteps }: Awaited<ReturnType<typeof persistRun>>,
+) {
+  try {
+    await stepDispatcher.enqueue(readySteps);
+  } catch (err) {
+    // Queued steps remain durable and the scheduler can recover them.
+    request.log.error({ err, runId, readySteps }, "Step dispatch failed after run commit");
+  }
+  return reply.status(202).send({ runId });
 }
 
 // Get one workflow
@@ -519,7 +529,11 @@ app.post("/api/v1/workflows/:workflowId/runs", async (request, reply) => {
 
   const { versionId, input } = parsed.data;
   const version = await db.query.workflowVersions.findFirst({
-    where: and(eq(workflowVersions.id, versionId), eq(workflowVersions.workflowId, workflow.id)),
+    where: and(
+      eq(workflowVersions.id, versionId),
+      eq(workflowVersions.workflowId, workflow.id),
+      isNotNull(workflowVersions.version),
+    ),
   });
   if (!version) {
     return reply
@@ -532,6 +546,29 @@ app.post("/api/v1/workflows/:workflowId/runs", async (request, reply) => {
     maxDurationMs: parsed.data.maxDurationMs,
   });
 });
+
+app.post<{ Params: { workflowId: string } }>(
+  "/api/v1/workflows/:workflowId/test-runs",
+  { preHandler: async (request) => { await request.jwtVerify(); } },
+  async (request, reply) => {
+    const { workflowId } = request.params;
+    const body = testRunSchema.safeParse(request.body);
+    if (!uuidSchema.safeParse(workflowId).success || !body.success) {
+      return sendProblem(reply, 400, "A valid workflow ID, JSON input and draft graph are required.", request.url);
+    }
+    const workflow = await getWorkflowForUser(request.user.sub, workflowId);
+    if (!workflow) return sendProblem(reply, 404, "Workflow not found.", request.url);
+
+    try {
+      const { draftGraph, input } = body.data;
+      const run = await persistTestRun(workflow.id, draftGraph, input, runEvents.publish);
+      return dispatchRun(request, reply, run);
+    } catch (error) {
+      if (!(error instanceof GraphCompilationError)) throw error;
+      return sendGraphProblem(reply, request.url, error);
+    }
+  },
+);
 
 app.get<{ Params: { runId: string } }>("/api/v1/runs/:runId", async (request, reply) => {
   const access = await getRunAccess(request, reply);
@@ -594,7 +631,7 @@ app.post<{ Params: { workflowId: string } }>(
         const [latest] = await tx
           .select({ version: workflowVersions.version })
           .from(workflowVersions)
-          .where(eq(workflowVersions.workflowId, workflow.id))
+          .where(and(eq(workflowVersions.workflowId, workflow.id), isNotNull(workflowVersions.version)))
           .orderBy(desc(workflowVersions.version))
           .limit(1);
         const [published] = await tx
@@ -670,7 +707,10 @@ app.post<{ Params: { webhookToken: string } }>(webhookRoute, async (request, rep
   }
 
   const version = await db.query.workflowVersions.findFirst({
-    where: eq(workflowVersions.workflowId, admission.workflowId),
+    where: and(
+      eq(workflowVersions.workflowId, admission.workflowId),
+      isNotNull(workflowVersions.version),
+    ),
     orderBy: desc(workflowVersions.version),
   });
   if (!version)

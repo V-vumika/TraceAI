@@ -39,12 +39,11 @@ Sign up (email / GitHub / Google)
 
 ### A3. Test Run from the Editor
 
-1. User clicks **Test run** and enters sample JSON input (or uses pinned/sample data).
-2. A run is created against the **current draft** (as a temporary draft version) with `mode = test`.
-3. Canvas switches to **live view**: each node shows `queued → running → succeeded / failed / skipped`, with duration.
-4. Clicking a node shows its input, output, logs, and (for LLM nodes) prompt, response, tokens, and cost.
-5. On failure: the failed node is highlighted and its error panel opens automatically.
-6. User fixes the config and clicks **Test run** again, or **Replay step** (see A7).
+1. Click **Test run**, enter sample JSON, and select **Start test run**. The input starts as `{}`. Objects, arrays, strings, numbers, booleans, and `null` are accepted.
+2. The editor sends the graph on the canvas, including pending autosave edits, to `POST /api/v1/workflows/:workflowId/test-runs`. Invalid JSON stays in the dialog for correction. The API validates and compiles the graph before creating a run.
+3. The API saves a copy of the draft and starts the run with the sample as the trigger's input and output. The draft copy stays with the run for debugging. Published versions, webhook settings, and schedules stay as they were.
+4. The editor opens the **Test run** page. Node badges show live states. Select a node to see its saved input, output, logs, and error.
+5. Return to the editor to change the draft and test again. Test runs use the configured executors, which can call external services. Pinned input, automatic error-panel opening, LLM cost details, and step replay are planned.
 
 ### A4. Publish
 

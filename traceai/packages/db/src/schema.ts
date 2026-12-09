@@ -90,7 +90,8 @@ export const credentials = pgTable("credentials", {
   workflowId: uuid("workflow_id")
   .notNull()
   .references(() => workflows.id),
-  version: integer("version").notNull(),
+  // Test runs keep an unnumbered snapshot. Only published versions have a number.
+  version: integer("version"),
   definition: jsonb("definition").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   }, (table) => [

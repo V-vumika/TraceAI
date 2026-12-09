@@ -53,7 +53,9 @@ export function RunStatus({ runId }: { runId: string }) {
   return (
     <main className="mx-auto max-w-6xl space-y-6 px-6 py-10">
       <header className="space-y-2">
-        <h1 className="text-2xl font-semibold">Workflow run</h1>
+        <h1 className="text-2xl font-semibold">
+          {data?.run.mode === 'test' ? 'Test run' : 'Workflow run'}
+        </h1>
         <p className="break-all font-mono text-sm text-muted-foreground">{runId}</p>
       </header>
       {error ? (

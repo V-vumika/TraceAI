@@ -104,6 +104,7 @@ export async function readRun(runId: string, access: RunAccess) {
           startedAt: workflowRuns.startedAt,
           finishedAt: workflowRuns.finishedAt,
           definition: workflowVersions.definition,
+          versionNumber: workflowVersions.version,
         })
         .from(workflowRuns)
         .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
@@ -116,7 +117,8 @@ export async function readRun(runId: string, access: RunAccess) {
         )
         .where(and(eq(workflowRuns.id, runId), runWorkspaceScope(access)));
       if (!row) return;
-      const { definition, ...run } = row;
+      const { definition, versionNumber, ...run } = row;
+      const mode = definition !== null && versionNumber === null ? "test" : "production";
       const graph = runGraphSchema.safeParse(definition);
 
       const steps = await tx
@@ -132,7 +134,7 @@ export async function readRun(runId: string, access: RunAccess) {
         .from(stepRuns)
         .where(eq(stepRuns.runId, run.id))
         .orderBy(stepRuns.iteration, stepRuns.nodeId);
-      return { run, steps, ...(graph.success && { graph: graph.data }) };
+      return { run: { ...run, mode }, steps, ...(graph.success && { graph: graph.data }) };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
@@ -150,6 +152,23 @@ export async function persistRun(
   return withRunEvents(db, publish, (tx) =>
     insertRun(tx, { workflowId, versionId, input, maxDurationMs, steps }),
   );
+}
+
+export async function persistTestRun(
+  workflowId: string,
+  graph: Graph,
+  input: unknown,
+  publish: PublishRunEvents,
+) {
+  const steps = planInitialSteps(graph);
+  return withRunEvents(db, publish, async (tx) => {
+    const [snapshot] = await tx
+      .insert(workflowVersions)
+      .values({ workflowId, definition: graph })
+      .returning({ id: workflowVersions.id });
+    if (!snapshot) throw new Error("Failed to save the test run snapshot.");
+    return insertRun(tx, { workflowId, versionId: snapshot.id, input, steps });
+  });
 }
 
 export async function updatePublishedSchedule(

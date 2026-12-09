@@ -1,0 +1,1 @@
+ALTER TABLE "workflow_versions" ALTER COLUMN "version" DROP NOT NULL;

@@ -27,7 +27,7 @@ export function selectRunTrigger(graph: Graph, triggerType?: RunTriggerType) {
   return trigger;
 }
 
-export function planInitialSteps(graph: Graph, triggerType: RunTriggerType) {
+export function planInitialSteps(graph: Graph, triggerType?: RunTriggerType) {
   const compiled = compileGraph(graph);
   const trigger = selectRunTrigger(graph, triggerType);
   const completedSteps = new Map([[trigger.id, { status: 'succeeded', branch: null }]]);

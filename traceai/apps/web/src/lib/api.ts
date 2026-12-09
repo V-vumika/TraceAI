@@ -129,7 +129,7 @@ export async function apiFetch<T>(
   if (!response.ok) {
     throw new ApiError(
       response.status,
-      data?.error ?? 'Something went wrong.',
+      data?.error ?? data?.detail ?? 'Something went wrong.',
     );
   }
 

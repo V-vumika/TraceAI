@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { NodeConfigPanel } from '@/components/node-config-panel';
 import { NodePalette } from '@/components/node-palette';
 import { WorkflowCanvas } from '@/components/workflow-canvas';
+import { TestRunButton } from '@/components/test-run-button';
 import {
   ApiError,
   apiFetch,
@@ -143,13 +144,16 @@ export function WorkflowEditor({ workflowId }: { workflowId: string }) {
   return (
     <div className="relative flex h-screen w-full">
       <NodePalette />
-      <div className="min-w-0 flex-1">
+      <div className="relative min-w-0 flex-1">
         <WorkflowCanvas />
+        <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start justify-between gap-2">
+          <p role="status" className="min-w-0 break-words rounded-md border bg-background px-3 py-1 text-xs shadow-sm">
+            {query.data.workflow.name} · {statusText[status]}
+          </p>
+          <TestRunButton workflowId={workflowId} />
+        </div>
       </div>
       <NodeConfigPanel />
-      <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-md border bg-background px-3 py-1 text-xs shadow-sm">
-        {query.data.workflow.name} · {statusText[status]}
-      </div>
     </div>
   );
 }

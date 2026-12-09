@@ -581,6 +581,13 @@ describe("Workflow routes", () => {
           url: `/api/v1/workflows/${id}/publish`,
           headers,
         }),
+      testRun: (draftGraph: unknown, input: unknown, headers?: AuthHeaders) =>
+        app.inject({
+          method: "POST",
+          url: `/api/v1/workflows/${id}/test-runs`,
+          headers,
+          payload: { draftGraph, input },
+        }),
       issue: (headers?: AuthHeaders) =>
         app.inject({
           method: "POST",
@@ -599,6 +606,62 @@ describe("Workflow routes", () => {
       payload: JSON.stringify(input),
     });
   }
+
+  it("checks access and validates test runs before creating a snapshot", async () => {
+    const workflow = await createTriggerWorkflow();
+    expect((await workflow.testRun(smallGraph, {}, undefined)).statusCode).toBe(401);
+    expect((await workflow.testRun(smallGraph, {}, stranger)).statusCode).toBe(404);
+    expect((await workflow.testRun(smallGraph, undefined, owner)).statusCode).toBe(400);
+
+    const invalid = await workflow.testRun({ nodes: [], edges: [] }, {}, owner);
+    expect(invalid.statusCode).toBe(422);
+    expect(invalid.json().problems).toEqual([expect.objectContaining({ code: "no-trigger" })]);
+    expect(await db.query.workflowVersions.findFirst({
+      where: eq(workflowVersions.workflowId, workflow.id),
+    })).toBeUndefined();
+  });
+
+  it("runs the supplied draft and sample input without publishing or activating a trigger", async () => {
+    const workflow = await createTriggerWorkflow();
+    await workflow.saveDraft({ nodes: [webhookNode], edges: [] });
+    const { webhookPath } = (await workflow.issue(owner)).json<{ webhookPath: string }>();
+    const enqueue = vi.spyOn(StepDispatcher.prototype, "enqueue").mockResolvedValue(undefined);
+
+    const started = await workflow.testRun(webhookGraph, false, owner);
+    expect(started.statusCode).toBe(202);
+    const { runId } = started.json<{ runId: string }>();
+    expect(enqueue).toHaveBeenCalledWith([{ runId, nodeId: llmNode.id, iteration: 0, attempt: 1 }]);
+
+    const snapshot = await app.inject({ method: "GET", url: `/api/v1/runs/${runId}`, headers: owner });
+    expect(snapshot.statusCode).toBe(200);
+    const data = snapshot.json();
+    expect(data).toMatchObject({
+      run: { workflowId: workflow.id, mode: "test", status: "queued" },
+      graph: { nodes: [{ id: webhookNode.id }, { id: llmNode.id }] },
+      steps: [{ nodeId: webhookNode.id, output: false }, { nodeId: llmNode.id, status: "queued" }],
+    });
+    expect(await db.query.workflowVersions.findFirst({
+      where: eq(workflowVersions.id, data.run.versionId),
+    })).toMatchObject({ version: null, definition: webhookGraph });
+
+    const normalRun = await app.inject({
+      method: "POST",
+      url: `/api/v1/workflows/${workflow.id}/runs`,
+      headers: owner,
+      payload: { versionId: data.run.versionId, input: {} },
+    });
+    expect(normalRun.statusCode).toBe(404);
+    expect((await deliverWebhook(webhookPath, {})).statusCode).toBe(422);
+
+    const published = await workflow.publish(owner);
+    expect(published.statusCode).toBe(201);
+    expect(published.json().version).toBe(1);
+    const delivered = await deliverWebhook(webhookPath, {});
+    expect(delivered.statusCode).toBe(202);
+    expect(await db.query.workflowRuns.findFirst({
+      where: eq(workflowRuns.id, delivered.json().runId),
+    })).toMatchObject({ workflowVersionId: published.json().versionId, status: "succeeded" });
+  });
 
   it("protects webhook setup and hides tokens from storage and errors", async () => {
     const workflow = await createTriggerWorkflow();

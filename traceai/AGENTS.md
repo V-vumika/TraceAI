@@ -12,7 +12,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## Sources and scope
 
-- Read [PRD](docs/prd.md) for requirements and acceptance criteria, [architecture](docs/architecture.md) for component boundaries and data contracts, [workflow](docs/workflow.md) for system flows and development rules, and [roadmap](docs/traceai-roadmap.md) for task order.
+- Before starting each task, read [AI Agent Instructions](docs/INSTRUCTION.md) and follow its task summary requirements, including the Plain-English Walkthrough.
+- Read [PRD](docs/prd.md) for requirements and acceptance criteria, [architecture](docs/architecture.md) for component boundaries and data contracts, [workflow](docs/workflow.md) for system flows and development rules, and [roadmap](<docs/traceai-roadmap-numbered .md>) for task order.
 - Before implementing, inspect the worktree and Git history against the roadmap. Report the week, day, last completed task, and exact next incomplete task. Account for partial work and unfinished prerequisites even when later features already exist.
 - Work on one task at a time and preserve existing work. Run the checks that prove the task's acceptance criteria before checking its roadmap box. Report any blocker or unverified criterion.
 

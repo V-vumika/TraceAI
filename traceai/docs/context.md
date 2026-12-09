@@ -247,6 +247,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **5** | Reconnect run status | Done (task 91). `/runs/<runId>` loads saved state before connecting and refreshes after subscribing. The client recovered a final status after a controlled disconnect in a local HTTP and WebSocket test. See the [live run flow](./workflow.md#b11-live-ui-updates). |
 | **5** | Live node states on the canvas | Done (task 92). The run page draws the published version with a live badge for each node. A local gateway test verified `queued`, `running`, and `succeeded` badge data. See the [live run flow](./workflow.md#b11-live-ui-updates). |
 | **5** | Node inspector | Done (task 93). The run page shows the selected step's saved input, output, log lines, and error. A local smoke check verified that real JavaScript success and failure outcomes reach the inspector API. See the [live run flow](./workflow.md#b11-live-ui-updates). |
+| **5** | Test run from the editor | The editor sends the current canvas and sample JSON. A saved draft snapshot powers the live run page, while production keeps using published versions. See [Test Run from the Editor](./workflow.md#a3-test-run-from-the-editor). |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -272,6 +273,7 @@ Finish the core path first: **build, run, trace, replay, eval, gated publish**. 
 | `POST /api/v1/workflows/:workflowId/triggers` | Issue or replace the workflow's webhook path. Requires workspace access. |
 | `POST /hooks/:webhookToken` | Start a run from the latest published version using the JSON request body. Returns `202 { runId }`. |
 | `POST /api/v1/workflows/:workflowId/runs` | Create a run and its steps from a workflow version, then dispatch ready steps after commit |
+| `POST /api/v1/workflows/:workflowId/test-runs` | Validate the submitted draft and create a test run with sample JSON. Returns `202 { runId }` to a signed-in owner or member. |
 | `GET /api/v1/runs/:runId` | Read run status and step results with a user token or workspace API key |
 | `GET /api/v1/runs/:runId/steps/:stepId` | Read one step's saved input, output, logs, and error with a user access token and run workspace membership |
 | `GET` and `POST /api/v1/workspaces/:workspaceId/api-keys` | List metadata or create a key. Creation returns the secret once. |
@@ -422,7 +424,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add the test run button with sample input** (task 94). The demo path still needs tracing, replay, evals, and gated publish.
+2. **Continue with strict validation, compile, and immutable versions** (task 95). The demo path still needs tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

@@ -56,6 +56,17 @@ Always provide a clear summary containing:
 - Mention what you tested and whether it passed.
 - Clearly mention anything that was not tested or is still incomplete.
 
+### 8. Plain-English Walkthrough
+
+Starting with Task 93, end every task response with a short **Plain-English Walkthrough**. Use four parts:
+
+1. **Why this was needed** — State the problem, bug, or missing behavior the task addressed.
+2. **How it works (Flow)** — Follow the steps from the user's action or API request to the visible result.
+3. **Files touched** — Explain each created or modified file in one or two lines. Include documentation and context files and why they changed.
+4. **Caveats / Edge cases** — State any fallbacks, skipped checks, or limits the user should know about.
+
+Use simple English and include details here once when this section already covers them.
+
 ## 5. Important Rules
 
 - Never claim something is completed if it is not.
