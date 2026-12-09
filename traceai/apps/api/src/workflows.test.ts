@@ -608,6 +608,71 @@ describe("Workflow routes", () => {
     });
   }
 
+  it("lists published versions newest first and restores only the editable draft", async () => {
+    const workflow = await createTriggerWorkflow();
+    const historyUrl = `/api/v1/workflows/${workflow.id}/versions`;
+    const list = (headers?: AuthHeaders) => app.inject({ method: "GET", url: historyUrl, headers });
+    const restore = (id: string, headers?: AuthHeaders) => app.inject({
+      method: "POST", url: `/api/v1/versions/${id}/restore`, headers,
+    });
+    expect((await list()).statusCode).toBe(401);
+    expect((await list(stranger)).statusCode).toBe(404);
+    expect((await list(owner)).json()).toEqual({ versions: [] });
+
+    const first = await workflow.publish(owner, { draftGraph: smallGraph });
+    expect(first.statusCode).toBe(201);
+    const scheduleGraph = { nodes: [{
+      ...triggerNode,
+      data: { nodeType: "schedule-trigger", config: { cron: "0 10 * * *", timezone: "UTC" } },
+    }], edges: [] };
+    const second = await workflow.publish(owner, { draftGraph: scheduleGraph });
+    expect(second.statusCode).toBe(201);
+    const { versionId: firstId } = first.json<{ versionId: string }>();
+    const { versionId: secondId } = second.json<{ versionId: string }>();
+
+    const testRun = await workflow.testRun(smallGraph, {}, owner);
+    expect(testRun.statusCode).toBe(202);
+    const testRow = await db.query.workflowRuns.findFirst({
+      where: eq(workflowRuns.id, testRun.json().runId),
+    });
+    expect(testRow?.workflowVersionId).toBeTruthy();
+
+    const history = await list(owner);
+    expect(history.statusCode).toBe(200);
+    expect(history.json().versions).toEqual([
+      { id: secondId, version: 2, createdAt: expect.any(String) },
+      { id: firstId, version: 1, createdAt: expect.any(String) },
+    ]);
+    expect((await restore(firstId)).statusCode).toBe(401);
+    expect((await restore(firstId, stranger)).statusCode).toBe(404);
+    expect((await restore(testRow!.workflowVersionId!, owner)).statusCode).toBe(404);
+
+    await workflow.saveDraft(fullGraph);
+    const restored = await restore(firstId, owner);
+    expect(restored.statusCode).toBe(200);
+    expect(restored.json()).toEqual({ id: workflow.id, draftGraph: smallGraph, updatedAt: expect.any(String) });
+    const saved = await app.inject({ method: "GET", url: `/workflows/${workflow.id}`, headers: owner });
+    expect(saved.json().workflow).toMatchObject({ draftGraph: smallGraph, updatedAt: restored.json().updatedAt });
+    expect((await list(owner)).json()).toEqual(history.json());
+    expect(await db.query.workflowVersions.findFirst({ where: eq(workflowVersions.id, secondId) }))
+      .toMatchObject({ definition: scheduleGraph });
+    expect(await db.query.scheduleTriggers.findFirst({ where: eq(scheduleTriggers.workflowId, workflow.id) }))
+      .toMatchObject({ workflowVersionId: secondId });
+  });
+
+  it("keeps the draft when a legacy version has no usable editor graph", async () => {
+    const workflow = await createTriggerWorkflow();
+    await workflow.saveDraft(smallGraph);
+    const versionId = randomUUID();
+    await db.insert(workflowVersions).values({
+      id: versionId, workflowId: workflow.id, version: 1, definition: { unsupported: true },
+    });
+    const restore = await app.inject({ method: "POST", url: `/api/v1/versions/${versionId}/restore`, headers: owner });
+    expect(restore.statusCode).toBe(422);
+    const saved = await app.inject({ method: "GET", url: `/workflows/${workflow.id}`, headers: owner });
+    expect(saved.json().workflow.draftGraph).toEqual(smallGraph);
+  });
+
   it("publishes the current canvas and keeps earlier versions and runs pinned", async () => {
     const workflow = await createTriggerWorkflow();
     await workflow.saveDraft(smallGraph);

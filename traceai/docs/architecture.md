@@ -640,10 +640,10 @@ PATCH  /api/v1/workflows/:id                    (name, draft_graph — autosave)
 DELETE /api/v1/workflows/:id
 POST   /api/v1/workflows/:id/validate
 POST   /api/v1/workflows/:id/publish             { draftGraph? } → 201 { versionId, version, nextFireAt? }
-GET    /api/v1/workflows/:id/versions
+GET    /api/v1/workflows/:id/versions            → 200 { versions: [{ id, version, createdAt }] }
 GET    /api/v1/versions/:versionId
 GET    /api/v1/versions/:a/diff/:b
-POST   /api/v1/versions/:versionId/restore       (copy into draft)
+POST   /api/v1/versions/:versionId/restore       → 200 { id, draftGraph, updatedAt }
 GET    /api/v1/nodes                              (node catalog: types + schemas)
 ```
 
@@ -663,6 +663,8 @@ POST   /api/v1/approvals/:token                    { decision: 'approve'|'reject
 ```
 
 Publishing requires an owner or member. The API compiles the submitted canvas or, when omitted, the saved draft. It also checks that any OpenAI credential selected by an OpenAI node belongs to the workflow's workspace and has the OpenAI type. The API reads credential IDs only. The workflow row lock serializes version numbering. The new numbered version and schedule updates commit together. Draft saves remain separate, and existing runs keep their version IDs.
+
+Version history and restore use the same workspace access rule. History returns numbered versions in descending order and includes only their metadata. Restore copies the selected graph into `workflows.draft_graph` and returns the saved draft for the editor to load. If an older version has no usable editor graph, the API returns `422` and keeps the current draft. Restore leaves published versions, run pins, and trigger settings intact. The editor finishes an active autosave before restore, then treats the returned graph as saved.
 
 The test-run endpoint requires a signed-in owner or member. The API validates the submitted draft and stores it as a `workflow_versions` row with a null `version`. The snapshot, run, and initial steps commit together. Ready steps go to BullMQ after commit, just as they do for published runs. The snapshot stays with the run for debugging. Version numbering, production run creation, and webhook delivery consider numbered versions only. A test run leaves trigger settings alone and uses the workflow's configured executors.
 

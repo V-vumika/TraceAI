@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { NodeConfigPanel } from '@/components/node-config-panel';
 import { NodePalette } from '@/components/node-palette';
 import { PublishButton } from '@/components/publish-button';
+import { VersionHistory } from '@/components/version-history';
 import { WorkflowCanvas } from '@/components/workflow-canvas';
 import { TestRunButton } from '@/components/test-run-button';
 import {
@@ -14,19 +15,17 @@ import {
   type SaveDraftResponse,
   type WorkflowResponse,
 } from '@/lib/api';
+import { createDraftAutosave, type DraftSaveStatus } from '@/lib/draft-autosave';
 import { deserializeGraph, serializeGraph } from '@/lib/graph-serialize';
+import { restoreWorkflowVersion } from '@/lib/workflows-api';
 import { useGraphStore } from '@/stores/graph-store';
 
-const SAVE_DELAY_MS = 1000;
-const RETRY_DELAY_MS = 5000;
-
-type SaveStatus = 'saved' | 'unsaved' | 'saving' | 'error';
-
-const statusText: Record<SaveStatus, string> = {
+const statusText: Record<DraftSaveStatus, string> = {
   saved: 'Saved',
   unsaved: 'Unsaved changes',
   saving: 'Saving...',
   error: 'Save failed, retrying...',
+  restoring: 'Restoring draft...',
 };
 
 function currentSnapshot() {
@@ -46,20 +45,20 @@ export function WorkflowEditor({ workflowId }: { workflowId: string }) {
   const router = useRouter();
   const loadGraph = useGraphStore((state) => state.loadGraph);
 
-  const [status, setStatus] = useState<SaveStatus>('saved');
-  // The graph as it is in the database right now (as text, to compare quickly).
-  const lastSaved = useRef('');
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [status, setStatus] = useState<DraftSaveStatus>('saved');
+  const initialSnapshot = useRef('');
+  const autosave = useRef<ReturnType<typeof createDraftAutosave> | null>(null);
 
   const query = useQuery({
     queryKey: ['workflow', workflowId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const response = await apiFetch<WorkflowResponse>(
         `/workflows/${workflowId}`,
+        { signal },
       );
       const { nodes, edges } = deserializeGraph(response.workflow.draftGraph);
+      initialSnapshot.current = JSON.stringify(serializeGraph(nodes, edges));
       loadGraph(nodes, edges);
-      lastSaved.current = JSON.stringify(serializeGraph(nodes, edges));
       return response;
     },
     // The store is the source of truth while editing. Never reload from the
@@ -81,51 +80,37 @@ export function WorkflowEditor({ workflowId }: { workflowId: string }) {
 
   useEffect(() => {
     if (!isReady) return;
-
-    function schedule(delay: number) {
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => void flush(), delay);
-    }
-
-    async function flush() {
-      const { nodes, edges } = useGraphStore.getState();
-      const graph = serializeGraph(nodes, edges);
-      const snapshot = JSON.stringify(graph);
-
-      if (snapshot === lastSaved.current) {
-        setStatus('saved');
-        return;
-      }
-
-      setStatus('saving');
-      try {
+    const draft = createDraftAutosave({
+      initialSnapshot: initialSnapshot.current,
+      currentSnapshot,
+      onStatus: setStatus,
+      async saveSnapshot(snapshot) {
         await apiFetch<SaveDraftResponse>(`/workflows/${workflowId}/draft`, {
           method: 'PATCH',
-          body: JSON.stringify({ graph }),
+          body: `{"graph":${snapshot}}`,
         });
-        lastSaved.current = snapshot;
-        // The user may have kept editing while we were saving.
-        setStatus(currentSnapshot() === snapshot ? 'saved' : 'unsaved');
-      } catch {
-        setStatus('error');
-        schedule(RETRY_DELAY_MS);
-      }
-    }
-
-    const unsubscribe = useGraphStore.subscribe(() => {
-      // Selecting a node changes the store but not the graph. Ignore that.
-      if (currentSnapshot() === lastSaved.current) return;
-      setStatus('unsaved');
-      schedule(SAVE_DELAY_MS);
+      },
     });
-
+    autosave.current = draft;
+    const unsubscribe = useGraphStore.subscribe(draft.changed);
+    draft.changed();
     return () => {
       unsubscribe();
-      clearTimeout(timer.current);
-      // Leaving the page: save what is still waiting.
-      if (currentSnapshot() !== lastSaved.current) void flush();
+      autosave.current = null;
+      draft.dispose();
     };
   }, [isReady, workflowId]);
+
+  async function restoreVersion(versionId: string) {
+    if (!autosave.current) throw new Error('The workflow is still loading.');
+    await autosave.current.restore(
+      () => restoreWorkflowVersion(versionId),
+      ({ draftGraph }) => {
+        const { nodes, edges } = deserializeGraph(draftGraph);
+        loadGraph(nodes, edges);
+      },
+    );
+  }
 
   if (query.isPending) {
     return <CenteredMessage text="Loading workflow..." />;
@@ -151,6 +136,7 @@ export function WorkflowEditor({ workflowId }: { workflowId: string }) {
             {query.data.workflow.name} · {statusText[status]}
           </p>
           <div className="flex flex-wrap items-center gap-2">
+            <VersionHistory key={workflowId} workflowId={workflowId} onRestore={restoreVersion} />
             <TestRunButton workflowId={workflowId} />
             <PublishButton key={workflowId} workflowId={workflowId} />
           </div>

@@ -96,7 +96,7 @@
 - [x] **93.** Node inspector: input, output, logs, error
 - [x] **94.** Test run button with sample input
 - [x] **95.** Strict validation + compile + immutable version
-- [ ] **96.** Version history list + restore as draft
+- [x] **96.** Version history list + restore as draft
 - [ ] **97.** Simple version diff endpoint
 - [ ] **98.** OTel SDK with async batch exporter
 - [ ] **99.** Spans: workflow.run, workflow.step, gen_ai, http.client

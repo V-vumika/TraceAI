@@ -249,6 +249,7 @@ Source: [numbered roadmap](./traceai-roadmap-numbered%20.md). Task numbers follo
 | **5** | Node inspector | Done (task 93). The run page shows the selected step's saved input, output, log lines, and error. A local smoke check verified that real JavaScript success and failure outcomes reach the inspector API. See the [live run flow](./workflow.md#b11-live-ui-updates). |
 | **5** | Test run from the editor | The editor sends the current canvas and sample JSON. A saved draft snapshot powers the live run page, while production keeps using published versions. See [Test Run from the Editor](./workflow.md#a3-test-run-from-the-editor). |
 | **5** | Publish a workflow version | Publish validates the current canvas and saves a new numbered version. The editor shows graph errors or the version number. Existing runs keep the version they started with. See [Publish](./workflow.md#a4-publish). |
+| **5** | Version history and restore | The editor lists published versions newest first. Restore copies one version into the editable draft. See [Restore an earlier draft](./workflow.md#restore-an-earlier-draft). |
 | **4 to 8** | Remaining reliability, security, live UI, tracing, metrics, replay, evals, proof, ship | Pending |
 
 ### Planned order for the demo
@@ -271,6 +272,8 @@ Finish the core path first: **build, run, trace, replay, eval, gated publish**. 
 | `GET /workflows/:workflowId` | Read a workflow |
 | `PATCH /workflows/:workflowId/draft` | Save the draft graph (shape check, max 500 nodes and 2000 edges) |
 | `POST /api/v1/workflows/:workflowId/publish` | Validate and compile `draftGraph` or the saved draft, then create an immutable version. Applies schedule settings and returns the next fire time for a Schedule Trigger. |
+| `GET /api/v1/workflows/:workflowId/versions` | List published version IDs, numbers, and dates, newest first. |
+| `POST /api/v1/versions/:versionId/restore` | Copy a published version into its workflow draft and return the saved draft to the editor. |
 | `POST /api/v1/workflows/:workflowId/triggers` | Issue or replace the workflow's webhook path. Requires workspace access. |
 | `POST /hooks/:webhookToken` | Start a run from the latest published version using the JSON request body. Returns `202 { runId }`. |
 | `POST /api/v1/workflows/:workflowId/runs` | Create a run and its steps from a workflow version, then dispatch ready steps after commit |
@@ -425,7 +428,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add version history and restore as draft** (task 96). The demo path still needs tracing, replay, evals, and gated publish.
+2. **Add a version diff endpoint** (task 97). The demo path still needs tracing, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

@@ -51,7 +51,13 @@ Sign up (email / GitHub / Google)
 2. The API validates and compiles the graph, including node settings, expression syntax and upstream references, and selected OpenAI credentials. If validation fails, the dialog shows the problems and affected nodes. Fix the draft and try again.
 3. On success, the editor shows the new version number. New webhook deliveries use that version, and schedule changes take effect with the publish. Existing runs keep their original version. Later edits stay in the draft until the next publish.
 
-Version notes and restore controls are planned. The planned publish gate runs an eval on the configured dataset and links to the report when the score blocks publishing. See [Publish Gate Flow](#b16-publish-gate-flow).
+Version notes and version comparison are planned. The planned publish gate runs an eval on the configured dataset and links to the report when the score blocks publishing. See [Publish Gate Flow](#b16-publish-gate-flow).
+
+#### Restore an earlier draft
+
+1. Open **Version history** in the editor. Published versions appear newest first, with their publication dates. An unpublished workflow shows an empty list.
+2. Select **Restore** on a version and confirm **Restore as draft**. This replaces the current draft, including edits waiting to autosave. The editor waits for any save already in progress before it restores the version.
+3. The canvas loads the restored graph. Edit it or use **Test run** as usual. To use it in production, publish it as a new version. Existing runs keep their original graph and active schedules keep using the published version.
 
 ### A5. Trigger Runs in Production
 

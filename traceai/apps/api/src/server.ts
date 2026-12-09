@@ -664,6 +664,56 @@ app.post<{ Params: { workflowId: string } }>(
   },
 );
 
+app.get<{ Params: { workflowId: string } }>(
+  "/api/v1/workflows/:workflowId/versions",
+  { preHandler: async (request) => { await request.jwtVerify(); } },
+  async (request, reply) => {
+    const { workflowId } = request.params;
+    if (!uuidSchema.safeParse(workflowId).success) {
+      return sendProblem(reply, 400, "A valid workflow ID is required.", request.url);
+    }
+    const workflow = await getWorkflowForUser(request.user.sub, workflowId);
+    if (!workflow) return sendProblem(reply, 404, "Workflow not found.", request.url);
+
+    const versions = await db
+      .select({ id: workflowVersions.id, version: workflowVersions.version, createdAt: workflowVersions.createdAt })
+      .from(workflowVersions)
+      .where(and(eq(workflowVersions.workflowId, workflow.id), isNotNull(workflowVersions.version)))
+      .orderBy(desc(workflowVersions.version));
+
+    return reply.header("Cache-Control", "no-store").send({ versions });
+  },
+);
+
+app.post<{ Params: { versionId: string } }>(
+  "/api/v1/versions/:versionId/restore",
+  { preHandler: async (request) => { await request.jwtVerify(); } },
+  async (request, reply) => {
+    const { versionId } = request.params;
+    if (!uuidSchema.safeParse(versionId).success) {
+      return sendProblem(reply, 400, "A valid version ID is required.", request.url);
+    }
+    const version = await db.query.workflowVersions.findFirst({
+      columns: { workflowId: true, definition: true },
+      where: and(eq(workflowVersions.id, versionId), isNotNull(workflowVersions.version)),
+    });
+    const workflow = version && await getWorkflowForUser(request.user.sub, version.workflowId);
+    if (!version || !workflow) {
+      return sendProblem(reply, 404, "Workflow version not found.", request.url);
+    }
+    if (!graphSchema.safeParse(version.definition).success) {
+      return sendProblem(reply, 422, "This version cannot be restored as an editable draft.", request.url);
+    }
+
+    const [saved] = await db.update(workflows)
+      .set({ draftGraph: version.definition, updatedAt: new Date() })
+      .where(eq(workflows.id, workflow.id))
+      .returning({ id: workflows.id, draftGraph: workflows.draftGraph, updatedAt: workflows.updatedAt });
+    if (!saved) return sendProblem(reply, 404, "Workflow not found.", request.url);
+    return reply.send(saved);
+  },
+);
+
 app.post<{ Params: { workflowId: string } }>(
   "/api/v1/workflows/:workflowId/triggers",
   {

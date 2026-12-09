@@ -13,6 +13,12 @@ export type WorkflowSummary = {
   updatedAt: string;
 };
 
+export type WorkflowVersion = {
+  id: string;
+  version: number;
+  createdAt: string;
+};
+
 export function fetchWorkspaces() {
   return apiFetch<{ workspaces: WorkspaceSummary[] }>('/workspaces');
 }
@@ -35,4 +41,18 @@ export function createWorkflow(workspaceId: string, name: string) {
     method: 'POST',
     body: JSON.stringify({ name }),
   });
+}
+
+export function fetchWorkflowVersions(workflowId: string, signal: AbortSignal) {
+  return apiFetch<{ versions: WorkflowVersion[] }>(
+    `/api/v1/workflows/${encodeURIComponent(workflowId)}/versions`,
+    { signal, cache: 'no-store' },
+  );
+}
+
+export function restoreWorkflowVersion(versionId: string) {
+  return apiFetch<{ draftGraph: unknown }>(
+    `/api/v1/versions/${encodeURIComponent(versionId)}/restore`,
+    { method: 'POST', body: '{}' },
+  );
 }
