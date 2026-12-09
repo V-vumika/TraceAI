@@ -17,7 +17,7 @@ import {
   workflowVersions,
 } from "@traceai/db";
 import {
-  compileGraph,
+  compileGraphForPublish,
   GraphCompilationError,
   selectRunTrigger,
   StepDispatcher,
@@ -34,7 +34,7 @@ import {
   type RunAccess,
   type RunOptions,
 } from "./runs";
-import { credentialRoutes } from "./credentials";
+import { credentialRoutes, validatePublishCredentials } from "./credentials";
 import { apiKeyRoutes, apiKeyWorkspace, readWorkspaceBearer } from "./api-keys";
 import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
 import argon2 from "argon2";
@@ -137,6 +137,7 @@ const graphSchema = z.object({
 });
 
 const saveDraftSchema = z.object({ graph: graphSchema });
+const publishSchema = z.strictObject({ draftGraph: graphSchema.optional() });
 const testRunSchema = z.object({ input: z.json(), draftGraph: graphSchema });
 const createRunSchema = z.object({
   versionId: uuidSchema,
@@ -615,6 +616,11 @@ app.post<{ Params: { workflowId: string } }>(
     const workflow = await getWorkflowForUser(request.user.sub, workflowId);
     if (!workflow) return sendProblem(reply, 404, "Workflow not found.", request.url);
 
+    const body = publishSchema.safeParse(request.body === undefined ? {} : request.body);
+    if (!body.success) {
+      return sendProblem(reply, 400, "Send a valid draftGraph to publish the current canvas.", request.url);
+    }
+
     try {
       const version = await db.transaction(async (tx) => {
         // Serialise publishes while allowing run inserts to reference the workflow.
@@ -623,10 +629,12 @@ app.post<{ Params: { workflowId: string } }>(
           .from(workflows)
           .where(eq(workflows.id, workflow.id))
           .for("no key update");
-        const graph = graphSchema.safeParse(locked?.draftGraph);
+        if (!locked) return;
+        const graph = graphSchema.safeParse(body.data.draftGraph ?? locked.draftGraph);
         if (!graph.success) return;
-        compileGraph(graph.data);
+        compileGraphForPublish(graph.data);
         const trigger = selectRunTrigger(graph.data);
+        await validatePublishCredentials(tx, workflow.workspaceId, graph.data);
 
         const [latest] = await tx
           .select({ version: workflowVersions.version })

@@ -1,9 +1,11 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
+type ApiProblem = { message: string; nodeIds: string[] };
+
 export class ApiError extends Error {
   status: number;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, readonly problems: readonly ApiProblem[] = []) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
@@ -130,6 +132,7 @@ export async function apiFetch<T>(
     throw new ApiError(
       response.status,
       data?.error ?? data?.detail ?? 'Something went wrong.',
+      Array.isArray(data?.problems) ? data.problems : [],
     );
   }
 

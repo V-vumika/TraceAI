@@ -47,11 +47,11 @@ Sign up (email / GitHub / Google)
 
 ### A4. Publish
 
-1. Save the draft in the editor.
-2. Send `POST /api/v1/workflows/:workflowId/publish`. The API validates the graph and creates an immutable version with the next version number.
-3. New webhook deliveries use the new version. Earlier versions stay in history, and existing runs keep their original version.
+1. In the editor, click **Publish**, then **Publish version**. The editor sends the current canvas to `POST /api/v1/workflows/:workflowId/publish`, including edits waiting for autosave. API callers can omit the body to publish the saved draft.
+2. The API validates and compiles the graph, including node settings, expression syntax and upstream references, and selected OpenAI credentials. If validation fails, the dialog shows the problems and affected nodes. Fix the draft and try again.
+3. On success, the editor shows the new version number. New webhook deliveries use that version, and schedule changes take effect with the publish. Existing runs keep their original version. Later edits stay in the draft until the next publish.
 
-The editor's Publish button, version notes, and restore controls are planned. The planned publish gate runs an eval on the configured dataset and links to the report when the score blocks publishing. See [Publish Gate Flow](#b16-publish-gate-flow).
+Version notes and restore controls are planned. The planned publish gate runs an eval on the configured dataset and links to the report when the score blocks publishing. See [Publish Gate Flow](#b16-publish-gate-flow).
 
 ### A5. Trigger Runs in Production
 

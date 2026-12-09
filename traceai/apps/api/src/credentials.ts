@@ -6,7 +6,9 @@ import {
   type CredentialBinding,
   type CredentialKeyring,
 } from '@traceai/crypto';
-import { credentials, db, memberships } from '@traceai/db';
+import { credentials, db, memberships, type RunTransaction } from '@traceai/db';
+import { GraphCompilationError } from '@traceai/engine';
+import { llmConfig, type Graph } from '@traceai/nodes';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
@@ -34,6 +36,33 @@ const metadata = {
   createdAt: credentials.createdAt,
   updatedAt: credentials.updatedAt,
 };
+
+export async function validatePublishCredentials(tx: RunTransaction, workspaceId: string, graph: Graph) {
+  const references = graph.nodes.flatMap(({ id, data }) => {
+    if (data.nodeType !== 'llm') return [];
+    const { provider, credentialId } = llmConfig.parse(data.config ?? {});
+    return provider === 'openai' && credentialId
+      ? [{ nodeId: id, credentialId: credentialId.toLowerCase() }]
+      : [];
+  });
+  if (references.length === 0) return;
+
+  const rows = await tx.select({ id: credentials.id }).from(credentials).where(and(
+    eq(credentials.workspaceId, workspaceId),
+    eq(credentials.type, 'openai'),
+    inArray(credentials.id, references.map(({ credentialId }) => credentialId)),
+  ));
+  const available = new Set(rows.map(({ id }) => id));
+  const missing = references.filter(({ credentialId }) => !available.has(credentialId));
+  if (missing.length > 0) {
+    throw new GraphCompilationError(missing.map(({ nodeId }) => ({
+      code: 'invalid-credential',
+      message: 'Select an available OpenAI credential from this workspace.',
+      nodeIds: [nodeId],
+      edgeIds: [],
+    })));
+  }
+}
 
 type Options = {
   masterKey: string | undefined;

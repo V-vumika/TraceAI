@@ -95,7 +95,7 @@
 - [x] **92.** Live node states on canvas
 - [x] **93.** Node inspector: input, output, logs, error
 - [x] **94.** Test run button with sample input
-- [ ] **95.** Strict validation + compile + immutable version
+- [x] **95.** Strict validation + compile + immutable version
 - [ ] **96.** Version history list + restore as draft
 - [ ] **97.** Simple version diff endpoint
 - [ ] **98.** OTel SDK with async batch exporter

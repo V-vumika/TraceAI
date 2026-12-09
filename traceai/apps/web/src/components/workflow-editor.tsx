@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { NodeConfigPanel } from '@/components/node-config-panel';
 import { NodePalette } from '@/components/node-palette';
+import { PublishButton } from '@/components/publish-button';
 import { WorkflowCanvas } from '@/components/workflow-canvas';
 import { TestRunButton } from '@/components/test-run-button';
 import {
@@ -144,13 +145,18 @@ export function WorkflowEditor({ workflowId }: { workflowId: string }) {
   return (
     <div className="relative flex h-screen w-full">
       <NodePalette />
-      <div className="relative min-w-0 flex-1">
-        <WorkflowCanvas />
-        <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start justify-between gap-2">
-          <p role="status" className="min-w-0 break-words rounded-md border bg-background px-3 py-1 text-xs shadow-sm">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
+          <p role="status" className="min-w-0 break-words text-xs">
             {query.data.workflow.name} · {statusText[status]}
           </p>
-          <TestRunButton workflowId={workflowId} />
+          <div className="flex flex-wrap items-center gap-2">
+            <TestRunButton workflowId={workflowId} />
+            <PublishButton key={workflowId} workflowId={workflowId} />
+          </div>
+        </div>
+        <div className="min-h-0 flex-1">
+          <WorkflowCanvas />
         </div>
       </div>
       <NodeConfigPanel />

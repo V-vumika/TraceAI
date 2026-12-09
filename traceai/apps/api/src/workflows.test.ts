@@ -575,11 +575,12 @@ describe("Workflow routes", () => {
         });
         expect(saved.statusCode).toBe(200);
       },
-      publish: (headers?: AuthHeaders) =>
+      publish: (headers?: AuthHeaders, payload?: { draftGraph: unknown }) =>
         app.inject({
           method: "POST",
           url: `/api/v1/workflows/${id}/publish`,
           headers,
+          payload,
         }),
       testRun: (draftGraph: unknown, input: unknown, headers?: AuthHeaders) =>
         app.inject({
@@ -606,6 +607,81 @@ describe("Workflow routes", () => {
       payload: JSON.stringify(input),
     });
   }
+
+  it("publishes the current canvas and keeps earlier versions and runs pinned", async () => {
+    const workflow = await createTriggerWorkflow();
+    await workflow.saveDraft(smallGraph);
+    const canvas = {
+      ...fullGraph,
+      nodes: [triggerNode, {
+        ...llmNode,
+        data: { ...llmNode.data, config: {
+          ...llmNode.data.config,
+          prompt: 'Hello {{ default(nodes["a"].output.name, "friend") }}',
+        } },
+      }],
+    };
+    const first = await workflow.publish(owner, { draftGraph: canvas });
+    expect(first.statusCode).toBe(201);
+    const { versionId } = first.json<{ versionId: string }>();
+    expect(first.json().version).toBe(1);
+
+    vi.spyOn(StepDispatcher.prototype, "enqueue").mockResolvedValue(undefined);
+    const started = await app.inject({
+      method: "POST",
+      url: `/api/v1/workflows/${workflow.id}/runs`,
+      headers: owner,
+      payload: { versionId, input: { name: "Ada" } },
+    });
+    expect(started.statusCode).toBe(202);
+
+    const second = await workflow.publish(owner);
+    expect(second.statusCode).toBe(201);
+    expect(second.json().version).toBe(2);
+    expect(await db.query.workflowVersions.findFirst({ where: eq(workflowVersions.id, versionId) }))
+      .toMatchObject({ version: 1, definition: canvas });
+    expect(await db.query.workflowVersions.findFirst({ where: eq(workflowVersions.id, second.json().versionId) }))
+      .toMatchObject({ version: 2, definition: smallGraph });
+    const snapshot = await app.inject({ method: "GET", url: `/api/v1/runs/${started.json().runId}`, headers: owner });
+    expect(snapshot.statusCode).toBe(200);
+    expect(snapshot.json()).toMatchObject({ run: { versionId }, graph: { nodes: [{ id: "a" }, { id: "b" }] } });
+  });
+
+  it("rejects invalid publish settings, expressions, and unavailable credentials", async () => {
+    const workflow = await createTriggerWorkflow();
+    await workflow.saveDraft(smallGraph);
+    expect((await workflow.publish(owner, { draftGraph: null })).statusCode).toBe(400);
+
+    const publishWith = (data: unknown) => workflow.publish(owner, {
+      draftGraph: { ...fullGraph, nodes: [triggerNode, { ...llmNode, data }] },
+    });
+    const invalid = await publishWith({
+      ...llmNode.data,
+      settings: { ...llmNode.data.settings, maxRetries: 6 },
+      config: { ...llmNode.data.config, prompt: 'Hello {{ nodes["b"].output }}' },
+    });
+    expect(invalid.statusCode).toBe(422);
+    expect(invalid.json().problems).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "invalid-settings", nodeIds: ["b"] }),
+      expect.objectContaining({ code: "bad-reference", nodeIds: ["b"] }),
+    ]));
+    const unmatched = await publishWith({
+      ...llmNode.data,
+      config: { ...llmNode.data.config, prompt: "Hello {{ input" },
+    });
+    expect(unmatched.statusCode).toBe(422);
+    expect(unmatched.json().problems[0]).toMatchObject({ code: "bad-reference", nodeIds: ["b"] });
+
+    const unavailable = await publishWith({
+      ...llmNode.data,
+      config: { ...llmNode.data.config, provider: "openai", credentialId: randomUUID() },
+    });
+    expect(unavailable.statusCode).toBe(422);
+    expect(unavailable.json().problems[0]).toMatchObject({ code: "invalid-credential", nodeIds: ["b"] });
+    expect(await db.query.workflowVersions.findFirst({ where: eq(workflowVersions.workflowId, workflow.id) }))
+      .toBeUndefined();
+    expect((await workflow.publish(owner)).json().version).toBe(1);
+  });
 
   it("checks access and validates test runs before creating a snapshot", async () => {
     const workflow = await createTriggerWorkflow();

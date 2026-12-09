@@ -8,6 +8,7 @@ import {
 } from '@traceai/db';
 import type { CredentialKeyring } from '@traceai/crypto';
 import {
+  configTemplate,
   ExpressionResolutionError,
   isSelectedEdge,
   resolveTemplate,
@@ -181,18 +182,8 @@ function resolveConfig(
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
   return Object.fromEntries(
     Object.entries(value).map(([path, field]: [string, unknown]) => {
-      if (
-        typeof field !== 'string' ||
-        (nodeType === 'javascript' && path === 'code') ||
-        (nodeType === 'llm' && path === 'credentialId')
-      )
-        return [path, field];
-      const expression =
-        nodeType === 'condition' && path === 'expression' ? field.trim() : undefined;
-      const template =
-        expression !== undefined && !expression.includes('{{')
-          ? `{{ ${expression} }}`
-          : (expression ?? field);
+      const template = configTemplate(nodeType, path, field);
+      if (template === undefined) return [path, field];
       const resolved = resolveTemplate(template, context, { nodeId, path });
       return [
         path,

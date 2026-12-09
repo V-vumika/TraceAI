@@ -338,7 +338,7 @@ audit_logs(id bigserial pk, workspace_id fk, actor_id fk, action text,
 }
 ```
 
-On publish, the graph is **compiled**: topologically sorted, validated, expression references pre-parsed, and adjacency lists stored for fast `advance()` lookups.
+On publish, the API **compiles** the graph to confirm its execution order and checks the syntax and upstream node references in expressions. PostgreSQL keeps the validated graph as an immutable numbered version. The worker builds and caches scheduling metadata from that version on first use.
 
 ---
 
@@ -639,7 +639,7 @@ GET    /api/v1/workflows/:id
 PATCH  /api/v1/workflows/:id                    (name, draft_graph — autosave)
 DELETE /api/v1/workflows/:id
 POST   /api/v1/workflows/:id/validate
-POST   /api/v1/workflows/:id/publish             → 201 { versionId, version, nextFireAt? }
+POST   /api/v1/workflows/:id/publish             { draftGraph? } → 201 { versionId, version, nextFireAt? }
 GET    /api/v1/workflows/:id/versions
 GET    /api/v1/versions/:versionId
 GET    /api/v1/versions/:a/diff/:b
@@ -662,7 +662,9 @@ POST   /hooks/:webhookToken                       JSON body → 202 { runId }
 POST   /api/v1/approvals/:token                    { decision: 'approve'|'reject', comment }
 ```
 
-The test-run endpoint requires a signed-in owner or member. The API validates the submitted draft and stores it as a `workflow_versions` row with a null `version`. The snapshot, run, and initial steps commit together. Ready steps go to BullMQ after commit, just as they do for published runs. The snapshot stays with the run for debugging. Publishing, production run creation, and webhook delivery use numbered versions only. A test run leaves trigger settings alone and uses the workflow's configured executors.
+Publishing requires an owner or member. The API compiles the submitted canvas or, when omitted, the saved draft. It also checks that any OpenAI credential selected by an OpenAI node belongs to the workflow's workspace and has the OpenAI type. The API reads credential IDs only. The workflow row lock serializes version numbering. The new numbered version and schedule updates commit together. Draft saves remain separate, and existing runs keep their version IDs.
+
+The test-run endpoint requires a signed-in owner or member. The API validates the submitted draft and stores it as a `workflow_versions` row with a null `version`. The snapshot, run, and initial steps commit together. Ready steps go to BullMQ after commit, just as they do for published runs. The snapshot stays with the run for debugging. Version numbering, production run creation, and webhook delivery consider numbered versions only. A test run leaves trigger settings alone and uses the workflow's configured executors.
 
 **Observability**
 ```

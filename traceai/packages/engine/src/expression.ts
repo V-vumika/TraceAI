@@ -10,6 +10,21 @@ export type ExpressionLocation = {
   path: string;
 };
 
+// Keep publish-time checks and worker execution on the same template rules.
+export function configTemplate(nodeType: string, field: string, value: unknown) {
+  if (
+    typeof value !== 'string' ||
+    (nodeType === 'javascript' && field === 'code') ||
+    (nodeType === 'llm' && field === 'credentialId')
+  ) return;
+
+  if (nodeType === 'condition' && field === 'expression') {
+    const expression = value.trim();
+    return expression.includes('{{') ? expression : `{{ ${expression} }}`;
+  }
+  return value;
+}
+
 export class ExpressionResolutionError extends Error implements StepError {
   readonly code = 'expression-error';
   readonly retryable = false;
@@ -267,17 +282,8 @@ function resolveTemplateValue(template: string, context: ExpressionContext): unk
   let text = '';
   let cursor = 0;
 
-  for (const match of template.matchAll(
-    /\{\{((?:[^{}"']|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*')*)\}\}|\{\{/g,
-  )) {
-    const expression = match[1];
-    if (expression === undefined) {
-      throw new ExpressionResolutionError('Unmatched expression delimiter.');
-    }
-
-    const start = match.index;
-    const end = start + match[0].length;
-    const value = requireValue(evaluate(parseExpression(expression), context));
+  for (const { expression, start, end } of parseTemplate(template)) {
+    const value = requireValue(evaluate(expression, context));
     if (start === 0 && end === template.length) return value;
 
     if (
@@ -293,4 +299,29 @@ function resolveTemplateValue(template: string, context: ExpressionContext): unk
   }
 
   return text + template.slice(cursor);
+}
+
+function* parseTemplate(template: string) {
+  for (const match of template.matchAll(
+    /\{\{((?:[^{}"']|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*')*)\}\}|\{\{/g,
+  )) {
+    if (match[1] === undefined) {
+      throw new ExpressionResolutionError('Unmatched expression delimiter.');
+    }
+    yield { expression: parseExpression(match[1]), start: match.index, end: match.index + match[0].length };
+  }
+}
+
+export function validateTemplate(template: string, isUpstream: (nodeId: string) => boolean) {
+  function checkReference(expression: Expression) {
+    if (expression.kind === 'call') {
+      expression.args.forEach(checkReference);
+    } else if (expression.kind === 'path' && expression.keys[0] === 'nodes') {
+      const nodeId = expression.keys[1];
+      if (nodeId !== undefined && !isUpstream(nodeId)) {
+        throw new ExpressionResolutionError(`Node ${JSON.stringify(nodeId)} is not upstream.`);
+      }
+    }
+  }
+  for (const { expression } of parseTemplate(template)) checkReference(expression);
 }

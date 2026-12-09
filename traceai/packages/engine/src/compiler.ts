@@ -1,4 +1,5 @@
 import { commonSettingsSchema, validateGraph, type Graph, type GraphProblem } from '@traceai/nodes';
+import { configTemplate, ExpressionResolutionError, validateTemplate } from './expression';
 
 export type Dependency = { source: string; sourceHandle: string | null };
 
@@ -14,7 +15,7 @@ export type CompiledGraph = {
 const failureSettings = commonSettingsSchema.pick({ continueOnError: true });
 
 type CompilerProblem = Omit<GraphProblem, 'code'> & {
-  code: GraphProblem['code'] | 'duplicate-node-id';
+  code: GraphProblem['code'] | 'duplicate-node-id' | 'duplicate-edge-id' | 'invalid-settings' | 'invalid-credential';
 };
 
 export class GraphCompilationError extends Error {
@@ -104,4 +105,57 @@ export function compileGraph(graph: Graph): CompiledGraph {
   }
 
   return { topologicalOrder, parents, children, dependencies, mergeAny, continueOnError };
+}
+
+export function compileGraphForPublish(graph: Graph): CompiledGraph {
+  const compiled = compileGraph(graph);
+  const problems: CompilerProblem[] = [];
+  const edgeIds = new Set<string>();
+  for (const { id } of graph.edges) {
+    if (edgeIds.has(id)) {
+      problems.push({ code: 'duplicate-edge-id', message: `Duplicate connection ID: ${id}.`, nodeIds: [], edgeIds: [id] });
+    }
+    edgeIds.add(id);
+  }
+  for (const { id, data } of graph.nodes) {
+    const settings = commonSettingsSchema.safeParse(data.settings ?? {});
+    if (!settings.success) {
+      for (const issue of settings.error.issues) {
+        problems.push({
+          code: 'invalid-settings',
+          message: `${issue.path.join('.') || 'Node settings'}: ${issue.message}`,
+          nodeIds: [id],
+          edgeIds: [],
+        });
+      }
+    }
+    const config = data.config ?? {};
+    if (typeof config !== 'object' || Array.isArray(config)) {
+      problems.push({ code: 'invalid-config', message: 'Node configuration must be an object.', nodeIds: [id], edgeIds: [] });
+      continue;
+    }
+    const isUpstream = (target: string) => {
+      const visited = new Set<string>();
+      const pending = [...(compiled.parents.get(id) ?? [])];
+      for (const parent of pending) {
+        if (parent === target) return true;
+        if (visited.has(parent)) continue;
+        visited.add(parent);
+        pending.push(...(compiled.parents.get(parent) ?? []));
+      }
+      return false;
+    };
+    for (const [field, value] of Object.entries(config)) {
+      const template = configTemplate(String(data.nodeType), field, value);
+      if (template === undefined) continue;
+      try {
+        validateTemplate(template, isUpstream);
+      } catch (error) {
+        if (!(error instanceof ExpressionResolutionError)) throw error;
+        problems.push({ code: 'bad-reference', message: `${field}: ${error.message}`, nodeIds: [id], edgeIds: [] });
+      }
+    }
+  }
+  if (problems.length > 0) throw new GraphCompilationError(problems);
+  return compiled;
 }

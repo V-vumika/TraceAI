@@ -108,7 +108,7 @@ function Canvas() {
   }, [selectAll, duplicateSelected]);
 
   return (
-    <div className="h-screen w-full">
+    <div className="h-full w-full">
       <ReactFlow
         nodes={nodes}
         edges={edges}
