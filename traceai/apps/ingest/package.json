@@ -14,6 +14,7 @@
     "@traceai/db": "workspace:*",
     "fastify": "^5.0.0",
     "protobufjs": "7.6.6",
+    "re2js": "2.10.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {

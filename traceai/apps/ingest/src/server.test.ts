@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { exportRequest, jsonType, protobufType } from './otlp';
+import { exportRequest, jsonType, protobufType, type TraceBatch } from './otlp';
 import { createIngestServer } from './server';
 
 const internalToken = 'fixture-service-token';
@@ -8,6 +8,7 @@ const workspaceKey = 'traceai_' + 'a'.repeat(43);
 const resolveWorkspaceKey = vi.fn(async (key: string) =>
   key === workspaceKey ? 'fixture-workspace' : undefined,
 );
+const onBatch = vi.fn<(batch: TraceBatch) => void>();
 const span = {
   traceId: '7B2819DB126BDB5ACA27A2089F7F4FF3',
   spanId: '0A7E3BA732CFD2EB',
@@ -25,7 +26,8 @@ let app: ReturnType<typeof createIngestServer>;
 
 beforeEach(() => {
   resolveWorkspaceKey.mockClear();
-  app = createIngestServer({ internalToken, resolveWorkspaceKey, bodyLimit: 1024 });
+  onBatch.mockClear();
+  app = createIngestServer({ internalToken, resolveWorkspaceKey, onBatch, bodyLimit: 1024 });
 });
 
 afterEach(async () => app.close());
@@ -62,6 +64,7 @@ it.each(['', 'wrong-token'])('rejects an invalid credential before decoding the 
   expect(response.statusCode).toBe(401);
   expect(response.headers['www-authenticate']).toBe('Bearer');
   expect(response.json().message).toContain('credential');
+  expect(onBatch).not.toHaveBeenCalled();
 });
 
 it('keeps authentication errors generic when the workspace lookup fails', async () => {
@@ -81,12 +84,70 @@ it('accepts a gzip-compressed Protobuf batch with a Protobuf response', async ()
     ...span,
     traceId: Buffer.from(span.traceId, 'hex'),
     spanId: Buffer.from(span.spanId, 'hex'),
+    status: { code: 2, message: 'Provider reported 4111 1111 1111 1111' },
   };
   const payload = exportRequest.encode(exportRequest.fromObject(batch([binarySpan]))).finish();
   const response = await send(gzipSync(payload), protobufType, internalToken, 'gzip');
   expect(response.statusCode).toBe(200);
   expect(response.headers['content-type']).toBe(protobufType);
   expect(response.rawPayload).toEqual(Buffer.alloc(0));
+  expect(onBatch).toHaveBeenCalledExactlyOnceWith(batch([{
+    ...binarySpan,
+    status: { code: 2, message: 'Provider reported [REDACTED]' },
+  }]));
+});
+
+it('hands off only masked trace text and preserves IDs, timestamps, and usage', async () => {
+  const payload = JSON.stringify({ resourceSpans: [{
+    resource: { attributes: [{ key: 'contact', value: { stringValue: 'alice@example.test' } }] },
+    scopeSpans: [{
+      scope: { name: 'alice@example.test' },
+      spans: [{
+        ...span,
+        name: 'Call +1 (415) 555-2671',
+        attributes: [...span.attributes, {
+          key: 'gen_ai.input.messages',
+          value: { arrayValue: { values: [{ kvlistValue: { values: [
+            { key: 'alice@example.test', value: { stringValue: 'email alice@example.test' } },
+            { key: 'bob@example.test', value: { stringValue: 'email bob@example.test' } },
+          ] } }] } },
+        }],
+        events: [{ name: 'alice@example.test', timeUnixNano: span.startTimeUnixNano }],
+        links: [{
+          traceId: span.traceId,
+          spanId: span.spanId,
+          attributes: [{ key: 'contact', value: { stringValue: 'bob@example.test' } }],
+        }],
+      }],
+    }],
+  }] });
+
+  const response = await send(payload, jsonType, workspaceKey);
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({});
+  expect(onBatch).toHaveBeenCalledExactlyOnceWith({ resourceSpans: [{
+    resource: { attributes: [{ key: 'contact', value: { stringValue: '[REDACTED]' } }] },
+    scopeSpans: [{
+      scope: { name: '[REDACTED]' },
+      spans: [{
+        ...span,
+        name: 'Call [REDACTED]',
+        attributes: [...span.attributes, {
+          key: 'gen_ai.input.messages',
+          value: { arrayValue: { values: [{ kvlistValue: { values: [
+            { key: '[REDACTED]', value: { stringValue: 'email [REDACTED]' } },
+            { key: '[REDACTED]#1', value: { stringValue: 'email [REDACTED]' } },
+          ] } }] } },
+        }],
+        events: [{ name: '[REDACTED]', timeUnixNano: span.startTimeUnixNano }],
+        links: [{
+          traceId: span.traceId,
+          spanId: span.spanId,
+          attributes: [{ key: 'contact', value: { stringValue: '[REDACTED]' } }],
+        }],
+      }],
+    }],
+  }] });
 });
 
 it('returns an OTLP Status message for malformed Protobuf', async () => {
@@ -108,6 +169,7 @@ it.each([
   const response = await send(payload, jsonType);
   expect(response.statusCode).toBe(400);
   expect(response.json()).toEqual({ message: 'Invalid OTLP trace batch.' });
+  expect(onBatch).not.toHaveBeenCalled();
 });
 
 it('rejects unsupported media or encodings and malformed gzip', async () => {

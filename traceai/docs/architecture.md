@@ -589,7 +589,9 @@ Run mode, trigger type, and node type are planned metadata. Agent tool spans wil
 - **Endpoint:** `apps/ingest` serves `POST /v1/traces` on port 4318 by default. It accepts OTLP/HTTP protobuf and JSON, including gzip, and uses the request format for OTLP responses. [OTLP/HTTP specification](https://opentelemetry.io/docs/specs/otlp/#otlphttp)
 - **Auth:** a bearer token must match `INGEST_INTERNAL_TOKEN` or a workspace API key stored in PostgreSQL. The API and ingest share the same hashed-key lookup.
 - **Validation:** ingest checks the trace batch shape, span IDs, timestamps, and known fields. The default 4 MiB body limit applies before and after decompression and is configurable through `INGEST_BODY_LIMIT_BYTES`. The protobuf definitions in `apps/ingest/proto` come from [OpenTelemetry Proto v1.7.0](https://github.com/open-telemetry/opentelemetry-proto/tree/v1.7.0).
-- **Pipeline:** Task 102 returns OTLP success after validation and discards the batch. Later tasks map attributes, redact sensitive values, calculate cost, offload large payloads, and add batches to `spans:stream`. The planned backpressure response is 429 with `Retry-After`.
+- **Redaction:** After validation, ingest masks common email addresses, phone numbers, and 13–19-digit card-like numbers in trace text with `[REDACTED]`. It covers span and event names, status messages, scope text, and attribute keys and strings, including nested lists, resources, and links. IDs, timestamps, numeric values, and opaque bytes keep their original values. Colliding masked attribute keys get a numbered suffix.
+- **Configuration:** `INGEST_REDACTION_RULES` is an optional service-wide JSON object. The `email`, `phone`, and `card` flags default to `true`. `patterns` adds up to 16 RE2 patterns of up to 256 characters each. Invalid settings stop ingest at startup. [RE2JS syntax](https://github.com/le0pard/re2js)
+- **Pipeline:** Ingest returns OTLP success after validation and redaction, then discards the batch. Later tasks map attributes, calculate cost, offload large payloads, and add batches to `spans:stream`. The planned backpressure response is 429 with `Retry-After`.
 
 ### 8.3 Trace Writer
 

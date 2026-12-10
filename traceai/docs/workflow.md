@@ -449,11 +449,7 @@ flowchart LR
 **Steps:**
 1. PostgreSQL stores the trace ID when a run is created. The service that commits the final run status records `workflow.run`. The worker saves each recorded `workflow.step` span ID using the active lease, then records `gen_ai.chat` or `http.client` under that step when it makes those calls. The run UUID keeps attempts on the same trace across workers.
 2. A batch span processor queues completed spans and exports them asynchronously over OTLP/HTTP. The queue is bounded. A metric for dropped spans is planned.
-3. The ingest service authenticates the request, decodes JSON or protobuf, and validates the batch before it returns OTLP success. The current receiver validates batches in memory. Later ingest tasks add these processing steps:
-   - applies **PII redaction** rules
-   - computes **cost** from the model pricing table
-   - truncates/offloads large payloads
-   - writes to a **Redis Stream**
+3. Ingest authenticates the request, decodes JSON or protobuf, validates the batch, and replaces matching trace text with `[REDACTED]`. It processes the masked batch in memory and returns OTLP success. To add a custom match across the ingest service, set `INGEST_REDACTION_RULES='{"patterns":["case-[0-9]{6}"]}'` in the environment and restart ingest. Later tasks add cost calculation, payload offloading, and Redis Stream buffering.
 4. **Trace writer** consumers (consumer group, horizontally scalable) read batches and bulk-insert into ClickHouse. They ack after a successful insert; a failed insert is retried and, after N failures, sent to a dead-letter stream.
 5. **Materialized views** maintain per-minute aggregates (runs, errors, latency quantiles, tokens, cost) for fast dashboards and alerts.
 

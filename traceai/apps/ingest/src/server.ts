@@ -3,7 +3,8 @@ import { STATUS_CODES } from 'node:http';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify';
-import { encodeOtlpError, jsonType, protobufType, validateTraceBatch } from './otlp';
+import { encodeOtlpError, jsonType, parseTraceBatch, protobufType, type TraceBatch } from './otlp';
+import { createPiiRedactor, redactTraceBatch } from './redaction';
 
 const route = '/v1/traces';
 export const defaultBodyLimit = 4 * 1024 * 1024;
@@ -14,6 +15,8 @@ type Options = {
   resolveWorkspaceKey: (token: string) => Promise<string | undefined>;
   bodyLimit?: number;
   logger?: boolean;
+  redactionRules?: string;
+  onBatch?: (batch: TraceBatch) => void | Promise<void>;
 };
 
 function contentType(request: FastifyRequest) {
@@ -44,9 +47,12 @@ export function createIngestServer({
   resolveWorkspaceKey,
   bodyLimit = defaultBodyLimit,
   logger = false,
+  redactionRules,
+  onBatch,
 }: Options) {
   const configuredToken = internalToken?.trim();
   const internalDigest = configuredToken ? digest(configuredToken) : undefined;
+  const redact = createPiiRedactor(redactionRules);
   const app = Fastify({
     bodyLimit,
     logger,
@@ -89,18 +95,20 @@ export function createIngestServer({
     }
 
     const body = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0);
+    let batch: TraceBatch | undefined;
     try {
       const input = encoding === 'gzip' ? await decompress(body, { maxOutputLength: bodyLimit }) : body;
-      if (!validateTraceBatch(type, input)) {
-        return sendError(request, reply, 400, 'Invalid OTLP trace batch.');
-      }
+      batch = parseTraceBatch(type, input);
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'ERR_BUFFER_TOO_LARGE') {
         return sendError(request, reply, 413, 'Trace batch exceeds the body size limit.');
       }
       return sendError(request, reply, 400, 'Invalid OTLP trace batch.');
     }
+    if (!batch) return sendError(request, reply, 400, 'Invalid OTLP trace batch.');
 
+    redactTraceBatch(batch, redact);
+    await onBatch?.(batch);
     return reply.type(type).send(type === protobufType ? Buffer.alloc(0) : {});
   });
   return app;

@@ -17,14 +17,23 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 const integer = z.number().refine(Number.isInteger);
 const int64 = z.union([integer, z.string().regex(/^-?\d{1,19}$/)])
-  .transform(BigInt)
-  .refine((value) => value >= -(1n << 63n) && value < (1n << 63n));
+  .refine((value) => BigInt(value) >= -(1n << 63n) && BigInt(value) < (1n << 63n));
 const unixNano = z.union([integer, z.string().regex(/^\d{1,20}$/)])
-  .transform(BigInt)
-  .refine((value) => value > 0n && value < (1n << 64n));
+  .refine((value) => BigInt(value) > 0n && BigInt(value) < (1n << 64n));
 const uint32 = z.number().int().min(0).max(0xffffffff);
 
-const anyValue: z.ZodType<unknown> = z.lazy(() =>
+export type TraceAttribute = { key: string; value?: AttributeValue | null };
+type AttributeValue = {
+  stringValue?: string | null;
+  boolValue?: boolean | null;
+  intValue?: string | number | null;
+  doubleValue?: string | number | null;
+  bytesValue?: string | Uint8Array | null;
+  arrayValue?: { values?: AttributeValue[] | null } | null;
+  kvlistValue?: { values?: TraceAttribute[] | null } | null;
+};
+
+const anyValue: z.ZodType<AttributeValue> = z.lazy(() =>
   z.object({
     stringValue: z.string().nullish(),
     boolValue: z.boolean().nullish(),
@@ -75,7 +84,9 @@ function traceBatch(binary: boolean) {
     links: z.array(linkedSpan).nullish(),
     droppedLinksCount: uint32.nullish(),
     status: z.object({ code: z.int32().nullish(), message: z.string().nullish() }).nullish(),
-  }).refine(({ startTimeUnixNano, endTimeUnixNano }) => endTimeUnixNano >= startTimeUnixNano);
+  }).refine(({ startTimeUnixNano, endTimeUnixNano }) =>
+    BigInt(endTimeUnixNano) >= BigInt(startTimeUnixNano),
+  );
 
   const scopeSpans = z.object({
     scope: z.object({
@@ -97,14 +108,15 @@ function traceBatch(binary: boolean) {
 
 const jsonBatch = traceBatch(false);
 const protobufBatch = traceBatch(true);
+export type TraceBatch = z.infer<typeof jsonBatch>;
 
-export function validateTraceBatch(contentType: OtlpContentType, input: Buffer) {
+export function parseTraceBatch(contentType: OtlpContentType, input: Buffer): TraceBatch | undefined {
   if (contentType === protobufType) {
     const decoded = exportRequest.toObject(exportRequest.decode(input), { longs: String });
-    return protobufBatch.safeParse(decoded).success;
+    return protobufBatch.safeParse(decoded).data;
   }
   const decoded: unknown = JSON.parse(utf8.decode(input));
-  return jsonBatch.safeParse(decoded).success;
+  return jsonBatch.safeParse(decoded).data;
 }
 
 export function encodeOtlpError(message: string) {

@@ -10,12 +10,14 @@ const env = z.object({
   INGEST_PORT: z.coerce.number().int().min(1).max(65535).default(4318),
   INGEST_BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(defaultBodyLimit),
   INGEST_INTERNAL_TOKEN: z.string().optional(),
+  INGEST_REDACTION_RULES: z.string().optional(),
 }).parse(process.env);
 
 const app = createIngestServer({
   internalToken: env.INGEST_INTERNAL_TOKEN,
   resolveWorkspaceKey: apiKeyWorkspace,
   bodyLimit: env.INGEST_BODY_LIMIT_BYTES,
+  redactionRules: env.INGEST_REDACTION_RULES,
   logger: true,
 });
 app.addHook('onClose', () => client.end());

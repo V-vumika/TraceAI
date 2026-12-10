@@ -103,7 +103,7 @@
 - [x] **100.** Store trace_id on runs and span_id on step_runs
 - [x] **101.** GenAI attributes (model, tokens, finish reason)
 - [x] **102.** POST /v1/traces (OTLP/HTTP) with auth + validation
-- [ ] **103.** Regex PII redaction
+- [x] **103.** Regex PII redaction
 - [ ] **104.** Cost from model_pricing table
 - [ ] **105.** Offload payloads >32KB, XADD to Redis Stream, 429 on backpressure
 - [ ] **106.** ClickHouse spans table
