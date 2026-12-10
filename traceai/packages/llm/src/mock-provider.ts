@@ -58,7 +58,9 @@ export class MockProvider implements LLMProvider {
     const truncated = outputTokens < words.length;
     return {
       content: truncated ? words.slice(0, outputTokens).join(' ') : generated,
+      model: request.model,
       usage: { inputTokens, outputTokens },
+      usageReported: true,
       finishReason: truncated ? 'length' : 'stop',
       raw: { model: request.model },
     };

@@ -195,7 +195,7 @@ The worker classifies failures and saves the result in `StepError.retryable`. Te
 
 ## 7. Observability design (summary)
 
-The API, scheduler, and worker batch OpenTelemetry exports when an OTLP endpoint is configured. Run spans are recorded after a committed final status. Step, GenAI, and HTTP spans share the run trace. PostgreSQL stores each run's trace ID and each step's latest recorded span ID. The run and step detail API responses expose the saved IDs. The ingest endpoint is task 102. See [Observability Design](./architecture.md#8-observability-design).
+The API, scheduler, and worker batch OpenTelemetry exports when an OTLP endpoint is configured. Run spans are recorded after a committed final status. Step, GenAI, and HTTP spans share the run trace. GenAI spans include the requested model and available response model, token counts, and finish reason. PostgreSQL stores each run's trace ID and each step's latest recorded span ID. The run and step detail API responses expose the saved IDs. See [Observability Design](./architecture.md#8-observability-design).
 
 One trace per run, one span per step, child spans for LLM, tool and HTTP calls, following OpenTelemetry with GenAI attributes (model, tokens, finish reason). Spans go to the ingest service (redaction, cost from `model_pricing`), into a Redis Stream, then a batch writer inserts into ClickHouse (batches of 10k rows or 1 s, dead-letter queue after 5 failures). Live UI updates use Redis Pub/Sub on `run:{runId}` and a WebSocket gateway.
 
@@ -433,7 +433,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add model, token counts, and finish reason to GenAI spans** (task 101). The demo path still needs ingest, replay, evals, and gated publish.
+2. **Add an authenticated OTLP/HTTP ingest endpoint** (task 102). The demo path still needs ingest, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

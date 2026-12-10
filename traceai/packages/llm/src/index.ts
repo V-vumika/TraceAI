@@ -42,7 +42,10 @@ export type ChatResponse = {
   // Use an empty string for a response that only calls tools.
   content: string;
   toolCalls?: readonly ChatToolCall[];
+  model?: string;
   usage: ChatUsage;
+  // Execution keeps zero counts as a fallback when the provider omits usage.
+  usageReported: boolean;
   finishReason: ChatFinishReason;
   raw: unknown;
 };

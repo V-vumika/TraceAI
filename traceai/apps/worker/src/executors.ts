@@ -98,18 +98,34 @@ async function runNode(
               kind: SpanKind.CLIENT,
               attributes: {
                 'gen_ai.operation.name': 'chat',
-                'gen_ai.provider.name': provider === openai ? 'openai' : 'mock',
+                'gen_ai.provider.name': provider.id,
+                'gen_ai.request.model': token && config.model.includes(token) ? undefined : config.model,
               },
             },
-            () => provider.chat(
-              {
-                model: config.model,
-                messages: [{ role: 'user', content: config.prompt }],
-                temperature: config.temperature,
-                maxTokens: config.maxTokens,
-              },
-              { signal: context.signal, apiKey: token },
-            ),
+            async (span) => {
+              const result = await provider.chat(
+                {
+                  model: config.model,
+                  messages: [{ role: 'user', content: config.prompt }],
+                  temperature: config.temperature,
+                  maxTokens: config.maxTokens,
+                },
+                { signal: context.signal, apiKey: token },
+              );
+              if (result.model && !(token && result.model.includes(token))) {
+                span.setAttribute('gen_ai.response.model', result.model);
+              }
+              if (result.usageReported) {
+                span.setAttributes({
+                  'gen_ai.usage.input_tokens': result.usage.inputTokens,
+                  'gen_ai.usage.output_tokens': result.usage.outputTokens,
+                });
+              }
+              if (result.finishReason !== 'unknown') {
+                span.setAttribute('gen_ai.response.finish_reasons', [result.finishReason]);
+              }
+              return result;
+            },
           );
           if (token && response.content.includes(token)) {
             throw new NodeExecutionError(

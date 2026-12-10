@@ -432,6 +432,8 @@ When run or step events arrive, the client refreshes the saved snapshot. A burst
 
 The API, scheduler, and worker export spans in the background when an OTLP endpoint is configured. The ingest service is upcoming. See [Observability Design](./architecture.md#8-observability-design) for service settings.
 
+For an LLM call, the worker starts a span with the requested model. When the provider returns, the worker adds the response model, token counts, and finish reason when available. If OpenAI omits usage, the step result still uses zero counts and the span leaves token counts empty.
+
 ```mermaid
 flowchart LR
     W[Workers<br/>OTel SDK] -- OTLP/HTTP batches --> I[Ingest Service]

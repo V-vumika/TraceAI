@@ -138,7 +138,9 @@ function readResponse(raw: unknown): ChatResponse {
   return {
     content: content ?? refusal ?? '',
     toolCalls: readToolCalls(tool_calls),
+    model: typeof raw.model === 'string' ? raw.model.trim() || undefined : undefined,
     usage: readUsage(raw.usage),
+    usageReported: raw.usage != null,
     finishReason: readFinishReason(choice.finish_reason),
     raw,
   };

@@ -26,7 +26,9 @@ it('returns the same response and approximate usage for the same request', async
   expect(provider.id).toBe('mock');
   expect(response).toEqual({
     content: 'Mock response: Latest message',
+    model: 'mock-1',
     usage: { inputTokens: 7, outputTokens: 4 },
+    usageReported: true,
     finishReason: 'stop',
     raw: { model: 'mock-1' },
   });

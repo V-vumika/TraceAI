@@ -6,6 +6,7 @@ const request: ChatRequest = {
   messages: [{ role: 'user', content: 'Summarize this.' }],
 };
 const completion = {
+  model: 'test-model-version',
   choices: [{ message: { role: 'assistant', content: 'Summary.' }, finish_reason: 'stop' }],
   usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 },
 };
@@ -45,8 +46,10 @@ it('sends an authenticated request and normalizes the first completion', async (
   });
   expect(response).toMatchObject({
     content: 'Summary.',
+    model: 'test-model-version',
     finishReason: 'stop',
     usage: { inputTokens: 8, outputTokens: 3 },
+    usageReported: true,
     raw: completion,
   });
 });
@@ -123,6 +126,7 @@ it('preserves refusal text and supplies defaults for omitted usage and unfamilia
   await expect(provider.chat(request, options())).resolves.toMatchObject({
     content: 'Cannot provide that response.',
     usage: { inputTokens: 0, outputTokens: 0 },
+    usageReported: false,
     finishReason: 'unknown',
   });
 });

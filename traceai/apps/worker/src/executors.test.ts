@@ -61,11 +61,23 @@ it('uses the mock LLM by default and returns its text and usage', async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('calls OpenAI with the worker credential and honors safe mode', async () => {
-  const span = vi.spyOn(telemetry, 'withSpan');
+function captureSpanAttributes() {
+  const attributes = { setAttribute: vi.fn(), setAttributes: vi.fn() };
+  const span = vi
+    .spyOn(telemetry, 'withSpan')
+    .mockImplementation((_name, _options, execute) =>
+      execute(attributes as unknown as telemetry.Span),
+    );
+  return { span, ...attributes };
+}
+
+it('records model, token counts, and finish reason for OpenAI and safe mode', async () => {
+  const { span, setAttribute, setAttributes } = captureSpanAttributes();
   const fetch = vi.fn().mockResolvedValue(
     Response.json({
-      choices: [{ message: { role: 'assistant', content: 'Done' }, finish_reason: 'stop' }],
+      model: 'chat-model-version',
+      choices: [{ message: { role: 'assistant', content: 'Done' }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 7, completion_tokens: 0 },
     }),
   );
   vi.stubGlobal('fetch', fetch);
@@ -88,12 +100,51 @@ it('calls OpenAI with the worker credential and honors safe mode', async () => {
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(span).toHaveBeenNthCalledWith(1, 'gen_ai.chat', {
     kind: telemetry.SpanKind.CLIENT,
-    attributes: { 'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'openai' },
+    attributes: {
+      'gen_ai.operation.name': 'chat',
+      'gen_ai.provider.name': 'openai',
+      'gen_ai.request.model': 'chat-model',
+    },
   }, expect.any(Function));
   expect(span).toHaveBeenNthCalledWith(2, 'gen_ai.chat', {
     kind: telemetry.SpanKind.CLIENT,
-    attributes: { 'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'mock' },
+    attributes: {
+      'gen_ai.operation.name': 'chat',
+      'gen_ai.provider.name': 'mock',
+      'gen_ai.request.model': 'chat-model',
+    },
   }, expect.any(Function));
+  expect(setAttribute.mock.calls).toEqual([
+    ['gen_ai.response.model', 'chat-model-version'],
+    ['gen_ai.response.finish_reasons', ['length']],
+    ['gen_ai.response.model', 'chat-model'],
+    ['gen_ai.response.finish_reasons', ['stop']],
+  ]);
+  expect(setAttributes.mock.calls).toEqual([
+    [{ 'gen_ai.usage.input_tokens': 7, 'gen_ai.usage.output_tokens': 0 }],
+    [{ 'gen_ai.usage.input_tokens': 1, 'gen_ai.usage.output_tokens': 3 }],
+  ]);
+});
+
+it('omits missing and unknown response attributes while preserving the execution result', async () => {
+  const { setAttribute, setAttributes } = captureSpanAttributes();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      Response.json({
+        choices: [{ message: { role: 'assistant', content: 'Done' }, finish_reason: 'unrecognized' }],
+      }),
+    ),
+  );
+
+  const node = context('llm', { provider: 'openai', model: 'chat-model', prompt: 'Hello' });
+  await expect(executeNode(node, 'example-key')).resolves.toMatchObject({
+    status: 'success',
+    output: 'Done',
+    usage: { inputTokens: 0, outputTokens: 0 },
+  });
+  expect(setAttribute).not.toHaveBeenCalled();
+  expect(setAttributes).not.toHaveBeenCalled();
 });
 
 it('does not look up a stored credential in safe mode or resolve a dynamic credential ID', async () => {
@@ -119,18 +170,20 @@ it('does not look up a stored credential in safe mode or resolve a dynamic crede
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('keeps credentials out of provider results and retry metadata', async () => {
+it('keeps credentials out of provider results, retry metadata, and span attributes', async () => {
+  const { span, setAttribute } = captureSpanAttributes();
   const key = 'test-secret-material';
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(
       Response.json({
+        model: key,
         choices: [{ message: { role: 'assistant', content: key }, finish_reason: 'stop' }],
       }),
     )
     .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': key } }));
   vi.stubGlobal('fetch', fetch);
-  const node = context('llm', { provider: 'openai', model: 'chat-model', prompt: 'Hello' });
+  const node = context('llm', { provider: 'openai', model: 'chat-' + key, prompt: 'Hello' });
   const reflected = await executeNode(node, key);
   const throttled = await executeNode(node, key);
   expect(reflected).toMatchObject({
@@ -146,6 +199,8 @@ it('keeps credentials out of provider results and retry metadata', async () => {
     error: { code: 'provider-error', retryable: true, details: { status: 429 } },
   });
   expect(JSON.stringify([reflected, throttled])).not.toContain(key);
+  expect(JSON.stringify([span.mock.calls, setAttribute.mock.calls])).not.toContain(key);
+  expect(setAttribute.mock.calls).toEqual([['gen_ai.response.finish_reasons', ['stop']]]);
 });
 
 it.each(['timeout', 'cancelled'] as const)(
