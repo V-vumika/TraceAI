@@ -430,7 +430,7 @@ When run or step events arrive, the client refreshes the saved snapshot. A burst
 
 ### B12. Tracing & Ingestion Pipeline
 
-The API, scheduler, and worker export spans in the background when an OTLP endpoint is configured. The ingest service is upcoming. See [Observability Design](./architecture.md#8-observability-design) for service settings.
+The API, scheduler, and worker export spans in the background when an OTLP endpoint is configured. Start the local receiver with `pnpm --filter @traceai/ingest start`. Its default endpoint is `http://127.0.0.1:4318/v1/traces`. Configure a shared `INGEST_INTERNAL_TOKEN` for internal exports or use a workspace API key from an external SDK. See [Observability Design](./architecture.md#8-observability-design) for receiver settings.
 
 For an LLM call, the worker starts a span with the requested model. When the provider returns, the worker adds the response model, token counts, and finish reason when available. If OpenAI omits usage, the step result still uses zero counts and the span leaves token counts empty.
 
@@ -449,9 +449,7 @@ flowchart LR
 **Steps:**
 1. PostgreSQL stores the trace ID when a run is created. The service that commits the final run status records `workflow.run`. The worker saves each recorded `workflow.step` span ID using the active lease, then records `gen_ai.chat` or `http.client` under that step when it makes those calls. The run UUID keeps attempts on the same trace across workers.
 2. A batch span processor queues completed spans and exports them asynchronously over OTLP/HTTP. The queue is bounded. A metric for dropped spans is planned.
-3. The ingest service:
-   - authenticates (internal token / workspace API key)
-   - validates the schema
+3. The ingest service authenticates the request, decodes JSON or protobuf, and validates the batch before it returns OTLP success. The current receiver validates batches in memory. Later ingest tasks add these processing steps:
    - applies **PII redaction** rules
    - computes **cost** from the model pricing table
    - truncates/offloads large payloads

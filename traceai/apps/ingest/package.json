@@ -1,0 +1,26 @@
+{
+  "name": "@traceai/ingest",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --config ../api/eslint.config.mjs src",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@traceai/db": "workspace:*",
+    "fastify": "^5.0.0",
+    "protobufjs": "7.6.6",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "eslint": "^10.14.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.0.0",
+    "vitest": "^5.0.5"
+  }
+}

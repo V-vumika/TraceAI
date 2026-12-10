@@ -1,0 +1,107 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { STATUS_CODES } from 'node:http';
+import { promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
+import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify';
+import { encodeOtlpError, jsonType, protobufType, validateTraceBatch } from './otlp';
+
+const route = '/v1/traces';
+export const defaultBodyLimit = 4 * 1024 * 1024;
+const decompress = promisify(gunzip);
+
+type Options = {
+  internalToken?: string;
+  resolveWorkspaceKey: (token: string) => Promise<string | undefined>;
+  bodyLimit?: number;
+  logger?: boolean;
+};
+
+function contentType(request: FastifyRequest) {
+  const type = request.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase();
+  return type === protobufType || type === jsonType ? type : undefined;
+}
+
+function sendError(request: FastifyRequest, reply: FastifyReply, code: number, message: string) {
+  const type = contentType(request);
+  reply.code(code);
+  if (type === protobufType) return reply.type(type).send(encodeOtlpError(message));
+  if (type === jsonType) return reply.type(type).send({ message });
+  return reply.type('application/problem+json').send({
+    type: 'about:blank',
+    title: STATUS_CODES[code],
+    status: code,
+    detail: message,
+    instance: route,
+  });
+}
+
+function digest(token: string) {
+  return createHash('sha256').update(token).digest();
+}
+
+export function createIngestServer({
+  internalToken,
+  resolveWorkspaceKey,
+  bodyLimit = defaultBodyLimit,
+  logger = false,
+}: Options) {
+  const configuredToken = internalToken?.trim();
+  const internalDigest = configuredToken ? digest(configuredToken) : undefined;
+  const app = Fastify({
+    bodyLimit,
+    logger,
+    logController: new LogController({ disableRequestLogging: true }),
+  });
+  app.removeAllContentTypeParsers();
+  app.addContentTypeParser([jsonType, protobufType], { parseAs: 'buffer' }, (_request, body, done) => {
+    done(null, body);
+  });
+  app.setErrorHandler((error, request, reply) => {
+    const statusCode = error instanceof Error && 'statusCode' in error ? error.statusCode : undefined;
+    const code = typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500
+      ? statusCode
+      : 500;
+    if (code === 500) request.log.error('Trace ingest request failed');
+    return sendError(request, reply, code, STATUS_CODES[code] ?? 'Trace ingest request failed.');
+  });
+
+  app.post(route, {
+    onRequest: async (request, reply) => {
+      const token = /^Bearer[ \t]+([^\s,]+)$/i.exec(request.headers.authorization ?? '')?.[1];
+      let authorized = Boolean(token && internalDigest && timingSafeEqual(internalDigest, digest(token)));
+      if (token && !authorized) {
+        try {
+          authorized = Boolean(await resolveWorkspaceKey(token));
+        } catch {
+          request.log.error('Trace ingest workspace key lookup failed');
+          return sendError(request, reply, 503, 'Trace authentication is temporarily unavailable.');
+        }
+      }
+      if (authorized) return;
+      reply.header('WWW-Authenticate', 'Bearer');
+      return sendError(request, reply, 401, 'A valid trace ingest credential is required.');
+    },
+  }, async (request, reply) => {
+    const type = contentType(request);
+    const encoding = request.headers['content-encoding']?.trim().toLowerCase();
+    if (!type || (encoding && encoding !== 'identity' && encoding !== 'gzip')) {
+      return sendError(request, reply, 415, 'Use OTLP JSON or protobuf with identity or gzip encoding.');
+    }
+
+    const body = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0);
+    try {
+      const input = encoding === 'gzip' ? await decompress(body, { maxOutputLength: bodyLimit }) : body;
+      if (!validateTraceBatch(type, input)) {
+        return sendError(request, reply, 400, 'Invalid OTLP trace batch.');
+      }
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ERR_BUFFER_TOO_LARGE') {
+        return sendError(request, reply, 413, 'Trace batch exceeds the body size limit.');
+      }
+      return sendError(request, reply, 400, 'Invalid OTLP trace batch.');
+    }
+
+    return reply.type(type).send(type === protobufType ? Buffer.alloc(0) : {});
+  });
+  return app;
+}

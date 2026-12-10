@@ -1,0 +1,125 @@
+import { gzipSync } from 'node:zlib';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { exportRequest, jsonType, protobufType } from './otlp';
+import { createIngestServer } from './server';
+
+const internalToken = 'fixture-service-token';
+const workspaceKey = 'traceai_' + 'a'.repeat(43);
+const resolveWorkspaceKey = vi.fn(async (key: string) =>
+  key === workspaceKey ? 'fixture-workspace' : undefined,
+);
+const span = {
+  traceId: '7B2819DB126BDB5ACA27A2089F7F4FF3',
+  spanId: '0A7E3BA732CFD2EB',
+  name: 'workflow.step',
+  startTimeUnixNano: '1764870055000100000',
+  endTimeUnixNano: '1764870055000200000',
+  attributes: [{ key: 'gen_ai.usage.input_tokens', value: { intValue: '4' } }],
+};
+
+function batch(spans: unknown[]) {
+  return { resourceSpans: [{ scopeSpans: [{ spans }] }] };
+}
+
+let app: ReturnType<typeof createIngestServer>;
+
+beforeEach(() => {
+  resolveWorkspaceKey.mockClear();
+  app = createIngestServer({ internalToken, resolveWorkspaceKey, bodyLimit: 1024 });
+});
+
+afterEach(async () => app.close());
+
+function send(payload: string | Buffer, type: string, token = internalToken, encoding?: string) {
+  return app.inject({
+    method: 'POST',
+    url: '/v1/traces',
+    headers: {
+      'content-type': type,
+      ...(token && { authorization: 'Bearer ' + token }),
+      ...(encoding && { 'content-encoding': encoding }),
+    },
+    payload,
+  });
+}
+
+it('authenticates the service token before looking up a workspace key', async () => {
+  const response = await send(JSON.stringify(batch([span])), 'application/json; charset=utf-8');
+  expect(response.statusCode).toBe(200);
+  expect(response.headers['content-type']).toMatch(/^application\/json/);
+  expect(response.json()).toEqual({});
+  expect(resolveWorkspaceKey).not.toHaveBeenCalled();
+});
+
+it('accepts a workspace key looked up by the server', async () => {
+  const response = await send(JSON.stringify(batch([span])), jsonType, workspaceKey);
+  expect(response.statusCode).toBe(200);
+  expect(resolveWorkspaceKey).toHaveBeenCalledExactlyOnceWith(workspaceKey);
+});
+
+it.each(['', 'wrong-token'])('rejects an invalid credential before decoding the payload (%s)', async (token) => {
+  const response = await send('not json', jsonType, token);
+  expect(response.statusCode).toBe(401);
+  expect(response.headers['www-authenticate']).toBe('Bearer');
+  expect(response.json().message).toContain('credential');
+});
+
+it('keeps authentication errors generic when the workspace lookup fails', async () => {
+  resolveWorkspaceKey.mockRejectedValueOnce(new Error('private connection details'));
+  const response = await send('{}', jsonType, workspaceKey);
+  expect(response.statusCode).toBe(503);
+  expect(response.body).not.toContain('private connection details');
+});
+
+it('accepts empty batches and ignores unknown fields as required by OTLP', async () => {
+  expect((await send('{"futureField":true}', jsonType)).statusCode).toBe(200);
+  expect((await send(Buffer.alloc(0), protobufType)).statusCode).toBe(200);
+});
+
+it('accepts a gzip-compressed Protobuf batch with a Protobuf response', async () => {
+  const binarySpan = {
+    ...span,
+    traceId: Buffer.from(span.traceId, 'hex'),
+    spanId: Buffer.from(span.spanId, 'hex'),
+  };
+  const payload = exportRequest.encode(exportRequest.fromObject(batch([binarySpan]))).finish();
+  const response = await send(gzipSync(payload), protobufType, internalToken, 'gzip');
+  expect(response.statusCode).toBe(200);
+  expect(response.headers['content-type']).toBe(protobufType);
+  expect(response.rawPayload).toEqual(Buffer.alloc(0));
+});
+
+it('returns an OTLP Status message for malformed Protobuf', async () => {
+  const response = await send(Buffer.from([0x0a, 0x02, 0x01]), protobufType);
+  expect(response.statusCode).toBe(400);
+  expect(response.headers['content-type']).toBe(protobufType);
+  expect(response.rawPayload.includes('Invalid OTLP trace batch.')).toBe(true);
+});
+
+it.each([
+  ['malformed JSON', '['],
+  ['invalid envelope', '{"resourceSpans":"invalid"}'],
+  ['invalid trace ID', JSON.stringify(batch([{ ...span, traceId: '0'.repeat(32) }]))],
+  ['invalid parent ID', JSON.stringify(batch([{ ...span, parentSpanId: 'not-an-id' }]))],
+  ['invalid enum', JSON.stringify(batch([{ ...span, kind: 'SPAN_KIND_CLIENT' }]))],
+  ['reversed timestamps', JSON.stringify(batch([{ ...span, endTimeUnixNano: span.startTimeUnixNano.slice(0, -1) }]))],
+  ['invalid attributes', JSON.stringify(batch([{ ...span, attributes: [{ key: 'count', value: { intValue: 'wrong' } }] }]))],
+])('rejects %s with a generic JSON Status message', async (_label, payload) => {
+  const response = await send(payload, jsonType);
+  expect(response.statusCode).toBe(400);
+  expect(response.json()).toEqual({ message: 'Invalid OTLP trace batch.' });
+});
+
+it('rejects unsupported media or encodings and malformed gzip', async () => {
+  expect((await send('{}', 'text/plain')).statusCode).toBe(415);
+  expect((await send('{}', jsonType, internalToken, 'deflate')).statusCode).toBe(415);
+  expect((await send('not gzip', jsonType, internalToken, 'gzip')).statusCode).toBe(400);
+});
+
+it('limits body size both on receipt and after decompression', async () => {
+  const largeBatch = JSON.stringify(batch([{ ...span, name: 'a'.repeat(4096) }]));
+  const compressed = gzipSync(largeBatch);
+  expect(compressed.length).toBeLessThan(1024);
+  expect((await send(largeBatch, jsonType)).statusCode).toBe(413);
+  expect((await send(compressed, jsonType, internalToken, 'gzip')).statusCode).toBe(413);
+});

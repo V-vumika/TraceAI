@@ -37,6 +37,9 @@ jobs:
       - name: Typecheck API
         run: pnpm --filter '@traceai/api' typecheck
 
+      - name: Check trace ingest
+        run: pnpm --filter '@traceai/ingest' run typecheck && pnpm --filter '@traceai/ingest' test
+
       - name: Typecheck web
         run: pnpm --filter '@traceai/web' exec tsc --noEmit
 

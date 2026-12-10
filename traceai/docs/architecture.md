@@ -586,10 +586,10 @@ Run mode, trigger type, and node type are planned metadata. Agent tool spans wil
 
 ### 8.2 Ingest Service
 
-- **Endpoint:** `POST /v1/traces` (OTLP/HTTP, protobuf or JSON).
-- **Auth:** internal service token (workers) or workspace API key (external SDKs).
-- **Pipeline:** decode → validate → map OTel attributes to columns → **redact** (workspace rules: email, phone, card-like numbers, custom regex) → **cost** (`model_pricing` lookup, cached) → truncate/offload payloads > 32 KB → `XADD spans:stream`.
-- **Backpressure:** if stream length > threshold → return 429 with Retry-After; the OTel SDK retries with backoff.
+- **Endpoint:** `apps/ingest` serves `POST /v1/traces` on port 4318 by default. It accepts OTLP/HTTP protobuf and JSON, including gzip, and uses the request format for OTLP responses. [OTLP/HTTP specification](https://opentelemetry.io/docs/specs/otlp/#otlphttp)
+- **Auth:** a bearer token must match `INGEST_INTERNAL_TOKEN` or a workspace API key stored in PostgreSQL. The API and ingest share the same hashed-key lookup.
+- **Validation:** ingest checks the trace batch shape, span IDs, timestamps, and known fields. The default 4 MiB body limit applies before and after decompression and is configurable through `INGEST_BODY_LIMIT_BYTES`. The protobuf definitions in `apps/ingest/proto` come from [OpenTelemetry Proto v1.7.0](https://github.com/open-telemetry/opentelemetry-proto/tree/v1.7.0).
+- **Pipeline:** Task 102 returns OTLP success after validation and discards the batch. Later tasks map attributes, redact sensitive values, calculate cost, offload large payloads, and add batches to `spans:stream`. The planned backpressure response is 429 with `Retry-After`.
 
 ### 8.3 Trace Writer
 

@@ -10,6 +10,7 @@ import fastifyCookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
 import { runGateway, runGatewayWebsocketOptions } from "./run-gateway";
 import {
+  apiKeyWorkspace,
   db,
   users,
   workspaces,
@@ -36,7 +37,7 @@ import {
   type RunOptions,
 } from "./runs";
 import { credentialRoutes, validatePublishCredentials } from "./credentials";
-import { apiKeyRoutes, apiKeyWorkspace, readWorkspaceBearer } from "./api-keys";
+import { apiKeyRoutes, readWorkspaceBearer } from "./api-keys";
 import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
 import { compareVersionGraphs } from "./version-diff";
 import argon2 from "argon2";

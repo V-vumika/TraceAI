@@ -124,7 +124,7 @@ The git root is `TraceAI/`. The project lives in `TraceAI/traceai/`. The CI file
 | `packages/engine` | **Started.** Types, step error helpers, graph compiler, expression resolver, and BullMQ dispatcher |
 | `apps/worker` | **Started.** Step claims, Redis graph cache, guarded run startup, and basic scheduling after step completion |
 | `apps/scheduler` | Runs Redis leader election and the 30-second reconciler. Start it with `pnpm --filter @traceai/scheduler start`. |
-| `apps/ingest` | Not created yet |
+| `apps/ingest` | Authenticated OTLP/HTTP trace receiver with batch validation. Start it with `pnpm --filter @traceai/ingest start`. |
 | `packages/llm` | **Started.** Shared TypeScript contract, a local mock provider, and OpenAI chat |
 | `packages/telemetry` | OpenTelemetry SDK, background export, and workflow and provider spans |
 | `clickhouse`, `sandbox`, `crypto`, `shared` | Folders exist, no code yet |
@@ -197,7 +197,7 @@ The worker classifies failures and saves the result in `StepError.retryable`. Te
 
 The API, scheduler, and worker batch OpenTelemetry exports when an OTLP endpoint is configured. Run spans are recorded after a committed final status. Step, GenAI, and HTTP spans share the run trace. GenAI spans include the requested model and available response model, token counts, and finish reason. PostgreSQL stores each run's trace ID and each step's latest recorded span ID. The run and step detail API responses expose the saved IDs. See [Observability Design](./architecture.md#8-observability-design).
 
-One trace per run, one span per step, child spans for LLM, tool and HTTP calls, following OpenTelemetry with GenAI attributes (model, tokens, finish reason). Spans go to the ingest service (redaction, cost from `model_pricing`), into a Redis Stream, then a batch writer inserts into ClickHouse (batches of 10k rows or 1 s, dead-letter queue after 5 failures). Live UI updates use Redis Pub/Sub on `run:{runId}` and a WebSocket gateway.
+One trace per run, one span per step, child spans for LLM, tool and HTTP calls, following OpenTelemetry with GenAI attributes (model, tokens, finish reason). The ingest service authenticates and validates OTLP batches. Redaction, cost calculation, Redis buffering, and the ClickHouse writer are planned next. Live UI updates use Redis Pub/Sub on `run:{runId}` and a WebSocket gateway.
 
 ---
 
@@ -433,7 +433,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add an authenticated OTLP/HTTP ingest endpoint** (task 102). The demo path still needs ingest, replay, evals, and gated publish.
+2. **Add regex PII redaction to trace ingest** (task 103). The demo path still needs trace storage, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

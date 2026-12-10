@@ -1,11 +1,9 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { apiKeys, db, memberships } from '@traceai/db';
+import { randomBytes } from 'node:crypto';
+import { apiKeys, db, hashWorkspaceKey, memberships, workspaceKeyPrefix } from '@traceai/db';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-const keyPrefix = 'traceai_';
-const keyPattern = /^traceai_[A-Za-z0-9_-]{43}$/;
 const uuid = z.uuid();
 const createSchema = z.strictObject({ name: z.string().trim().min(1).max(100) });
 
@@ -17,22 +15,9 @@ const metadata = {
   createdAt: apiKeys.createdAt,
 };
 
-function hashKey(key: string) {
-  return createHash('sha256').update(key).digest('hex');
-}
-
 export function readWorkspaceBearer(authorization: string | undefined) {
   const token = /^Bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1];
-  return token?.startsWith(keyPrefix) ? token : undefined;
-}
-
-export async function apiKeyWorkspace(key: string) {
-  if (!keyPattern.test(key)) return;
-  const record = await db.query.apiKeys.findFirst({
-    columns: { workspaceId: true },
-    where: eq(apiKeys.keyHash, hashKey(key)),
-  });
-  return record?.workspaceId;
+  return token?.startsWith(workspaceKeyPrefix) ? token : undefined;
 }
 
 type Options = {
@@ -92,13 +77,13 @@ export const apiKeyRoutes: FastifyPluginAsync<Options> = async (app, options) =>
       );
     }
 
-    const key = keyPrefix + randomBytes(32).toString('base64url');
+    const key = workspaceKeyPrefix + randomBytes(32).toString('base64url');
     const [apiKey] = await db
       .insert(apiKeys)
       .values({
         workspaceId,
         name: body.data.name,
-        keyHash: hashKey(key),
+        keyHash: hashWorkspaceKey(key),
         createdBy: request.user.sub,
       })
       .returning(metadata);
