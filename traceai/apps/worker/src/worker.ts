@@ -10,6 +10,7 @@ import {
   type PublishRunEvents,
 } from '@traceai/db';
 import type { Redis } from 'ioredis';
+import { SpanStatusCode, withWorkflowStepSpan, type Span } from '@traceai/telemetry/spans';
 import { loadRunGraph } from './run-graph';
 import {
   runCancellationKey,
@@ -86,7 +87,11 @@ export async function processStepJob(
       }
       return { step, graph, deadlineAt, slot };
     });
-    if (claimed) ready = await executeWithLease(job, redis, onClaimed, claimed, publish);
+    if (claimed) {
+      ready = await withWorkflowStepSpan(job, (span) =>
+        executeWithLease(job, redis, onClaimed, claimed, span, publish),
+      );
+    }
   } catch (error) {
     if (error === workspaceSlotUnavailable) return 'deferred';
     throw error;
@@ -112,11 +117,14 @@ async function executeWithLease(
     deadlineAt: number | null;
     slot: WorkspaceSlot;
   },
+  span: Span,
   publish?: PublishRunEvents,
 ) {
   const leaseId = claimed.slot.token;
   const remainingMs = claimed.deadlineAt === null ? null : claimed.deadlineAt - performance.now();
   if (remainingMs !== null && remainingMs <= 0) {
+    span.setAttribute('step.status', 'timed_out');
+    span.setStatus({ code: SpanStatusCode.ERROR });
     await withRunEvents(db, publish, (tx) => timeOutRun(tx, job.runId));
     return;
   }
@@ -187,13 +195,21 @@ async function executeWithLease(
         durationMs: 0,
       };
     }
-    if (ownership.signal.aborted) return;
+    if (ownership.signal.aborted) {
+      span.setAttribute('step.status', 'lease_lost');
+      return;
+    }
     if (!result) {
       if (deadline.signal.aborted) {
+        span.setAttribute('step.status', 'timed_out');
+        span.setStatus({ code: SpanStatusCode.ERROR });
         await withRunEvents(db, publish, (tx) => timeOutRun(tx, job.runId));
       }
       return;
     }
+    const cancelled = result.status === 'error' && result.error.code === 'cancelled';
+    span.setAttribute('step.status', cancelled ? 'cancelled' : result.status);
+    if (result.status === 'error' && !cancelled) span.setStatus({ code: SpanStatusCode.ERROR });
     return await withRunEvents(
       db,
       publish,

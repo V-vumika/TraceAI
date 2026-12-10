@@ -3,18 +3,23 @@
   "version": "0.1.0",
   "private": true,
   "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./spans": "./src/spans.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "devDependencies": {
-    "@opentelemetry/api": "^1.10.0",
     "@types/node": "^22.0.0",
     "typescript": "^5.0.0",
     "vitest": "^5.0.5"
   },
   "dependencies": {
+    "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/exporter-trace-otlp-proto": "0.302.0",
-    "@opentelemetry/sdk-node": "0.302.0"
+    "@opentelemetry/sdk-node": "0.302.0",
+    "@opentelemetry/sdk-trace": "3.1.2"
   }
 }

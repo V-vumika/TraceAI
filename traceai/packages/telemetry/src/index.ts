@@ -1,5 +1,6 @@
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { NodeSDK } from '@opentelemetry/sdk-node';
+import { workflowIdGenerator } from './spans';
 
 export function startTelemetry(serviceName: string): (() => Promise<void>) | undefined {
   const endpoint = process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?.trim()
@@ -16,6 +17,7 @@ export function startTelemetry(serviceName: string): (() => Promise<void>) | und
     const token = process.env.INGEST_INTERNAL_TOKEN?.trim();
     const sdk = new NodeSDK({
       serviceName: process.env.OTEL_SERVICE_NAME?.trim() || serviceName,
+      idGenerator: workflowIdGenerator,
       autoDetectResources: false,
       // Supplying a trace exporter lets the SDK batch spans using the OTEL_BSP settings.
       traceExporter: new OTLPTraceExporter({

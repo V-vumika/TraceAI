@@ -4,6 +4,7 @@ import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
 import type { ExecContext } from '@traceai/engine';
+import * as telemetry from '@traceai/telemetry/spans';
 import { afterEach, expect, it, vi } from 'vitest';
 import { executeNode } from './executors';
 
@@ -61,6 +62,7 @@ it('uses the mock LLM by default and returns its text and usage', async () => {
 });
 
 it('calls OpenAI with the worker credential and honors safe mode', async () => {
+  const span = vi.spyOn(telemetry, 'withSpan');
   const fetch = vi.fn().mockResolvedValue(
     Response.json({
       choices: [{ message: { role: 'assistant', content: 'Done' }, finish_reason: 'stop' }],
@@ -84,6 +86,14 @@ it('calls OpenAI with the worker credential and honors safe mode', async () => {
     output: 'Mock response: Hello',
   });
   expect(fetch).toHaveBeenCalledTimes(1);
+  expect(span).toHaveBeenNthCalledWith(1, 'gen_ai.chat', {
+    kind: telemetry.SpanKind.CLIENT,
+    attributes: { 'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'openai' },
+  }, expect.any(Function));
+  expect(span).toHaveBeenNthCalledWith(2, 'gen_ai.chat', {
+    kind: telemetry.SpanKind.CLIENT,
+    attributes: { 'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'mock' },
+  }, expect.any(Function));
 });
 
 it('does not look up a stored credential in safe mode or resolve a dynamic credential ID', async () => {
@@ -322,6 +332,7 @@ function mockHttp(
 }
 
 it('sends the configured HTTP method and body through the validated connector', async () => {
+  const span = vi.spyOn(telemetry, 'withSpan');
   const mock = mockHttp(200, '{"ok":true}', '8.8.8.8');
   const node = context('http', {
     method: 'POST',
@@ -335,6 +346,10 @@ it('sends the configured HTTP method and body through the validated connector', 
   });
   expect(mock.connected).toHaveBeenCalledExactlyOnceWith('8.8.8.8');
   expect(mock.send).toHaveBeenCalledExactlyOnceWith('{}');
+  expect(span).toHaveBeenCalledExactlyOnceWith('http.client', {
+    kind: telemetry.SpanKind.CLIENT,
+    attributes: { 'http.request.method': 'POST' },
+  }, expect.any(Function));
   expect(http.mock.calls[0]?.[1]).toMatchObject({
     method: 'POST',
     headers: {

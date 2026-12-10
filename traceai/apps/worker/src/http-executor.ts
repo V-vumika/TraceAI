@@ -4,6 +4,7 @@ import { request as httpsRequest } from 'node:https';
 import { isIP, type LookupFunction } from 'node:net';
 import type { ExecContext } from '@traceai/engine';
 import type { httpConfig } from '@traceai/nodes';
+import { SpanKind, withSpan, type Span } from '@traceai/telemetry/spans';
 import ipaddr from 'ipaddr.js';
 import { NodeExecutionError } from './execution-error';
 
@@ -138,6 +139,19 @@ export async function executeHttp(
   }
   if (context.safeMode) return { status: 200, headers: {}, body: null };
 
+  return withSpan('http.client', {
+    kind: SpanKind.CLIENT,
+    attributes: { 'http.request.method': config.method },
+  }, (span) => sendHttp(config, url, headers, context.signal, span));
+}
+
+async function sendHttp(
+  config: ReturnType<typeof httpConfig.parse>,
+  url: URL,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  span: Span,
+) {
   const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
   const body = config.method === 'GET' ? '' : config.body;
   if (body) headers['content-length'] = String(Buffer.byteLength(body));
@@ -148,7 +162,7 @@ export async function executeHttp(
         {
           method: config.method,
           headers,
-          signal: context.signal,
+          signal,
           lookup: publicLookup,
           agent: false,
         },
@@ -162,6 +176,7 @@ export async function executeHttp(
       request.end(body);
     });
     const status = response.statusCode ?? 0;
+    if (response.statusCode !== undefined) span.setAttribute('http.response.status_code', response.statusCode);
     if (status < 200 || status >= 300) {
       response.destroy();
       throw new NodeExecutionError(
@@ -193,7 +208,7 @@ export async function executeHttp(
     }
     return { status, headers: response.headers, body: output };
   } catch (error) {
-    context.signal.throwIfAborted();
+    signal.throwIfAborted();
     if (error instanceof NodeExecutionError) throw error;
     throw new NodeExecutionError(
       'http-error',

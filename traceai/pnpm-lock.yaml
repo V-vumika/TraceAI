@@ -202,6 +202,9 @@ importers:
       '@traceai/nodes':
         specifier: workspace:*
         version: link:../../packages/nodes
+      '@traceai/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       argon2:
         specifier: ^0.45.1
         version: 0.45.1
@@ -266,6 +269,9 @@ importers:
       '@traceai/nodes':
         specifier: workspace:*
         version: link:../../packages/nodes
+      '@traceai/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       drizzle-orm:
         specifier: 0.44.7
         version: 0.44.7(postgres@3.4.9)
@@ -437,6 +443,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@traceai/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
       drizzle-orm:
         specifier: ^0.44.5
         version: 0.44.7(postgres@3.4.9)
@@ -512,16 +521,19 @@ importers:
 
   packages/telemetry:
     dependencies:
+      '@opentelemetry/api':
+        specifier: ^1.10.0
+        version: 1.10.0
       '@opentelemetry/exporter-trace-otlp-proto':
         specifier: 0.302.0
         version: 0.302.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/sdk-node':
         specifier: 0.302.0
         version: 0.302.0(@opentelemetry/api@1.10.0)(supports-color@7.2.0)
+      '@opentelemetry/sdk-trace':
+        specifier: 3.1.2
+        version: 3.1.2(@opentelemetry/api@1.10.0)
     devDependencies:
-      '@opentelemetry/api':
-        specifier: ^1.10.0
-        version: 1.10.0
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.5

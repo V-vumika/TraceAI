@@ -562,26 +562,26 @@ The guard rejects private, loopback, link-local, and IANA special-purpose ranges
 
 ## 8. Observability Design
 
-The worker starts the OpenTelemetry Node SDK when it has an OTLP endpoint. The SDK batches finished spans in a bounded queue and sends them over HTTP with protobuf encoding. Exports happen in the background with a three-second timeout per batch. After the worker finishes active steps during shutdown, it asks the SDK to flush its queue.
+The API, scheduler, and worker start the OpenTelemetry Node SDK when they have an OTLP endpoint. Each SDK batches finished spans in a bounded queue and sends them over HTTP with protobuf encoding. Exports happen in the background with a three-second timeout per batch. On shutdown the services finish their work and ask the SDK to flush its queue.
 
-Set `OTEL_EXPORTER_OTLP_ENDPOINT` to a base URL or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full trace URL. The worker uses `traceai-worker` as its service name, with `OTEL_SERVICE_NAME` as an optional override. `INGEST_INTERNAL_TOKEN`, when set, is sent as an Authorization bearer token. Leave the endpoints blank or set `OTEL_SDK_DISABLED=true` to keep export off. [OpenTelemetry OTLP exporter configuration](https://opentelemetry.io/docs/specs/otel/protocol/exporter/)
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to a base URL or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full trace URL. Service names default to `traceai-api`, `traceai-scheduler`, and `traceai-worker`, with `OTEL_SERVICE_NAME` as an optional override. `INGEST_INTERNAL_TOKEN`, when set, is sent as an Authorization bearer token. Leave the endpoints blank or set `OTEL_SDK_DISABLED=true` to keep export off. [OpenTelemetry OTLP exporter configuration](https://opentelemetry.io/docs/specs/otel/protocol/exporter/)
 
 ### 8.1 Span Model
 
 ```
-workflow.run              (root; attributes: run_id, workflow_id, version_id, mode, trigger_type)
-├── workflow.step         (node_id, node_type, attempt, status)
-│   └── gen_ai.chat       (gen_ai.system, gen_ai.request.model, usage tokens, cost_usd)
+workflow.run              (root; attributes: run_id, workflow_id, version_id, status)
+├── workflow.step         (node_id, iteration, attempt, resumed, step.status)
+│   └── gen_ai.chat       (gen_ai.operation.name, gen_ai.provider.name)
 ├── workflow.step
-│   └── http.client       (http.method, url (redacted query), status_code)
-└── workflow.step (agent)
-    ├── gen_ai.chat       (iteration 1)
-    ├── tool.call         (tool name, args, result)
-    └── gen_ai.chat       (iteration 2)
+│   └── http.client       (http.request.method, http.response.status_code)
+└── workflow.step         (later attempt or resumed execution)
 ```
 
-- `trace_id` is generated at run creation and stored on `runs`, so the UI can jump from a run directly to its trace.
-- Each step span ID is stored on `step_runs.span_id` for the canvas ↔ trace link.
+`workflow.run` covers the time from run creation to completion. The service that commits the terminal status records the root span after the commit, including for trigger-only runs and scheduler timeouts. The run UUID determines its trace ID and root span ID, so workers can attach a `workflow.step` span after each successful claim, including retries or resumes on another worker. With matching parent-based sampling settings, the same trace ID keeps the sampling decision consistent across services. A receiver can see step spans before the run completes and its root span arrives.
+
+Worker spans wrap GenAI calls and actual outbound HTTP requests under the active step. `gen_ai.chat` records the provider and operation. `http.client` records the HTTP method and response status when available. Spans exclude prompts, URLs, headers, payloads, credentials, and raw exception details. Model and usage details are planned for task 101. [OpenTelemetry HTTP span conventions](https://opentelemetry.io/docs/specs/semconv/http/http-spans/) [OpenTelemetry GenAI attributes](https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/)
+
+Task 100 will store the run trace ID and step span ID in PostgreSQL for trace links from the UI. Run mode, trigger type, and node type are planned metadata. Agent tool spans will cover calls made during later agent iterations.
 
 ### 8.2 Ingest Service
 

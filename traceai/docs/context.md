@@ -126,7 +126,8 @@ The git root is `TraceAI/`. The project lives in `TraceAI/traceai/`. The CI file
 | `apps/scheduler` | Runs Redis leader election and the 30-second reconciler. Start it with `pnpm --filter @traceai/scheduler start`. |
 | `apps/ingest` | Not created yet |
 | `packages/llm` | **Started.** Shared TypeScript contract, a local mock provider, and OpenAI chat |
-| `clickhouse`, `telemetry`, `sandbox`, `crypto`, `shared` | Folders exist, no code yet |
+| `packages/telemetry` | OpenTelemetry SDK, background export, and workflow and provider spans |
+| `clickhouse`, `sandbox`, `crypto`, `shared` | Folders exist, no code yet |
 
 ---
 
@@ -194,7 +195,7 @@ The worker classifies failures and saves the result in `StepError.retryable`. Te
 
 ## 7. Observability design (summary)
 
-The worker now starts an OpenTelemetry SDK when an OTLP endpoint is configured (task 98). It batches exports in the background and flushes at shutdown. Workflow span creation is task 99 and the ingest endpoint is task 102. See [Observability Design](./architecture.md#8-observability-design).
+The API, scheduler, and worker batch OpenTelemetry exports when an OTLP endpoint is configured. Run spans are recorded after a committed final status. Step, GenAI, and HTTP spans share the run trace. Persisting trace and span IDs is task 100 and the ingest endpoint is task 102. See [Observability Design](./architecture.md#8-observability-design).
 
 One trace per run, one span per step, child spans for LLM, tool and HTTP calls, following OpenTelemetry with GenAI attributes (model, tokens, finish reason). Spans go to the ingest service (redaction, cost from `model_pricing`), into a Redis Stream, then a batch writer inserts into ClickHouse (batches of 10k rows or 1 s, dead-letter queue after 5 failures). Live UI updates use Redis Pub/Sub on `run:{runId}` and a WebSocket gateway.
 
@@ -432,7 +433,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add workflow, step, GenAI, and HTTP spans** (task 99). The demo path still needs ingest, replay, evals, and gated publish.
+2. **Store run trace IDs and step span IDs** (task 100). The demo path still needs ingest, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

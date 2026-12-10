@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import {
   apiKeys,
   db,
+  insertRun,
   memberships,
   scheduleTriggers,
   stepRuns,
@@ -11,7 +12,9 @@ import {
   webhookTriggers,
   workflowRuns,
   workflowVersions,
+  withRunEvents,
 } from "@traceai/db";
+import * as telemetry from "@traceai/telemetry/spans";
 import { app } from "./server";
 import { persistRun } from "./runs";
 import { StepDispatcher } from "@traceai/engine";
@@ -454,6 +457,14 @@ describe("Workflow routes", () => {
 
   it("completes a trigger-only run without dispatching any step jobs", async () => {
     const versionId = await storeVersion(7, smallGraph);
+    const record = vi.spyOn(telemetry, "recordFinishedWorkflowRun");
+    await expect(withRunEvents(db, undefined, async (tx) => {
+      await insertRun(tx, {
+        workflowId, versionId, input: {}, steps: [{ nodeId: triggerNode.id, status: "succeeded" }],
+      });
+      throw new Error("Fixture rollback");
+    })).rejects.toThrow("Fixture rollback");
+    expect(record).not.toHaveBeenCalled();
     const enqueue = vi.spyOn(StepDispatcher.prototype, "enqueue").mockResolvedValueOnce(undefined);
     const response = await startRun(versionId, {});
     expect(response.statusCode).toBe(202);
@@ -462,6 +473,9 @@ describe("Workflow routes", () => {
     expect(run).toMatchObject({ status: "succeeded", finishedAt: expect.any(Date) });
     expect(run?.startedAt).toEqual(run?.finishedAt);
     expect(enqueue).toHaveBeenCalledExactlyOnceWith([]);
+    expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: runId, workflowId, workflowVersionId: versionId, status: "succeeded",
+    }));
   });
 
   it("returns the committed run ID and preserves ready steps when Redis rejects delivery", async () => {

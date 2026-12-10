@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRunEventPublisher, StepDispatcher, stepRedisConnection } from '@traceai/engine';
+import { startTelemetry } from '@traceai/telemetry';
 import { Redis } from 'ioredis';
 import { runLeaderElection } from './leader-election';
 
@@ -10,6 +11,7 @@ async function main() {
   const { client } = await import('@traceai/db');
   const { runReconciler } = await import('./reconciler');
   const { runSchedules } = await import('./schedules');
+  const stopTelemetry = startTelemetry('traceai-scheduler');
 
   const options = {
     lazyConnect: true,
@@ -68,7 +70,7 @@ async function main() {
     redis.disconnect();
     await leadershipWork;
     runEvents.close();
-    await Promise.all([dispatcher.close(), client.end()]);
+    await Promise.all([dispatcher.close(), client.end(), stopTelemetry?.()]);
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }

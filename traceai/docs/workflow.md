@@ -429,7 +429,7 @@ When run or step events arrive, the client refreshes the saved snapshot. A burst
 
 ### B12. Tracing & Ingestion Pipeline
 
-The worker SDK and background batch exporter are wired. Configure an OTLP endpoint to enable export. Workflow spans and the ingest service are the next tracing milestones. See [Observability Design](./architecture.md#8-observability-design) for worker settings.
+The API, scheduler, and worker export spans in the background when an OTLP endpoint is configured. The ingest service is upcoming. See [Observability Design](./architecture.md#8-observability-design) for service settings.
 
 ```mermaid
 flowchart LR
@@ -444,11 +444,7 @@ flowchart LR
 ```
 
 **Steps:**
-1. Workers create spans with the OpenTelemetry SDK:
-   - `workflow.run` (root span = the run)
-   - `workflow.step` (one per step attempt)
-   - `gen_ai.*` child spans for LLM calls (model, tokens, finish reason)
-   - `http.client` spans for HTTP nodes
+1. The service that commits the final run status records `workflow.run`. The worker records `workflow.step` for each claimed execution and records `gen_ai.chat` or `http.client` under that step when it makes those calls. The run UUID keeps attempts on the same trace across workers.
 2. A batch span processor queues completed spans and exports them asynchronously over OTLP/HTTP. The queue is bounded. A metric for dropped spans is planned.
 3. The ingest service:
    - authenticates (internal token / workspace API key)

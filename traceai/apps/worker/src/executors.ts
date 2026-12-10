@@ -1,6 +1,7 @@
 import type { ExecContext, NodeResult } from '@traceai/engine';
 import { MockProvider, MockProviderError, OpenAIProvider, OpenAIProviderError } from '@traceai/llm';
 import { delayConfig, httpConfig, javascriptConfig, llmConfig, mergeConfig } from '@traceai/nodes';
+import { SpanKind, withSpan } from '@traceai/telemetry/spans';
 import { classifyExecutionError, NodeExecutionError } from './execution-error';
 import { executeHttp } from './http-executor';
 import { executeJavaScript } from './javascript-executor';
@@ -91,14 +92,24 @@ async function runNode(
       const chat = async (key?: string): Promise<NodeOutput> => {
         const token = key?.trim();
         try {
-          const response = await provider.chat(
+          const response = await withSpan(
+            'gen_ai.chat',
             {
-              model: config.model,
-              messages: [{ role: 'user', content: config.prompt }],
-              temperature: config.temperature,
-              maxTokens: config.maxTokens,
+              kind: SpanKind.CLIENT,
+              attributes: {
+                'gen_ai.operation.name': 'chat',
+                'gen_ai.provider.name': provider === openai ? 'openai' : 'mock',
+              },
             },
-            { signal: context.signal, apiKey: token },
+            () => provider.chat(
+              {
+                model: config.model,
+                messages: [{ role: 'user', content: config.prompt }],
+                temperature: config.temperature,
+                maxTokens: config.maxTokens,
+              },
+              { signal: context.signal, apiKey: token },
+            ),
           );
           if (token && response.content.includes(token)) {
             throw new NodeExecutionError(

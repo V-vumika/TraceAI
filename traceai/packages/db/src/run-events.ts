@@ -1,9 +1,13 @@
+import { recordFinishedWorkflowRun } from '@traceai/telemetry/spans';
 import type { db } from './client';
 import { stepRuns, workflowRuns } from './schema';
 import type { RunTransaction } from './state-machine';
 
 export const runEventColumns = {
   id: workflowRuns.id,
+  workflowId: workflowRuns.workflowId,
+  workflowVersionId: workflowRuns.workflowVersionId,
+  createdAt: workflowRuns.createdAt,
   status: workflowRuns.status,
   finishedAt: workflowRuns.finishedAt,
 };
@@ -36,7 +40,8 @@ export type RunEvent =
     };
 
 export type PublishRunEvents = (events: readonly RunEvent[]) => Promise<void>;
-const pendingEvents = new WeakMap<object, RunEvent[]>();
+type FinishedRun = RunRow & { finishedAt: Date };
+const pendingEvents = new WeakMap<object, { live: RunEvent[] | undefined; finished: FinishedRun[] }>();
 
 export async function withRunEvents<T>(
   database: Pick<typeof db, 'transaction'>,
@@ -44,18 +49,18 @@ export async function withRunEvents<T>(
   operation: (tx: RunTransaction) => Promise<T>,
   config?: Parameters<typeof db.transaction>[1],
 ): Promise<T> {
-  if (!publish) return database.transaction(operation, config);
-
-  const events: RunEvent[] = [];
+  const live: RunEvent[] | undefined = publish ? [] : undefined;
+  const finished: FinishedRun[] = [];
   const result = await database.transaction((tx) => {
-    pendingEvents.set(tx, events);
+    pendingEvents.set(tx, { live, finished });
     return operation(tx);
   }, config);
 
   // PostgreSQL has committed. Live notifications cannot fail the operation.
-  if (events.length > 0) {
+  for (const run of finished) recordFinishedWorkflowRun(run);
+  if (publish && live?.length) {
     void Promise.resolve()
-      .then(() => publish(events))
+      .then(() => publish(live))
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         console.warn('Run events could not be published', message);
@@ -66,7 +71,10 @@ export async function withRunEvents<T>(
 
 export function recordRunUpdate(connection: object, row: RunRow | undefined) {
   if (!row) return;
-  pendingEvents.get(connection)?.push({
+  const events = pendingEvents.get(connection);
+  if (!events) return;
+  if (row.finishedAt) events.finished.push({ ...row, finishedAt: row.finishedAt });
+  events.live?.push({
     type: 'run.updated',
     runId: row.id,
     status: row.status,
@@ -75,7 +83,7 @@ export function recordRunUpdate(connection: object, row: RunRow | undefined) {
 }
 
 export function recordStepUpdates(connection: object, rows: readonly StepRow[]) {
-  const events = pendingEvents.get(connection);
+  const events = pendingEvents.get(connection)?.live;
   if (!events) return;
   for (const { id, runId, nodeId, iteration, status, attempt, startedAt, finishedAt } of rows) {
     events.push({

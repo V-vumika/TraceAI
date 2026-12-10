@@ -2,6 +2,7 @@ import Fastify, { FastifyReply, FastifyRequest } from "fastify";
 import { STATUS_CODES } from "node:http";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
+import { startTelemetry } from "@traceai/telemetry";
 import { config } from "dotenv";
 import path from "node:path";
 import fastifyJwt from "@fastify/jwt";
@@ -1171,6 +1172,8 @@ app.post("/auth/logout", async (_request, reply) => {
 // Startup / shutdown
 // ---------------------------------------------------------------------------
 const start = async () => {
+  const stopTelemetry = startTelemetry("traceai-api");
+  if (stopTelemetry) app.addHook("onClose", stopTelemetry);
   try {
     await app.listen({
       port: env.PORT,
