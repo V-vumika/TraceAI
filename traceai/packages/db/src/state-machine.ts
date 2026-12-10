@@ -104,21 +104,33 @@ export function ownsStepLease(leaseId: string) {
   return and(eq(stepRuns.leaseId, leaseId), gt(stepRuns.leaseExpiresAt, sql`clock_timestamp()`));
 }
 
+type RunningStepLease = { id: string; attempt: number; leaseId: string };
+
+function runningStepLease({ id, attempt, leaseId }: RunningStepLease) {
+  return and(
+    eq(stepRuns.id, id),
+    eq(stepRuns.attempt, attempt),
+    eq(stepRuns.status, 'running'),
+    ownsStepLease(leaseId),
+  );
+}
+
+export async function recordStepSpan(
+  connection: UpdateConnection,
+  lease: RunningStepLease,
+  spanId: string,
+) {
+  await connection.update(stepRuns).set({ spanId }).where(runningStepLease(lease));
+}
+
 export async function renewStepLease(
   connection: UpdateConnection,
-  { id, attempt, leaseId }: { id: string; attempt: number; leaseId: string },
+  lease: RunningStepLease,
 ): Promise<boolean> {
   const [renewed] = await connection
     .update(stepRuns)
     .set({ leaseExpiresAt: stepLeaseExpiry })
-    .where(
-      and(
-        eq(stepRuns.id, id),
-        eq(stepRuns.attempt, attempt),
-        eq(stepRuns.status, 'running'),
-        ownsStepLease(leaseId),
-      ),
-    )
+    .where(runningStepLease(lease))
     .returning({ id: stepRuns.id });
   return Boolean(renewed);
 }

@@ -581,7 +581,9 @@ workflow.run              (root; attributes: run_id, workflow_id, version_id, st
 
 Worker spans wrap GenAI calls and actual outbound HTTP requests under the active step. `gen_ai.chat` records the provider and operation. `http.client` records the HTTP method and response status when available. Spans exclude prompts, URLs, headers, payloads, credentials, and raw exception details. Model and usage details are planned for task 101. [OpenTelemetry HTTP span conventions](https://opentelemetry.io/docs/specs/semconv/http/http-spans/) [OpenTelemetry GenAI attributes](https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/)
 
-Task 100 will store the run trace ID and step span ID in PostgreSQL for trace links from the UI. Run mode, trigger type, and node type are planned metadata. Agent tool spans will cover calls made during later agent iterations.
+PostgreSQL stores the trace ID generated from each run UUID, including rows created before tracing was added. The worker saves the latest recorded `workflow.step` span ID while it still owns the step's lease. The ID can change on a retry or resume. Steps with no recorded worker span have a null span ID. The workspace-scoped run and step detail responses expose these IDs as `run.traceId` and `step.spanId` for future trace links. A stored ID does not guarantee that the collector received the span.
+
+Run mode, trigger type, and node type are planned metadata. Agent tool spans will cover calls made during later agent iterations.
 
 ### 8.2 Ingest Service
 

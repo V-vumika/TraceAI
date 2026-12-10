@@ -2,6 +2,7 @@ import { DelayedError, Worker, type WorkerOptions } from 'bullmq';
 import {
   db,
   lockRun,
+  recordStepSpan,
   remainingRunDurationMs,
   renewStepLease,
   timeOutRun,
@@ -121,6 +122,16 @@ async function executeWithLease(
   publish?: PublishRunEvents,
 ) {
   const leaseId = claimed.slot.token;
+  // The no-op tracer can return the parent's context. Only save a recorded step ID.
+  if (span.isRecording()) {
+    await recordStepSpan(
+      db,
+      { id: claimed.step.id, attempt: job.attempt, leaseId },
+      span.spanContext().spanId,
+    ).catch(() => {
+      console.warn('Could not save the step span ID', { runId: job.runId, nodeId: job.nodeId });
+    });
+  }
   const remainingMs = claimed.deadlineAt === null ? null : claimed.deadlineAt - performance.now();
   if (remainingMs !== null && remainingMs <= 0) {
     span.setAttribute('step.status', 'timed_out');

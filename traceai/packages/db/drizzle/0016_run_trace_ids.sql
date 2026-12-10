@@ -1,0 +1,2 @@
+ALTER TABLE "step_runs" ADD COLUMN "span_id" char(16);--> statement-breakpoint
+ALTER TABLE "workflow_runs" ADD COLUMN "trace_id" char(32) GENERATED ALWAYS AS (replace("id"::text, '-', '')) STORED NOT NULL;

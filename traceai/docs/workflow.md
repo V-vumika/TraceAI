@@ -224,7 +224,8 @@ sequenceDiagram
     C->>API: Start run (workflowId, input)
     API->>API: Auth, rate limit, resolve published version
     API->>PG: BEGIN
-    API->>PG: INSERT run (status=queued, input, version_id, trace_id)
+    API->>PG: INSERT run (status=queued, input, version_id)
+    Note over PG: PostgreSQL generates trace_id from the run UUID
     API->>PG: INSERT step_runs for every node (status=pending)
     API->>PG: Mark trigger step succeeded (output = input)
     API->>PG: Compute ready nodes (dependencies satisfied) → status=queued
@@ -444,7 +445,7 @@ flowchart LR
 ```
 
 **Steps:**
-1. The service that commits the final run status records `workflow.run`. The worker records `workflow.step` for each claimed execution and records `gen_ai.chat` or `http.client` under that step when it makes those calls. The run UUID keeps attempts on the same trace across workers.
+1. PostgreSQL stores the trace ID when a run is created. The service that commits the final run status records `workflow.run`. The worker saves each recorded `workflow.step` span ID using the active lease, then records `gen_ai.chat` or `http.client` under that step when it makes those calls. The run UUID keeps attempts on the same trace across workers.
 2. A batch span processor queues completed spans and exports them asynchronously over OTLP/HTTP. The queue is bounded. A metric for dropped spans is planned.
 3. The ingest service:
    - authenticates (internal token / workspace API key)

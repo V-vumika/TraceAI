@@ -100,7 +100,7 @@
 - [x] **97.** Simple version diff endpoint
 - [x] **98.** OTel SDK with async batch exporter
 - [x] **99.** Spans: workflow.run, workflow.step, gen_ai, http.client
-- [ ] **100.** Store trace_id on runs and span_id on step_runs
+- [x] **100.** Store trace_id on runs and span_id on step_runs
 - [ ] **101.** GenAI attributes (model, tokens, finish reason)
 - [ ] **102.** POST /v1/traces (OTLP/HTTP) with auth + validation
 - [ ] **103.** Regex PII redaction

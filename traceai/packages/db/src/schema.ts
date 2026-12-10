@@ -1,4 +1,6 @@
+import { sql } from "drizzle-orm";
 import {
+  char,
   pgTable,
   text,
   timestamp,
@@ -135,6 +137,9 @@ export const scheduleTriggers = pgTable(
   .references(() => workflowVersions.id),
   status: text("status").notNull(),
   input: jsonb("input"),
+  traceId: char("trace_id", { length: 32 })
+    .generatedAlwaysAs(sql`replace("id"::text, '-', '')`)
+    .notNull(),
   output: jsonb("output"),
   maxDurationMs: integer("max_duration_ms"),
   startedAt: timestamp("started_at"),
@@ -158,6 +163,7 @@ export const scheduleTriggers = pgTable(
   resumeAt: timestamp("resume_at", { withTimezone: true }),
   leaseId: uuid("lease_id"),
   leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+  spanId: char("span_id", { length: 16 }),
   status: text("status").notNull(),
   branch: text("branch"),
   input: jsonb("input"),

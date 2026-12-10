@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   client,
   db,
+  recordStepSpan,
   renewStepLease,
   stepRuns,
   transitionRun,
@@ -24,6 +25,7 @@ import {
   stepRedisConnection,
   type StepJob,
 } from '@traceai/engine';
+import * as telemetry from '@traceai/telemetry/spans';
 import { createGraphRedis } from './graph-cache';
 import { claimStep } from './claim';
 import { createStepWorker, processStepJob } from './worker';
@@ -132,17 +134,49 @@ describe('worker claims in PostgreSQL', () => {
     const second = await claimStep(data);
     if (!second?.leaseId) throw new Error('Expected a new lease after re-claim');
     expect(second.leaseId).not.toBe(first.leaseId);
+    await recordStepSpan(
+      db,
+      { id: second.id, attempt: second.attempt, leaseId: second.leaseId },
+      '1234567890abcdef',
+    );
+    await recordStepSpan(db, original, 'fedcba0987654321');
     expect(await renewStepLease(db, original)).toBe(false);
     expect(await transitionStep(db, first, 'running', 'succeeded')).toBeUndefined();
     expect(await transitionStep(db, data, 'running', 'succeeded')).toBeUndefined();
     expect(await transitionStep(db, second, 'running', 'succeeded')).toMatchObject({
       status: 'succeeded',
+      spanId: '1234567890abcdef',
       leaseId: null,
       leaseExpiresAt: null,
     });
     expect(
       await renewStepLease(db, { id: second.id, attempt: second.attempt, leaseId: second.leaseId }),
     ).toBe(false);
+  }, 30000);
+
+  it('saves the recording span ID before processing and leaves untraced steps empty', async () => {
+    const traced = await seedStep('recorded-span');
+    const untraced = await seedStep('no-recorded-span');
+    const spanId = '0123456789abcdef';
+    const span = {
+      isRecording: () => true,
+      spanContext: () => ({ traceId: runId.replaceAll('-', ''), spanId, traceFlags: 1 }),
+    } as telemetry.Span;
+    const handler = vi.fn(async (step: typeof traced) => {
+      const stored = await db.query.stepRuns.findFirst({ where: eq(stepRuns.id, step.id) });
+      expect(stored?.spanId).toBe(step.id === traced.id ? spanId : null);
+    });
+
+    const withSpan = vi
+      .spyOn(telemetry, 'withWorkflowStepSpan')
+      .mockImplementationOnce((_job, execute) => execute(span));
+    try {
+      await processStepJob(job(traced.nodeId), redis, handler, dispatcher);
+      await processStepJob(job(untraced.nodeId), redis, handler, dispatcher);
+      expect(handler).toHaveBeenCalledTimes(2);
+    } finally {
+      withSpan.mockRestore();
+    }
   }, 30000);
 
   it('claims only the matching retry attempt after its deadline', async () => {

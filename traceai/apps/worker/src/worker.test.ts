@@ -22,6 +22,7 @@ import {
 vi.mock('@traceai/db', () => ({
   db: { transaction: (fn: (tx: object) => unknown) => fn({}) },
   lockRun: vi.fn(),
+  recordStepSpan: vi.fn(),
   remainingRunDurationMs: vi.fn(),
   renewStepLease: vi.fn(),
   timeOutRun: vi.fn(),
@@ -49,6 +50,7 @@ const claimed: ClaimedStep = {
   resumeAt: null,
   leaseId: 'lease',
   leaseExpiresAt: new Date(),
+  spanId: null,
   status: 'running',
   branch: null,
   startedAt: new Date(),

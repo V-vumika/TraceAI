@@ -400,6 +400,7 @@ describe("Workflow routes", () => {
     if (!run) throw new Error("Expected an inspector run fixture.");
     const fields = {
       nodeId: "inspect",
+      spanId: "0123456789abcdef",
       status: "failed",
       input: { document: 42 },
       output: null,
@@ -470,7 +471,11 @@ describe("Workflow routes", () => {
     expect(response.statusCode).toBe(202);
     const { runId } = response.json<{ runId: string }>();
     const run = await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) });
-    expect(run).toMatchObject({ status: "succeeded", finishedAt: expect.any(Date) });
+    const traceId = runId.replaceAll("-", "");
+    expect(run).toMatchObject({ status: "succeeded", finishedAt: expect.any(Date), traceId });
+    const snapshot = await app.inject({ method: "GET", url: `/api/v1/runs/${runId}`, headers: owner });
+    expect(snapshot.statusCode).toBe(200);
+    expect(snapshot.json()).toMatchObject({ run: { id: runId, traceId }, steps: [{ spanId: null }] });
     expect(run?.startedAt).toEqual(run?.finishedAt);
     expect(enqueue).toHaveBeenCalledExactlyOnceWith([]);
     expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
