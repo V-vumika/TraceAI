@@ -346,48 +346,22 @@ On publish, the API **compiles** the graph to confirm its execution order and ch
 
 ### 5.1 Spans Table
 
-```sql
-CREATE TABLE spans
-(
-    workspace_id      UUID,
-    trace_id          FixedString(32),
-    span_id           FixedString(16),
-    parent_span_id    FixedString(16),
-    run_id            UUID,
-    step_run_id       Nullable(UUID),
-    workflow_id       UUID,
-    version_id        UUID,
-    node_id           LowCardinality(String),
-    node_type         LowCardinality(String),
-    span_kind         LowCardinality(String),   -- run | step | llm | tool | http | eval
-    name              String,
-    status            LowCardinality(String),   -- ok | error
-    start_time        DateTime64(6, 'UTC'),
-    end_time          DateTime64(6, 'UTC'),
-    duration_ms       Float64,
-    attempt           UInt16,
-    -- GenAI fields (OTel GenAI semantic conventions mapped to columns)
-    gen_ai_system     LowCardinality(String),   -- openai | anthropic | ...
-    gen_ai_model      LowCardinality(String),
-    input_tokens      UInt32,
-    output_tokens     UInt32,
-    cost_usd          Float64,
-    -- payloads (redacted) — large ones offloaded to S3
-    input             String  CODEC(ZSTD(3)),
-    output            String  CODEC(ZSTD(3)),
-    payload_ref       String,                   -- S3 key when offloaded
-    error_type        LowCardinality(String),
-    error_message     String,
-    attributes        Map(String, String),
-    mode              LowCardinality(String),   -- production | test | replay | eval
-    INDEX idx_error error_message TYPE tokenbf_v1(8192, 3, 0) GRANULARITY 4,
-    INDEX idx_trace trace_id TYPE bloom_filter GRANULARITY 4
-)
-ENGINE = MergeTree
-PARTITION BY toYYYYMM(start_time)
-ORDER BY (workspace_id, toStartOfHour(start_time), workflow_id, trace_id, span_id)
-TTL toDateTime(start_time) + INTERVAL 30 DAY;      -- per-workspace retention handled by deletion jobs
+The [spans migration](../packages/clickhouse/migrations/001_spans.sql) creates the `traceai.spans` MergeTree table. It partitions spans by UTC month and orders them by workspace, hour, workflow, trace, and span. The trace ID Bloom filter and the error-message token index support trace lookup and error search.
+
+- Trace and span IDs use fixed-width hex strings. Parent, workflow, version, run, and step-run IDs are nullable so root and external spans can omit unavailable IDs.
+- Start and end times retain microsecond precision in UTC. Each span stores its name, status, duration, attempt, node information, and mode.
+- GenAI provider and model have dedicated columns. Token counts use 64-bit integers. Missing usage and an unknown cost stay null, and a known free call can store zero.
+- Redacted input and output use ZSTD compression. `payload_bucket` and `payload_ref` point to offloaded batches. Error details and additional attributes have their own fields.
+- ClickHouse expires rows 30 days after their start time during background maintenance. Per-workspace retention jobs are planned.
+
+Docker Compose applies the migration when it initializes a fresh ClickHouse volume. On an existing local volume, run this command from the project directory in PowerShell. [ClickHouse Docker initialization](https://hub.docker.com/_/clickhouse)
+
+```powershell
+Get-Content -Raw packages/clickhouse/migrations/001_spans.sql |
+  docker compose exec -T clickhouse clickhouse-client --multiquery
 ```
+
+The migration can be applied again without replacing the table or its rows.
 
 ### 5.2 Aggregates (Materialized View)
 
