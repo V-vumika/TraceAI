@@ -7,6 +7,10 @@ import {
   uuid,
   jsonb,
   integer,
+  check,
+  date,
+  numeric,
+  primaryKey,
   uniqueIndex,
   index,
   customType,
@@ -41,6 +45,26 @@ import {
   });
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+
+export const modelPricing = pgTable(
+  "model_pricing",
+  {
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    inputPer1m: numeric("input_per_1m", { precision: 18, scale: 8 }).notNull(),
+    outputPer1m: numeric("output_per_1m", { precision: 18, scale: 8 }).notNull(),
+    effectiveFrom: date("effective_from").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.provider, table.model, table.effectiveFrom] }),
+    check("model_pricing_nonnegative_rates", sql`
+      ${table.inputPer1m} >= 0 AND ${table.inputPer1m} < 'Infinity'::numeric AND
+      ${table.outputPer1m} >= 0 AND ${table.outputPer1m} < 'Infinity'::numeric
+    `),
+  ],
+);
+
+export type ModelPrice = typeof modelPricing.$inferSelect;
 
 export const apiKeys = pgTable(
   "api_keys",

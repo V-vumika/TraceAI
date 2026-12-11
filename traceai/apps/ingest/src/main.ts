@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createIngestServer, defaultBodyLimit } from './server';
 
 const require = createRequire(import.meta.url);
-const { apiKeyWorkspace, client } = require('@traceai/db') as typeof import('@traceai/db');
+const { apiKeyWorkspace, client, readModelPricing } = require('@traceai/db') as typeof import('@traceai/db');
 
 const env = z.object({
   INGEST_HOST: z.string().min(1).default('127.0.0.1'),
@@ -18,6 +18,7 @@ const app = createIngestServer({
   resolveWorkspaceKey: apiKeyWorkspace,
   bodyLimit: env.INGEST_BODY_LIMIT_BYTES,
   redactionRules: env.INGEST_REDACTION_RULES,
+  loadModelPricing: readModelPricing,
   logger: true,
 });
 app.addHook('onClose', () => client.end());

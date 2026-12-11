@@ -9,6 +9,13 @@ const resolveWorkspaceKey = vi.fn(async (key: string) =>
   key === workspaceKey ? 'fixture-workspace' : undefined,
 );
 const onBatch = vi.fn<(batch: TraceBatch) => void>();
+const loadModelPricing = vi.fn(async () => [{
+  provider: 'openai',
+  model: 'served-model',
+  effectiveFrom: '2025-12-01',
+  inputPer1m: '2',
+  outputPer1m: '4',
+}]);
 const span = {
   traceId: '7B2819DB126BDB5ACA27A2089F7F4FF3',
   spanId: '0A7E3BA732CFD2EB',
@@ -27,7 +34,8 @@ let app: ReturnType<typeof createIngestServer>;
 beforeEach(() => {
   resolveWorkspaceKey.mockClear();
   onBatch.mockClear();
-  app = createIngestServer({ internalToken, resolveWorkspaceKey, onBatch, bodyLimit: 1024 });
+  loadModelPricing.mockClear();
+  app = createIngestServer({ internalToken, resolveWorkspaceKey, loadModelPricing, onBatch, bodyLimit: 1024 });
 });
 
 afterEach(async () => app.close());
@@ -51,6 +59,27 @@ it('authenticates the service token before looking up a workspace key', async ()
   expect(response.headers['content-type']).toMatch(/^application\/json/);
   expect(response.json()).toEqual({});
   expect(resolveWorkspaceKey).not.toHaveBeenCalled();
+  expect(loadModelPricing).not.toHaveBeenCalled();
+});
+
+it('adds the estimated cost to the redacted batch without changing the OTLP response', async () => {
+  const attributes = [
+    { key: 'gen_ai.provider.name', value: { stringValue: 'openai' } },
+    { key: 'gen_ai.request.model', value: { stringValue: 'requested-alias' } },
+    { key: 'gen_ai.response.model', value: { stringValue: 'served-model' } },
+    { key: 'gen_ai.usage.input_tokens', value: { intValue: '1000' } },
+    { key: 'gen_ai.usage.output_tokens', value: { intValue: 250 } },
+    { key: 'contact', value: { stringValue: 'alice@example.test' } },
+    { key: 'traceai.cost.usd', value: { doubleValue: 999 } },
+  ];
+  const response = await send(JSON.stringify(batch([{ ...span, attributes }])), jsonType);
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({});
+  expect(onBatch).toHaveBeenCalledExactlyOnceWith(batch([{ ...span, attributes: [
+    ...attributes.slice(0, 5),
+    { key: 'contact', value: { stringValue: '[REDACTED]' } },
+    { key: 'traceai.cost.usd', value: { doubleValue: 0.003 } },
+  ] }]));
 });
 
 it('accepts a workspace key looked up by the server', async () => {

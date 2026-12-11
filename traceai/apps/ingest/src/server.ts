@@ -5,6 +5,7 @@ import { gunzip } from 'node:zlib';
 import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify';
 import { encodeOtlpError, jsonType, parseTraceBatch, protobufType, type TraceBatch } from './otlp';
 import { createPiiRedactor, redactTraceBatch } from './redaction';
+import { createTraceCostEnricher, type LoadModelPricing } from './model-pricing';
 
 const route = '/v1/traces';
 export const defaultBodyLimit = 4 * 1024 * 1024;
@@ -16,6 +17,7 @@ type Options = {
   bodyLimit?: number;
   logger?: boolean;
   redactionRules?: string;
+  loadModelPricing?: LoadModelPricing;
   onBatch?: (batch: TraceBatch) => void | Promise<void>;
 };
 
@@ -48,6 +50,7 @@ export function createIngestServer({
   bodyLimit = defaultBodyLimit,
   logger = false,
   redactionRules,
+  loadModelPricing = async () => [],
   onBatch,
 }: Options) {
   const configuredToken = internalToken?.trim();
@@ -57,6 +60,9 @@ export function createIngestServer({
     bodyLimit,
     logger,
     logController: new LogController({ disableRequestLogging: true }),
+  });
+  const enrichCosts = createTraceCostEnricher(loadModelPricing, () => {
+    app.log.warn('Could not refresh trace model prices');
   });
   app.removeAllContentTypeParsers();
   app.addContentTypeParser([jsonType, protobufType], { parseAs: 'buffer' }, (_request, body, done) => {
@@ -108,6 +114,7 @@ export function createIngestServer({
     if (!batch) return sendError(request, reply, 400, 'Invalid OTLP trace batch.');
 
     redactTraceBatch(batch, redact);
+    await enrichCosts(batch);
     await onBatch?.(batch);
     return reply.type(type).send(type === protobufType ? Buffer.alloc(0) : {});
   });

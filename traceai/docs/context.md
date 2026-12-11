@@ -124,7 +124,7 @@ The git root is `TraceAI/`. The project lives in `TraceAI/traceai/`. The CI file
 | `packages/engine` | **Started.** Types, step error helpers, graph compiler, expression resolver, and BullMQ dispatcher |
 | `apps/worker` | **Started.** Step claims, Redis graph cache, guarded run startup, and basic scheduling after step completion |
 | `apps/scheduler` | Runs Redis leader election and the 30-second reconciler. Start it with `pnpm --filter @traceai/scheduler start`. |
-| `apps/ingest` | Authenticated OTLP/HTTP trace receiver with batch validation and configurable PII redaction. Start it with `pnpm --filter @traceai/ingest start`. |
+| `apps/ingest` | Authenticated OTLP/HTTP trace receiver with batch validation, configurable PII redaction, and model cost estimates. Start it with `pnpm --filter @traceai/ingest start`. |
 | `packages/llm` | **Started.** Shared TypeScript contract, a local mock provider, and OpenAI chat |
 | `packages/telemetry` | OpenTelemetry SDK, background export, and workflow and provider spans |
 | `clickhouse`, `sandbox`, `crypto`, `shared` | Folders exist, no code yet |
@@ -197,7 +197,7 @@ The worker classifies failures and saves the result in `StepError.retryable`. Te
 
 The API, scheduler, and worker batch OpenTelemetry exports when an OTLP endpoint is configured. Run spans are recorded after a committed final status. Step, GenAI, and HTTP spans share the run trace. GenAI spans include the requested model and available response model, token counts, and finish reason. PostgreSQL stores each run's trace ID and each step's latest recorded span ID. The run and step detail API responses expose the saved IDs. See [Observability Design](./architecture.md#8-observability-design).
 
-One trace per run, one span per step, child spans for LLM, tool and HTTP calls, following OpenTelemetry with GenAI attributes (model, tokens, finish reason). Ingest authenticates and validates OTLP batches, then masks emails, phone numbers, card-like numbers, and any extra matches configured for the service. Cost calculation, Redis buffering, and the ClickHouse writer are planned next. Live UI updates use Redis Pub/Sub on `run:{runId}` and a WebSocket gateway.
+One trace per run, one span per step, child spans for LLM, tool and HTTP calls, following OpenTelemetry with GenAI attributes (model, tokens, finish reason). Ingest validates and redacts OTLP batches, then estimates each eligible span's cost from dated PostgreSQL rates in `model_pricing`. Redis buffering and the ClickHouse writer are planned next. Live UI updates use Redis Pub/Sub on `run:{runId}` and a WebSocket gateway.
 
 ---
 
@@ -360,7 +360,7 @@ The design docs describe the finished product. The code is earlier and some choi
 | **Table names** | `runs`, `step_runs` | `workflow_runs`, `step_runs` | Rename or keep, but update `architecture.md` |
 | **`workflows` table** | `draft_graph`, `published_version_id`, `created_by` | `draft_graph`, `definition` (not null), no `published_version_id` | Replace `definition` with `published_version_id` when versions are built |
 | **`workflow_versions`** | `graph`, `status`, `note`, `created_by` | `definition`, `version` | Rename to `graph` and add the missing columns |
-| **Other tables** | `triggers`, `api_keys`, `approvals`, datasets, evals, alerts, `model_pricing`, `audit_logs` | `webhook_triggers` and `schedule_triggers` store the active triggers. Migration `0013_api_keys` stores key hashes and workspace ownership. | Add tables with their features. |
+| **Other tables** | `triggers`, `api_keys`, `approvals`, datasets, evals, alerts, `model_pricing`, `audit_logs` | `webhook_triggers` and `schedule_triggers` store active triggers. Migration `0013_api_keys` stores key hashes and workspace ownership. `model_pricing` stores dated input and output rates per model. | Add the remaining tables with their features. |
 | **`workspaces`, `users`** | `slug`, `retention_days`, `citext` email, `avatar_url` | name only, plain `text` email | Add when needed |
 | **API paths** | `/api/v1/auth/...`, `/api/v1/workspaces/...` | Auth, workspace, and draft routes use their original paths. Publishing, trigger setup, runs, credentials, and the node catalog use `/api/v1`. Public deliveries use `/hooks/:webhookToken`. | Migrate the remaining routes to `/api/v1`. |
 | **Env variables** | `JWT_SECRET` | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Update `architecture.md` section 13.3 |
@@ -433,7 +433,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Calculate trace cost from the model pricing table** (task 104). The demo path still needs trace storage, replay, evals, and gated publish.
+2. **Offload large payloads and buffer spans in Redis Streams** (task 105). The demo path still needs trace storage, replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
