@@ -444,7 +444,8 @@ flowchart LR
     TW -->|batch insert<br/>every 1s or 10k rows| CH[(ClickHouse<br/>spans table)]
     TW -->|load offloaded batches| S3
     CH --> MV[Materialized views<br/>per-minute aggregates]
-    MV --> API[API: dashboards,<br/>alerts, trace viewer]
+    MV --> API[API: dashboards,<br/>alerts]
+    CH --> TV[API: trace viewer]
 ```
 
 **Steps:**
@@ -452,7 +453,7 @@ flowchart LR
 2. A batch span processor queues completed spans and exports them asynchronously over OTLP/HTTP. The queue is bounded. A metric for dropped spans is planned.
 3. Ingest authenticates the request, decodes JSON or protobuf, validates the batch, applies redaction, and adds the estimate `(input tokens × input rate + output tokens × output rate) / 1,000,000` to priced spans. It uploads batches above 32 KiB to object storage, adds the batch or its reference to `spans:stream`, and returns OTLP success after Redis accepts it. A full stream returns 429 and the exporter can retry after five seconds. Start local storage with `docker compose up -d redis minio`. For custom masks, set `INGEST_REDACTION_RULES='{"patterns":["case-[0-9]{6}"]}'` and restart ingest.
 4. Start Redis and ClickHouse with `docker compose up -d redis clickhouse`, then run `pnpm --filter @traceai/ingest start:writer` in a separate terminal. The writer shares ingest's PostgreSQL, Redis, and object-storage settings. Set `CLICKHOUSE_USER` and `CLICKHOUSE_PASSWORD` to the Compose credentials. The writer loads queued batches, inserts rows into the [ClickHouse spans table](./architecture.md#51-spans-table), and acknowledges completed entries. Five failed attempts move an entry to `spans:dlq`.
-5. **Materialized views** maintain per-minute aggregates (runs, errors, latency quantiles, tokens, cost) for fast dashboards and alerts.
+5. ClickHouse updates the [minute metrics](./architecture.md#52-minute-metrics) as spans arrive. Run spans supply run totals and latency. Step and LLM spans supply call totals, errors, latency, and reported usage and cost.
 
 #### Verify a workflow trace locally
 

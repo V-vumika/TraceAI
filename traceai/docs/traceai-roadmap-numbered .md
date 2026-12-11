@@ -109,7 +109,7 @@
 - [x] **106.** ClickHouse spans table
 - [x] **107.** XREADGROUP batches (10k or 1s), bulk insert, ack, DLQ after 5 fails
 - [x] **108.** Verify: run workflow, query its spans
-- [ ] **109.** step_metrics_1m and run_metrics_1m views
+- [x] **109.** step_metrics_1m and run_metrics_1m views
 - [ ] **110.** GET /metrics with groupBy and time range
 - [ ] **111.** p50/p95/p99 via quantilesTDigestMerge
 - [ ] **112.** Runs table with filters (workflow, status, date, cost, duration)

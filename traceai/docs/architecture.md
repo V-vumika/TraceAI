@@ -363,31 +363,22 @@ Get-Content -Raw packages/clickhouse/migrations/001_spans.sql |
 
 The migration can be applied again without replacing the table or its rows.
 
-### 5.2 Aggregates (Materialized View)
+### 5.2 Minute Metrics
 
-```sql
-CREATE TABLE step_metrics_1m
-(
-    workspace_id UUID, workflow_id UUID, node_id LowCardinality(String),
-    gen_ai_model LowCardinality(String), minute DateTime,
-    calls UInt64, errors UInt64,
-    duration_quantiles AggregateFunction(quantilesTDigest(0.5, 0.95, 0.99), Float64),
-    input_tokens UInt64, output_tokens UInt64, cost_usd Float64
-)
-ENGINE = AggregatingMergeTree
-ORDER BY (workspace_id, workflow_id, minute, node_id, gen_ai_model);
+The [minute metrics migration](../packages/clickhouse/migrations/002_minute_metrics.sql) creates two aggregate tables and a materialized view to feed each one. Each new insert into `traceai.spans` adds partial totals by workspace, workflow, run mode, and UTC start minute. A missing workflow ID stays null for external spans. Both aggregate tables expire rows after 30 days. [ClickHouse incremental materialized views](https://clickhouse.com/docs/concepts/features/materialized-views/incremental-materialized-view)
 
-CREATE MATERIALIZED VIEW step_metrics_1m_mv TO step_metrics_1m AS
-SELECT workspace_id, workflow_id, node_id, gen_ai_model,
-       toStartOfMinute(start_time) AS minute,
-       count() AS calls, countIf(status = 'error') AS errors,
-       quantilesTDigestState(0.5, 0.95, 0.99)(duration_ms) AS duration_quantiles,
-       sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens, sum(cost_usd) AS cost_usd
-FROM spans WHERE span_kind IN ('step', 'llm')
-GROUP BY workspace_id, workflow_id, node_id, gen_ai_model, minute;
+- `step_metrics_1m` tracks calls, errors, duration, reported tokens, and cost. It groups step and LLM spans separately and keeps the node, provider, and model when present. Use `span_kind = 'step'` for step counts and `span_kind = 'llm'` for model usage. `priced_calls` distinguishes a recorded zero cost from missing pricing.
+- `run_metrics_1m` tracks total runs, successes, errors, and duration from run spans. Cancelled workflows count toward the total. Failures and timeouts count as errors.
+- Queries use `sum()` for the counters and totals, and `quantilesTDigestMerge(0.5, 0.95, 0.99)` for the stored latency summaries. These functions combine partial results even while ClickHouse is still merging batches. [AggregatingMergeTree](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/aggregatingmergetree)
+
+Compose creates the views on a fresh ClickHouse volume. After applying the spans migration on an existing volume, apply the metrics migration from the project directory in PowerShell.
+
+```powershell
+Get-Content -Raw packages/clickhouse/migrations/002_minute_metrics.sql |
+  docker compose exec -T clickhouse clickhouse-client --user traceai --password traceai --multiquery
 ```
 
-A similar `run_metrics_1m` view (from `span_kind = 'run'`) powers run success rate, run latency, and alert evaluation.
+The migration is safe to reapply. The views begin counting with new inserts. Earlier spans remain available in `traceai.spans`. Duplicate span rows from writer retries also contribute to the totals.
 
 ### 5.3 Why both PostgreSQL and ClickHouse?
 

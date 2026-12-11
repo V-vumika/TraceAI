@@ -127,7 +127,7 @@ The git root is `TraceAI/`. The project lives in `TraceAI/traceai/`. The CI file
 | `apps/ingest` | Authenticated OTLP/HTTP receiver with validation, redaction, cost estimates, and Redis buffering. Large batches are stored in S3 or MinIO. Start it with `pnpm --filter @traceai/ingest start`. |
 | `packages/llm` | **Started.** Shared TypeScript contract, a local mock provider, and OpenAI chat |
 | `packages/telemetry` | OpenTelemetry SDK, background export, and workflow and provider spans |
-| `packages/clickhouse` | Migration for the ClickHouse spans table. Fresh Compose volumes apply it automatically. |
+| `packages/clickhouse` | Migrations for the spans table and minute metrics. Fresh Compose volumes apply them automatically. |
 | `sandbox`, `crypto`, `shared` | Folders exist, no code yet |
 
 ---
@@ -434,7 +434,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Build per-minute ClickHouse views for steps and runs** (task 109). A published mock workflow verified the run, step, and LLM spans in ClickHouse. See the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
+2. **Add the metrics API with grouping and time ranges** (task 110). The [ClickHouse minute rollups](./architecture.md#52-minute-metrics) are ready. A published mock workflow verified the run, step, and LLM spans in the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
