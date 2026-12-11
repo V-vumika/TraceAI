@@ -23,9 +23,12 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:latest
     container_name: traceai-clickhouse
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-traceai}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-traceai}
     ports:
-      - "${CLICKHOUSE_HTTP_PORT:-8123}:8123"
-      - "${CLICKHOUSE_NATIVE_PORT:-9000}:9000"
+      - "127.0.0.1:${CLICKHOUSE_HTTP_PORT:-8123}:8123"
+      - "127.0.0.1:${CLICKHOUSE_NATIVE_PORT:-9000}:9000"
     volumes:
       - clickhouse_data:/var/lib/clickhouse
       - ./packages/clickhouse/migrations:/docker-entrypoint-initdb.d:ro

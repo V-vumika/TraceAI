@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
+    "start:writer": "tsx src/writer-main.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint --config ../api/eslint.config.mjs src",
     "test": "vitest run"

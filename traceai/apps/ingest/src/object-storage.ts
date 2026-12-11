@@ -1,4 +1,4 @@
-import { CreateBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { CreateBucketCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 function hasErrorName(error: unknown, name: string) {
   return error instanceof Error && error.name === name;
@@ -42,6 +42,14 @@ export function createObjectStorage({
 
   return {
     bucket,
+    async get(payloadBucket: string, key: string) {
+      const result = await client.send(
+        new GetObjectCommand({ Bucket: payloadBucket, Key: key }),
+        { abortSignal: AbortSignal.timeout(3_000) },
+      );
+      if (!result.Body) throw new Error('Trace object has no body.');
+      return Buffer.from(await result.Body.transformToByteArray());
+    },
     async put(key: string, body: Buffer) {
       try {
         await putIfMissing(key, body);

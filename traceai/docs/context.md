@@ -198,7 +198,7 @@ The worker classifies failures and saves the result in `StepError.retryable`. Te
 
 The API, scheduler, and worker batch OpenTelemetry exports when an OTLP endpoint is configured. Run spans are recorded after a committed final status. Step, GenAI, and HTTP spans share the run trace. GenAI spans include the requested model and available response model, token counts, and finish reason. PostgreSQL stores each run's trace ID and each step's latest recorded span ID. The run and step detail API responses expose the saved IDs. See [Observability Design](./architecture.md#8-observability-design).
 
-One trace per run, one span per step, child spans for LLM, tool and HTTP calls, following OpenTelemetry with GenAI attributes (model, tokens, finish reason). Ingest validates, redacts, and prices OTLP batches, then adds them to `spans:stream`. Large batches go to object storage and Redis holds their references. The full buffer returns HTTP 429. The ClickHouse spans table has a 30-day expiry. The writer that drains Redis into it is planned. Live UI updates use Redis Pub/Sub on `run:{runId}` and a WebSocket gateway.
+One trace per run, one span per step, child spans for LLM, tool and HTTP calls, following OpenTelemetry with GenAI attributes (model, tokens, finish reason). Ingest validates, redacts, and prices OTLP batches, then adds them to `spans:stream`. Large batches go to object storage and Redis holds their references. The full buffer returns HTTP 429. Start the writer with `pnpm --filter @traceai/ingest start:writer`. It resolves workspace ownership, writes up to 10,000 rows per ClickHouse insert, and removes each completed entry. Five failures move an entry to `spans:dlq`. The ClickHouse spans table has a 30-day expiry. Live UI updates use Redis Pub/Sub on `run:{runId}` and a WebSocket gateway.
 
 ---
 
@@ -434,7 +434,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Write Redis trace batches to ClickHouse** (task 107). The demo path still needs the trace writer, replay, evals, and gated publish.
+2. **Run a workflow and query its ClickHouse spans** (task 108). The demo path still needs replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

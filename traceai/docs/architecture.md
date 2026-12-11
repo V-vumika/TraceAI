@@ -83,7 +83,7 @@ flowchart TB
 | **worker** | Pulls step jobs from BullMQ, executes nodes, persists state, advances runs, emits spans | Queue depth | Node.js |
 | **scheduler** | Cron trigger firing (leader-elected), reconciler loop, alert evaluator, retention jobs | Single active leader + standby | Node.js |
 | **ingest** | Receives OTLP spans (internal + external SDKs), validates, redacts PII, computes cost, writes to Redis Streams | Spans/sec | Node.js (Go rewrite optional) |
-| **trace-writer** | Consumes Redis Streams in batches, bulk inserts into ClickHouse, offloads large payloads | Stream lag | Node.js (can be co-deployed with ingest) |
+| **trace-writer** | Consumes Redis Streams, fetches offloaded batches, bulk-inserts spans into ClickHouse | Stream lag | Node.js, run separately from ingest |
 | **python-sandbox** *(P2)* | Executes Python code nodes in isolated containers | Pool size | gVisor (`runsc`) containers |
 
 ---
@@ -354,11 +354,11 @@ The [spans migration](../packages/clickhouse/migrations/001_spans.sql) creates t
 - Redacted input and output use ZSTD compression. `payload_bucket` and `payload_ref` point to offloaded batches. Error details and additional attributes have their own fields.
 - ClickHouse expires rows 30 days after their start time during background maintenance. Per-workspace retention jobs are planned.
 
-Docker Compose applies the migration when it initializes a fresh ClickHouse volume. On an existing local volume, run this command from the project directory in PowerShell. [ClickHouse Docker initialization](https://hub.docker.com/_/clickhouse)
+Docker Compose applies the migration when it initializes a fresh ClickHouse volume. Run `docker compose up -d clickhouse` to apply the current local user and password settings. On an existing volume without the table, run this command from the project directory in PowerShell. Substitute your local credentials if they differ from the examples. [ClickHouse Docker initialization](https://hub.docker.com/_/clickhouse)
 
 ```powershell
 Get-Content -Raw packages/clickhouse/migrations/001_spans.sql |
-  docker compose exec -T clickhouse clickhouse-client --multiquery
+  docker compose exec -T clickhouse clickhouse-client --user traceai --password traceai --multiquery
 ```
 
 The migration can be applied again without replacing the table or its rows.
@@ -573,9 +573,11 @@ Run mode, trigger type, and node type are planned metadata. Agent tool spans wil
 
 ### 8.3 Trace Writer
 
-- `XREADGROUP` batches (up to 10k entries or 1 s), then a ClickHouse `INSERT` in native format (async insert disabled; we batch ourselves).
-- Ack and remove stream entries after a successful insert to free queue capacity. On failure retry with backoff; after 5 failures → `spans:dlq`.
-- Metrics: stream lag, batch size, insert latency, DLQ count.
+- The `writers` consumer group reads new batches with `XREADGROUP` and reclaims entries idle for at least 60 seconds with `XAUTOCLAIM`. It reads inline JSON or fetches the original batch from S3 or MinIO. [Redis pending-entry recovery](https://redis.io/docs/latest/commands/xautoclaim/)
+- Workspace API keys set the workspace through trusted Redis metadata. Internal workflow traces use the run UUID in the trace ID to look up the workspace, workflow, and version in PostgreSQL. The writer stores searchable fields and keeps the bucket and object key for offloaded details.
+- The writer sends up to 10,000 span rows per synchronous HTTP `JSONEachRow` insert and flushes after a one-second collection window. It also flushes when the next row would bring the request above 8 MiB. One large Redis entry can span several inserts. [ClickHouse HTTP interface](https://clickhouse.com/docs/interfaces/http)
+- After all rows for an entry are inserted, Redis acknowledges and removes the entry together to free queue capacity. Redis counts load and insert failures across restarts. On the fifth failure, it saves the original entry and failure stage in `spans:dlq` and removes the entry from the source stream.
+- Delivery is at least once. A retry can duplicate rows if some inserts for an entry succeed before another fails, or if the writer stops between the ClickHouse commit and Redis acknowledgement. Stream lag, batch size, insert latency, and dead-letter counts are planned metrics.
 
 ### 8.4 Query Patterns
 
