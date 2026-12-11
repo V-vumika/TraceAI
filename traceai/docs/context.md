@@ -434,7 +434,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Run a workflow and query its ClickHouse spans** (task 108). The demo path still needs replay, evals, and gated publish.
+2. **Build per-minute ClickHouse views for steps and runs** (task 109). A published mock workflow verified the run, step, and LLM spans in ClickHouse. See the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

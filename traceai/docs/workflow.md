@@ -454,6 +454,24 @@ flowchart LR
 4. Start Redis and ClickHouse with `docker compose up -d redis clickhouse`, then run `pnpm --filter @traceai/ingest start:writer` in a separate terminal. The writer shares ingest's PostgreSQL, Redis, and object-storage settings. Set `CLICKHOUSE_USER` and `CLICKHOUSE_PASSWORD` to the Compose credentials. The writer loads queued batches, inserts rows into the [ClickHouse spans table](./architecture.md#51-spans-table), and acknowledges completed entries. Five failed attempts move an entry to `spans:dlq`.
 5. **Materialized views** maintain per-minute aggregates (runs, errors, latency quantiles, tokens, cost) for fast dashboards and alerts.
 
+#### Verify a workflow trace locally
+
+1. Start the API, worker, ingest, and trace writer. Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces` on the API and worker, and use the same `INGEST_INTERNAL_TOKEN` on the exporters and ingest.
+2. Publish and run a workflow with a Manual Trigger connected to an LLM node using the Mock provider. When the run succeeds, get `run.traceId` and `steps[].spanId` from `GET /api/v1/runs/{runId}`.
+3. Query ClickHouse with the workflow's workspace ID and the run's trace ID. In PowerShell, set `$workspaceId` and `$traceId` to those values first.
+
+```powershell
+@'
+SELECT name, node_id, span_id, parent_span_id, status,
+       gen_ai_model, input_tokens, output_tokens, cost_usd
+FROM traceai.spans
+WHERE workspace_id = {workspace:UUID} AND trace_id = {trace:String}
+ORDER BY start_time, span_id
+'@ | docker compose exec -T clickhouse clickhouse-client --user traceai --password traceai --param_workspace=$workspaceId --param_trace=$traceId
+```
+
+Expect a `workflow.run` root, a `workflow.step` child with the LLM step's saved span ID, and a `gen_ai.chat` child under that step. The API completes the Manual Trigger during run creation, so its step has an empty span ID. The mock call records its model, token counts, and zero cost. If the rows have just been exported, give ingest and the writer a few seconds to finish and run the query again. Use your local ClickHouse credentials if they differ from the examples.
+
 ### B13. Alert Evaluation Flow
 
 ```
