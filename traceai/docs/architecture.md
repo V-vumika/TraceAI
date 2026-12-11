@@ -651,11 +651,19 @@ The test-run endpoint requires a signed-in owner or member. The API validates th
 **Observability**
 ```
 GET    /api/v1/runs/:runId/trace                   (all spans)
-GET    /api/v1/workspaces/:ws/metrics              ?metric&groupBy&from&to&workflowId
+GET    /api/v1/workspaces/:ws/metrics              ?from&to&metric&groupBy&workflowId&mode
 GET    /api/v1/workspaces/:ws/alert-rules  |  POST  |  PATCH /alert-rules/:id  |  DELETE
 GET    /api/v1/workspaces/:ws/alert-events
 POST   /v1/traces                                   (ingest service — OTLP)
 ```
+
+Workspace metrics require a signed-in workspace owner or member. The API binds the authorized workspace ID and filter values as ClickHouse query parameters. The API uses the existing `CLICKHOUSE_URL` (or host and HTTP port), user, and password settings. Its ClickHouse user needs read access to the two [minute rollup tables](#52-minute-metrics). [ClickHouse query parameters](https://clickhouse.com/docs/reference/syntax#defining-and-using-query-parameters)
+
+- `from` and `to` are required ISO 8601 timestamps with a UTC offset. The range must be ordered and at most 30 days. It includes buckets that start at or after `from` and before `to`. An optional `workflowId` limits the results to one workflow.
+- `metric` defaults to `runs`. Run metrics are `runs`, `failed_runs`, and `success_rate`. Step metrics are `step_calls` and `step_errors`. LLM metrics are `llm_calls`, `input_tokens`, `output_tokens`, and `cost_usd`.
+- `groupBy` accepts `minute`, `hour`, `day` (default), or `workflow`. Step metrics also support `node`, and LLM metrics support `model`, which groups by provider and model. `mode` defaults to `production` and also accepts `test` and `external`.
+- The response echoes the filters with UTC timestamps and returns sorted `points` with `key` and `value`. Model points also include `provider`. A group with missing workflow, model, or node information can have a null key. Success rate is a fraction from 0 to 1. Cost is null when the group has no priced calls. Integers beyond JavaScript's safe range are returned as decimal strings. A query with no matching rows returns an empty list.
+- Invalid requests return `400`, invalid user tokens return `401`, inaccessible workspaces return `404`, and a ClickHouse read failure returns `503`.
 
 **Debug & improve**
 ```

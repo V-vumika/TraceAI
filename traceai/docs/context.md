@@ -118,7 +118,7 @@ The git root is `TraceAI/`. The project lives in `TraceAI/traceai/`. The CI file
 | Path | State |
 |---|---|
 | `apps/web` | **Built (editor part).** Login, signup, workflow list, workflow editor with autosave |
-| `apps/api` | **Built (auth and workflow CRUD).** Everything is in `src/server.ts` for now |
+| `apps/api` | Fastify routes for auth, workflows, runs, credentials, API keys, and workspace metrics |
 | `packages/db` | **Built.** Drizzle schema, migrations, seed |
 | `packages/nodes` | **Built.** Node definitions, config schemas, shared graph validator, expression hints |
 | `packages/engine` | **Started.** Types, step error helpers, graph compiler, expression resolver, and BullMQ dispatcher |
@@ -286,6 +286,7 @@ Finish the core path first: **build, run, trace, replay, eval, gated publish**. 
 | `POST /api/v1/workflows/:workflowId/test-runs` | Validate the submitted draft and create a test run with sample JSON. Returns `202 { runId }` to a signed-in owner or member. |
 | `GET /api/v1/runs/:runId` | Read run status and step results with a user token or workspace API key |
 | `GET /api/v1/runs/:runId/steps/:stepId` | Read one step's saved input, output, logs, and error with a user access token and run workspace membership |
+| `GET /api/v1/workspaces/:workspaceId/metrics` | Read ClickHouse totals by time, workflow, node, or model for an authorized workspace |
 | `GET` and `POST /api/v1/workspaces/:workspaceId/api-keys` | List metadata or create a key. Creation returns the secret once. |
 | `DELETE /api/v1/api-keys/:keyId` | Revoke a workspace API key |
 
@@ -337,7 +338,7 @@ Used by the web app today and meant to be used by the API on save and publish.
 ### Tests
 | Package | Tests |
 |---|---|
-| `apps/api` | Auth integration tests and workflow route tests (create, list, save, read back, overwrite, reject invalid, hide from other workspaces, login required). They run against the real database |
+| `apps/api` | Auth and workflow integration tests against PostgreSQL. Workspace metrics tests cover access, query validation, and ClickHouse responses. |
 | `packages/nodes` | Graph validator tests |
 | `packages/engine` | Step error helpers, graph compiler, expression resolver, and BullMQ dispatcher tests |
 | `apps/worker` | Unit tests for executors and table-driven `advance()` cases. The fast-check property test checks scheduling and duplicate completions on generated graphs. PostgreSQL and Redis integration tests cover run-row locking, rollback, and job delivery. |
@@ -434,7 +435,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add the metrics API with grouping and time ranges** (task 110). The [ClickHouse minute rollups](./architecture.md#52-minute-metrics) are ready. A published mock workflow verified the run, step, and LLM spans in the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
+2. **Add p50, p95, and p99 latency to the metrics API** (task 111). The [workspace metrics endpoint](./architecture.md#9-api-design) serves grouped totals from the ClickHouse minute rollups. A published mock workflow verified the run, step, and LLM spans in the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
