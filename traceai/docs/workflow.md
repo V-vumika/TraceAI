@@ -438,10 +438,11 @@ For an LLM call, the worker starts a span with the requested model. When the pro
 flowchart LR
     W[Workers<br/>OTel SDK] -- OTLP/HTTP batches --> I[Ingest Service]
     EXT[External SDKs<br/>TS / Python] -- OTLP/HTTP --> I
-    I -->|validate, auth, redact PII,<br/>compute cost, normalize| RS[(Redis Streams<br/>spans buffer)]
+    I -->|XADD batch or object reference| RS[(Redis Streams<br/>spans buffer)]
+    I -->|redacted batches over 32 KiB| S3[(Object Storage)]
     RS --> TW[Trace Writer<br/>consumer group]
     TW -->|batch insert<br/>every 1s or 10k rows| CH[(ClickHouse<br/>spans table)]
-    TW -->|payload > 32 KB| S3[(Object Storage)]
+    TW -->|load offloaded batches| S3
     CH --> MV[Materialized views<br/>per-minute aggregates]
     MV --> API[API: dashboards,<br/>alerts, trace viewer]
 ```
@@ -449,7 +450,7 @@ flowchart LR
 **Steps:**
 1. PostgreSQL stores the trace ID when a run is created. The service that commits the final run status records `workflow.run`. The worker saves each recorded `workflow.step` span ID using the active lease, then records `gen_ai.chat` or `http.client` under that step when it makes those calls. The run UUID keeps attempts on the same trace across workers.
 2. A batch span processor queues completed spans and exports them asynchronously over OTLP/HTTP. The queue is bounded. A metric for dropped spans is planned.
-3. Ingest authenticates the request, decodes JSON or protobuf, validates the batch, and replaces matching trace text with `[REDACTED]`. For spans with a matching model rate and token counts, it adds `(input tokens × input rate + output tokens × output rate) / 1,000,000` as the USD estimate. The current receiver processes batches in memory and returns OTLP success. To add a custom mask across the service, set `INGEST_REDACTION_RULES='{"patterns":["case-[0-9]{6}"]}'` in the environment and restart ingest. Later tasks add payload offloading and Redis Stream buffering.
+3. Ingest authenticates the request, decodes JSON or protobuf, validates the batch, applies redaction, and adds the estimate `(input tokens × input rate + output tokens × output rate) / 1,000,000` to priced spans. It uploads batches above 32 KiB to object storage, adds the batch or its reference to `spans:stream`, and returns OTLP success after Redis accepts it. A full stream returns 429 and the exporter can retry after five seconds. Start local storage with `docker compose up -d redis minio`. For custom masks, set `INGEST_REDACTION_RULES='{"patterns":["case-[0-9]{6}"]}'` and restart ingest.
 4. **Trace writer** consumers (consumer group, horizontally scalable) read batches and bulk-insert into ClickHouse. They ack after a successful insert; a failed insert is retried and, after N failures, sent to a dead-letter stream.
 5. **Materialized views** maintain per-minute aggregates (runs, errors, latency quantiles, tokens, cost) for fast dashboards and alerts.
 

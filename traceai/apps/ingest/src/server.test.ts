@@ -2,13 +2,14 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { exportRequest, jsonType, protobufType, type TraceBatch } from './otlp';
 import { createIngestServer } from './server';
+import { TraceBufferFullError, type TraceSource } from './trace-buffer';
 
 const internalToken = 'fixture-service-token';
 const workspaceKey = 'traceai_' + 'a'.repeat(43);
 const resolveWorkspaceKey = vi.fn(async (key: string) =>
   key === workspaceKey ? 'fixture-workspace' : undefined,
 );
-const onBatch = vi.fn<(batch: TraceBatch) => void>();
+const onBatch = vi.fn<(batch: TraceBatch, source: TraceSource) => void>();
 const loadModelPricing = vi.fn(async () => [{
   provider: 'openai',
   model: 'served-model',
@@ -79,13 +80,31 @@ it('adds the estimated cost to the redacted batch without changing the OTLP resp
     ...attributes.slice(0, 5),
     { key: 'contact', value: { stringValue: '[REDACTED]' } },
     { key: 'traceai.cost.usd', value: { doubleValue: 0.003 } },
-  ] }]));
+  ] }]), { kind: 'internal' });
 });
 
 it('accepts a workspace key looked up by the server', async () => {
   const response = await send(JSON.stringify(batch([span])), jsonType, workspaceKey);
   expect(response.statusCode).toBe(200);
   expect(resolveWorkspaceKey).toHaveBeenCalledExactlyOnceWith(workspaceKey);
+  expect(onBatch).toHaveBeenCalledExactlyOnceWith(batch([span]), {
+    kind: 'workspace', workspaceId: 'fixture-workspace',
+  });
+});
+
+it('returns a retryable 429 with Retry-After when the stream is full', async () => {
+  onBatch.mockImplementationOnce(() => { throw new TraceBufferFullError(); });
+  const response = await send(JSON.stringify(batch([span])), jsonType);
+  expect(response.statusCode).toBe(429);
+  expect(response.headers['retry-after']).toBe('5');
+  expect(response.json()).toEqual({ message: 'Trace buffer is full.' });
+});
+
+it('returns a generic 503 when buffering fails', async () => {
+  onBatch.mockImplementationOnce(() => { throw new Error('private storage details'); });
+  const response = await send(JSON.stringify(batch([span])), jsonType);
+  expect(response.statusCode).toBe(503);
+  expect(response.json()).toEqual({ message: 'Trace buffering is temporarily unavailable.' });
 });
 
 it.each(['', 'wrong-token'])('rejects an invalid credential before decoding the payload (%s)', async (token) => {
@@ -123,7 +142,7 @@ it('accepts a gzip-compressed Protobuf batch with a Protobuf response', async ()
   expect(onBatch).toHaveBeenCalledExactlyOnceWith(batch([{
     ...binarySpan,
     status: { code: 2, message: 'Provider reported [REDACTED]' },
-  }]));
+  }]), { kind: 'internal' });
 });
 
 it('hands off only masked trace text and preserves IDs, timestamps, and usage', async () => {
@@ -176,7 +195,7 @@ it('hands off only masked trace text and preserves IDs, timestamps, and usage', 
         }],
       }],
     }],
-  }] });
+  }] }, { kind: 'workspace', workspaceId: 'fixture-workspace' });
 });
 
 it('returns an OTLP Status message for malformed Protobuf', async () => {

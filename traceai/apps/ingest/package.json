@@ -11,8 +11,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1188.0",
     "@traceai/db": "workspace:*",
     "fastify": "^5.0.0",
+    "ioredis": "5.11.1",
     "protobufjs": "7.6.6",
     "re2js": "2.10.0",
     "zod": "^4.0.0"

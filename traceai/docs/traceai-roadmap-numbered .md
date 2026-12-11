@@ -105,7 +105,7 @@
 - [x] **102.** POST /v1/traces (OTLP/HTTP) with auth + validation
 - [x] **103.** Regex PII redaction
 - [x] **104.** Cost from model_pricing table
-- [ ] **105.** Offload payloads >32KB, XADD to Redis Stream, 429 on backpressure
+- [x] **105.** Offload payloads >32KB, XADD to Redis Stream, 429 on backpressure
 - [ ] **106.** ClickHouse spans table
 - [ ] **107.** XREADGROUP batches (10k or 1s), bulk insert, ack, DLQ after 5 fails
 - [ ] **108.** Verify: run workflow, query its spans

@@ -6,6 +6,7 @@ import Fastify, { LogController, type FastifyReply, type FastifyRequest } from '
 import { encodeOtlpError, jsonType, parseTraceBatch, protobufType, type TraceBatch } from './otlp';
 import { createPiiRedactor, redactTraceBatch } from './redaction';
 import { createTraceCostEnricher, type LoadModelPricing } from './model-pricing';
+import { TraceBufferFullError, traceRetryAfterSeconds, type TraceSource } from './trace-buffer';
 
 const route = '/v1/traces';
 export const defaultBodyLimit = 4 * 1024 * 1024;
@@ -18,7 +19,7 @@ type Options = {
   logger?: boolean;
   redactionRules?: string;
   loadModelPricing?: LoadModelPricing;
-  onBatch?: (batch: TraceBatch) => void | Promise<void>;
+  onBatch?: (batch: TraceBatch, source: TraceSource) => void | Promise<void>;
 };
 
 function contentType(request: FastifyRequest) {
@@ -56,6 +57,7 @@ export function createIngestServer({
   const configuredToken = internalToken?.trim();
   const internalDigest = configuredToken ? digest(configuredToken) : undefined;
   const redact = createPiiRedactor(redactionRules);
+  const sources = new WeakMap<FastifyRequest, TraceSource>();
   const app = Fastify({
     bodyLimit,
     logger,
@@ -80,16 +82,22 @@ export function createIngestServer({
   app.post(route, {
     onRequest: async (request, reply) => {
       const token = /^Bearer[ \t]+([^\s,]+)$/i.exec(request.headers.authorization ?? '')?.[1];
-      let authorized = Boolean(token && internalDigest && timingSafeEqual(internalDigest, digest(token)));
-      if (token && !authorized) {
+      if (token && internalDigest && timingSafeEqual(internalDigest, digest(token))) {
+        sources.set(request, { kind: 'internal' });
+        return;
+      }
+      if (token) {
         try {
-          authorized = Boolean(await resolveWorkspaceKey(token));
+          const workspaceId = await resolveWorkspaceKey(token);
+          if (workspaceId) {
+            sources.set(request, { kind: 'workspace', workspaceId });
+            return;
+          }
         } catch {
           request.log.error('Trace ingest workspace key lookup failed');
           return sendError(request, reply, 503, 'Trace authentication is temporarily unavailable.');
         }
       }
-      if (authorized) return;
       reply.header('WWW-Authenticate', 'Bearer');
       return sendError(request, reply, 401, 'A valid trace ingest credential is required.');
     },
@@ -115,7 +123,18 @@ export function createIngestServer({
 
     redactTraceBatch(batch, redact);
     await enrichCosts(batch);
-    await onBatch?.(batch);
+    const source = sources.get(request);
+    if (!source) return sendError(request, reply, 500, 'Trace ingest request failed.');
+    try {
+      await onBatch?.(batch, source);
+    } catch (error) {
+      if (error instanceof TraceBufferFullError) {
+        reply.header('Retry-After', traceRetryAfterSeconds);
+        return sendError(request, reply, 429, 'Trace buffer is full.');
+      }
+      request.log.warn('Could not buffer trace batch');
+      return sendError(request, reply, 503, 'Trace buffering is temporarily unavailable.');
+    }
     return reply.type(type).send(type === protobufType ? Buffer.alloc(0) : {});
   });
   return app;
