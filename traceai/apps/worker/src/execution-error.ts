@@ -1,4 +1,27 @@
-import type { StepErrorCode } from '@traceai/engine';
+import type { StepError, StepErrorCode } from '@traceai/engine';
+
+const failureSummaries: Record<StepErrorCode, string> = {
+  'invalid-config': 'The node configuration is invalid',
+  'expression-error': 'An expression could not be evaluated',
+  'http-error': 'HTTP request failed',
+  'provider-error': 'The model provider request failed',
+  'sandbox-error': 'JavaScript execution failed',
+  timeout: 'The node timed out',
+  cancelled: 'Execution was cancelled',
+  internal: 'The node could not be executed',
+};
+
+export function traceFailureSummary({ code, details }: Pick<StepError, 'code' | 'details'>): string {
+  const summary = failureSummaries[code];
+  // Only a known numeric HTTP status can add detail to the fixed summary.
+  if ((code === 'http-error' || code === 'provider-error') && details &&
+    typeof details === 'object' && 'status' in details &&
+    typeof details.status === 'number' && Number.isInteger(details.status) &&
+    details.status >= 100 && details.status <= 599) {
+    return `${summary} (HTTP ${details.status}).`;
+  }
+  return `${summary}.`;
+}
 
 export class NodeExecutionError extends Error {
   constructor(

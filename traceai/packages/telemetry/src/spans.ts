@@ -62,7 +62,10 @@ export function recordFinishedWorkflowRun(run: {
       },
     }, ROOT_CONTEXT));
     if (run.status === 'failed' || run.status === 'timed_out') {
-      span.setStatus({ code: SpanStatusCode.ERROR });
+      span.setStatus({
+        code: SpanStatusCode.ERROR,
+        message: run.status === 'timed_out' ? 'Workflow timed out.' : 'Workflow failed.',
+      });
     }
     span.end(run.finishedAt);
   } catch {

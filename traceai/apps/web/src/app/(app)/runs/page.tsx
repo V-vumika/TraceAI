@@ -42,9 +42,9 @@ function costLabel(cost: number | null) {
 function runFilters(form: HTMLFormElement) {
   const values = new FormData(form);
   const query = new URLSearchParams();
-  for (const key of ['workflowId', 'status', 'minCost', 'maxCost']) {
+  for (const key of ['workflowId', 'status', 'minCost', 'maxCost', 'q']) {
     const value = values.get(key);
-    if (typeof value === 'string' && value) query.set(key, value);
+    if (typeof value === 'string' && value.trim()) query.set(key, value.trim());
   }
   for (const key of ['from', 'to']) {
     const value = values.get(key);
@@ -123,14 +123,20 @@ function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
             </label>
           ))}
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {workflows.isError && <p role="alert" className="mr-auto text-sm text-destructive">Could not load workflows.</p>}
-          <Button type="button" variant="outline" onClick={() => {
-            form.current?.reset();
-            setFilters('');
-            setCursors([]);
-          }}>Clear filters</Button>
-          <Button type="submit">Apply filters</Button>
+        {workflows.isError && <p role="alert" className="text-sm text-destructive">Could not load workflows.</p>}
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <label className="grid w-full gap-1.5 text-sm font-medium sm:max-w-md sm:flex-1">
+            Error text
+            <Input name="q" type="search" placeholder="e.g. timed out" maxLength={200} className="h-9" />
+          </label>
+          <div className="ml-auto flex gap-2">
+            <Button type="button" variant="outline" onClick={() => {
+              form.current?.reset();
+              setFilters('');
+              setCursors([]);
+            }}>Clear filters</Button>
+            <Button type="submit">Apply filters</Button>
+          </div>
         </div>
       </form>
 

@@ -114,7 +114,7 @@
 - [x] **111.** p50/p95/p99 via quantilesTDigestMerge
 - [x] **112.** Runs table with filters (workflow, status, date, cost, duration)
 - [x] **113.** Cursor pagination
-- [ ] **114.** Error text search via ClickHouse
+- [x] **114.** Error text search via ClickHouse
 - [ ] **115.** GET /runs/:id/trace
 - [ ] **116.** Waterfall + tree views
 - [ ] **117.** Span detail: prompt, response, tokens, cost, error

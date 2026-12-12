@@ -18,6 +18,7 @@ const filtersSchema = z.strictObject({
   maxCost: nonNegative.optional(),
   minDurationMs: nonNegative.optional(),
   maxDurationMs: nonNegative.optional(),
+  q: z.string().trim().min(1).max(200).optional(),
   cursor: z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/).optional(),
 }).superRefine((filters, ctx) => {
   if (filters.from && filters.to && filters.from >= filters.to) {
@@ -136,48 +137,82 @@ export function createRunCostReader(connection: ClickHouseConnection) {
   };
 }
 
+export function createRunErrorReader(connection: ClickHouseConnection) {
+  const read = createClickHouseReader(connection);
+  const match = z.object({ run_id: uuid });
+
+  return async (workspaceId: string, text: string, workflowId?: string): Promise<string[]> => {
+    const rows = await read(`SELECT DISTINCT run_id
+      FROM spans
+      WHERE workspace_id = {workspace:UUID}
+        AND isNotNull(run_id)
+        AND status = 'error'
+        AND positionCaseInsensitiveUTF8(error_message, unhex({search_hex:String})) > 0
+        ${workflowId ? 'AND workflow_id = {workflow:UUID}' : ''}
+      FORMAT JSONEachRow`, {
+      workspace: workspaceId,
+      // String parameters use ClickHouse escaping rules. Hex keeps backslashes literal.
+      search_hex: Buffer.from(text, 'utf8').toString('hex'),
+      ...(workflowId && { workflow: workflowId }),
+    });
+    return rows.map((row) => match.parse(row).run_id);
+  };
+}
+
 type Options = {
   requireWorkspaceRole: (userId: string, workspaceId: string, roles: string[]) => Promise<{ role: string } | null>;
   readRuns: typeof readWorkspaceRuns;
   readCosts: ReturnType<typeof createRunCostReader>;
+  readErrors: ReturnType<typeof createRunErrorReader>;
   sendProblem: (reply: FastifyReply, status: number, detail: string, instance: string) => FastifyReply;
 };
 
 export const workspaceRunListRoutes: FastifyPluginAsync<Options> = async (app, options) => {
   app.get<{ Params: { workspaceId: string } }>('/api/v1/workspaces/:workspaceId/runs', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
+    const instance = request.url.split('?')[0] ?? request.url;
     try {
       await request.jwtVerify();
     } catch {
-      return options.sendProblem(reply, 401, 'Unauthorized.', request.url);
+      return options.sendProblem(reply, 401, 'Unauthorized.', instance);
     }
     const workspaceId = uuid.safeParse(request.params.workspaceId);
-    if (!workspaceId.success) return options.sendProblem(reply, 400, 'Invalid workspace ID.', request.url);
+    if (!workspaceId.success) return options.sendProblem(reply, 400, 'Invalid workspace ID.', instance);
     const id = workspaceId.data;
     const membership = await options.requireWorkspaceRole(request.user.sub, id, ['owner', 'member']);
-    if (!membership) return options.sendProblem(reply, 404, 'Workspace not found.', request.url);
+    if (!membership) return options.sendProblem(reply, 404, 'Workspace not found.', instance);
     const parsed = filtersSchema.safeParse(request.query);
     if (!parsed.success) {
-      return options.sendProblem(reply, 400, parsed.error.issues[0]?.message ?? 'Invalid run filters.', request.url);
+      return options.sendProblem(reply, 400, parsed.error.issues[0]?.message ?? 'Invalid run filters.', instance);
     }
     const { cursor, ...filters } = parsed.data;
     const scope = createHash('sha256').update(JSON.stringify([id, filters])).digest('base64url');
     const after = cursor ? decodeCursor(cursor, scope) : undefined;
     if (cursor && !after) {
-      return options.sendProblem(reply, 400, 'Invalid run cursor. Use the same workspace and filters.', request.url);
+      return options.sendProblem(reply, 400, 'Invalid run cursor. Use the same workspace and filters.', instance);
+    }
+    let matchingRunIds: string[] | undefined;
+    if (filters.q) {
+      try {
+        matchingRunIds = await options.readErrors(id, filters.q, filters.workflowId);
+      } catch {
+        request.log.warn('Run error search failed.');
+        return options.sendProblem(reply, 503, 'Error text search is temporarily unavailable.', instance);
+      }
     }
     const hasCostFilter = filters.minCost !== undefined || filters.maxCost !== undefined;
     let costs = new Map<string, number>();
     let costsAvailable = true;
-    if (hasCostFilter) {
+    if (hasCostFilter && matchingRunIds?.length !== 0) {
       try {
         costs = await options.readCosts(id, filters);
+        matchingRunIds = matchingRunIds?.filter((runId) => costs.has(runId)) ?? [...costs.keys()];
       } catch {
         request.log.warn('Run cost filter query failed.');
-        return options.sendProblem(reply, 503, 'Run cost filtering is temporarily unavailable.', request.url);
+        return options.sendProblem(reply, 503, 'Run cost filtering is temporarily unavailable.', instance);
       }
     }
-    const rows = await options.readRuns(id, filters, hasCostFilter ? [...costs.keys()] : undefined, after);
+    const rows = await options.readRuns(id, filters, matchingRunIds, after);
     const visible = rows.slice(0, runLimit);
     const last = visible.at(-1);
     const nextCursor = rows.length > runLimit && last

@@ -73,6 +73,7 @@ it('links independent step attempts and provider calls to a finished run without
     ]);
     expect(spans[2]).toMatchObject({ status: { code: SpanStatusCode.ERROR }, events: [] });
     expect(spans[2]?.status.message).toBeUndefined();
+    expect(spans[4]?.status).toEqual({ code: SpanStatusCode.ERROR, message: 'Workflow failed.' });
     expect(spans[4]?.attributes).toMatchObject({ run_id: runId, workflow_id: 'workflow', status: 'failed' });
   });
 });

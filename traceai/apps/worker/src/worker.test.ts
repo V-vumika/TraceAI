@@ -10,6 +10,7 @@ import {
 import type { Redis } from 'ioredis';
 import { loadRunGraph } from './run-graph';
 import type { StepJob } from '@traceai/engine';
+import * as telemetry from '@traceai/telemetry/spans';
 import { claimStep, type ClaimedStep } from './claim';
 import { processStepJob } from './worker';
 import { advance, type StepCompletion } from './advance';
@@ -161,6 +162,27 @@ describe('step job processor', () => {
     const handler = vi.fn();
     await expect(processStepJob(job, redis, handler, dispatcher)).rejects.toBe(failure);
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('records a searchable failure summary while saving the original step error', async () => {
+    vi.mocked(claimStep).mockResolvedValue(claimed);
+    vi.mocked(advance).mockResolvedValue([]);
+    const setStatus = vi.fn();
+    const span = { isRecording: () => false, setAttribute: vi.fn(), setStatus } as unknown as telemetry.Span;
+    vi.spyOn(telemetry, 'withWorkflowStepSpan').mockImplementation((_job, run) => run(span));
+    const result: StepCompletion = {
+      status: 'error',
+      error: {
+        code: 'http-error', message: 'Private request details', retryable: true,
+        details: { status: 503, retryAfter: 'Private header' },
+      },
+      logs: [], durationMs: 12,
+    };
+    await processStepJob(job, redis, async () => result, dispatcher);
+    expect(setStatus).toHaveBeenCalledExactlyOnceWith({
+      code: telemetry.SpanStatusCode.ERROR, message: 'HTTP request failed (HTTP 503).',
+    });
+    expect(advance).toHaveBeenCalledExactlyOnceWith({}, job, undefined, result, 'lease');
   });
 
   it('renews every 20 seconds during execution and stops after saving the result', async () => {

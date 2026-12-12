@@ -39,7 +39,7 @@ import {
 import { credentialRoutes, validatePublishCredentials } from "./credentials";
 import { apiKeyRoutes, readWorkspaceBearer } from "./api-keys";
 import { createClickHouseMetricsReader, workspaceMetricsRoutes } from "./metrics";
-import { createRunCostReader, readWorkspaceRuns, workspaceRunListRoutes } from "./run-list";
+import { createRunCostReader, createRunErrorReader, readWorkspaceRuns, workspaceRunListRoutes } from "./run-list";
 import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
 import { compareVersionGraphs } from "./version-diff";
 import argon2 from "argon2";
@@ -166,9 +166,10 @@ const app = Fastify({
     serializers: {
       req: (request: FastifyRequest) => {
         const version = request.headers["accept-version"];
+        const path = request.url.split("?")[0] ?? request.url;
         return {
           method: request.method,
-          url: redactWebhookUrl(request.url),
+          url: /^\/api\/v1\/workspaces\/[^/]+\/runs$/.test(path) ? path : redactWebhookUrl(request.url),
           version: typeof version === "string" ? version : undefined,
           host: request.host,
           remoteAddress: request.ip,
@@ -314,6 +315,7 @@ app.register(workspaceRunListRoutes, {
   sendProblem,
   readRuns: readWorkspaceRuns,
   readCosts: createRunCostReader(clickHouse),
+  readErrors: createRunErrorReader(clickHouse),
 });
 
 // ---------------------------------------------------------------------------

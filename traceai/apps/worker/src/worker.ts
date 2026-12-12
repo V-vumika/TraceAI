@@ -23,6 +23,7 @@ import {
 } from '@traceai/engine';
 import { claimStep, type ClaimedStep } from './claim';
 import { advance, type StepCompletion } from './advance';
+import { traceFailureSummary } from './execution-error';
 import {
   defaultWorkspaceStepConcurrency,
   releaseWorkspaceSlot,
@@ -135,7 +136,7 @@ async function executeWithLease(
   const remainingMs = claimed.deadlineAt === null ? null : claimed.deadlineAt - performance.now();
   if (remainingMs !== null && remainingMs <= 0) {
     span.setAttribute('step.status', 'timed_out');
-    span.setStatus({ code: SpanStatusCode.ERROR });
+    span.setStatus({ code: SpanStatusCode.ERROR, message: 'Workflow timed out.' });
     await withRunEvents(db, publish, (tx) => timeOutRun(tx, job.runId));
     return;
   }
@@ -213,14 +214,16 @@ async function executeWithLease(
     if (!result) {
       if (deadline.signal.aborted) {
         span.setAttribute('step.status', 'timed_out');
-        span.setStatus({ code: SpanStatusCode.ERROR });
+        span.setStatus({ code: SpanStatusCode.ERROR, message: 'Workflow timed out.' });
         await withRunEvents(db, publish, (tx) => timeOutRun(tx, job.runId));
       }
       return;
     }
     const cancelled = result.status === 'error' && result.error.code === 'cancelled';
     span.setAttribute('step.status', cancelled ? 'cancelled' : result.status);
-    if (result.status === 'error' && !cancelled) span.setStatus({ code: SpanStatusCode.ERROR });
+    if (result.status === 'error' && !cancelled) {
+      span.setStatus({ code: SpanStatusCode.ERROR, message: traceFailureSummary(result.error) });
+    }
     return await withRunEvents(
       db,
       publish,

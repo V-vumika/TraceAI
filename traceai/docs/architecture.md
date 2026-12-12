@@ -631,7 +631,7 @@ POST   /api/v1/workflows/:id/triggers            { type: "webhook" } → 201 { w
 PATCH  /api/v1/triggers/:id                       (planned trigger settings)
 POST   /api/v1/workflows/:id/runs                 { input, versionId, maxDurationMs? } → 202 { runId }
 POST   /api/v1/workflows/:id/test-runs            { input, draftGraph }        → 202 { runId }
-GET    /api/v1/workspaces/:ws/runs                ?workflowId&status&from&to&minCost&maxCost&minDurationMs&maxDurationMs&cursor
+GET    /api/v1/workspaces/:ws/runs                ?workflowId&status&from&to&minCost&maxCost&minDurationMs&maxDurationMs&q&cursor
 GET    /api/v1/runs/:runId                         (run status and step outputs)
 GET    /api/v1/runs/:runId/steps/:stepId           (input, output, error)
 POST   /api/v1/runs/:runId/cancel
@@ -662,6 +662,8 @@ The runs list requires a signed-in workspace owner or member. It returns up to 5
 PostgreSQL resumes after the last visible run by creation time and run ID. The cursor preserves microseconds, and the ID breaks ties for runs created at the same time. The date range includes `from` and excludes `to`. Finished-run duration uses the start time or falls back to the creation time. Cost and duration bounds are inclusive. [PostgreSQL row comparisons](https://www.postgresql.org/docs/17/functions-comparisons.html#ROW-WISE-COMPARISON)
 
 ClickHouse sums priced LLM spans once per span ID and run. A zero estimate is valid, and a run without priced spans has a null cost. Cost filters use the matching run IDs before PostgreSQL limits the results. If ClickHouse cannot read costs, the API returns the run list with unavailable costs, or returns `503` when a cost filter is active.
+
+The optional `q` filter accepts 1–200 characters after trimming. ClickHouse finds runs in the authorized workspace with an errored span whose stored message includes the exact phrase, ignoring case. Search combines with the other filters before pagination and returns `503` if ClickHouse cannot complete the search. Worker spans record fixed failure summaries and valid HTTP status codes. Older spans with no message and spans past the retention period cannot match. [ClickHouse case-insensitive string search](https://clickhouse.com/docs/reference/functions/regular-functions/string-search-functions#positioncaseinsensitiveutf8)
 
 Workspace metrics require a signed-in workspace owner or member. The API binds the authorized workspace ID and filter values as ClickHouse query parameters. The API uses the existing `CLICKHOUSE_URL` (or host and HTTP port), user, and password settings. Its ClickHouse user needs read access to the two [minute rollup tables](#52-minute-metrics). [ClickHouse query parameters](https://clickhouse.com/docs/reference/syntax#defining-and-using-query-parameters)
 
