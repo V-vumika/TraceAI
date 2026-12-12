@@ -65,14 +65,17 @@ function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
   const [filters, setFilters] = useState('');
+  const [cursors, setCursors] = useState<string[]>([]);
+  const cursor = cursors.at(-1);
   const workflows = useQuery({
     queryKey: ['workflows', workspaceId], queryFn: () => fetchWorkflows(workspaceId), retry: false,
   });
   const runs = useQuery({
-    queryKey: ['runs', workspaceId, filters],
-    queryFn: ({ signal }) => fetchRuns(workspaceId, filters, signal),
+    queryKey: ['runs', workspaceId, filters, cursor],
+    queryFn: ({ signal }) => fetchRuns(workspaceId, filters, cursor, signal),
     retry: false,
   });
+  const nextCursor = runs.data?.nextCursor;
   const unauthorized = [workflows.error, runs.error].some((error) => error instanceof ApiError && error.status === 401);
   useEffect(() => {
     if (unauthorized) router.replace('/login');
@@ -81,8 +84,9 @@ function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const next = runFilters(event.currentTarget);
-    if (next === filters) void runs.refetch();
-    else setFilters(next);
+    if (next === filters && !cursor) void runs.refetch();
+    setFilters(next);
+    setCursors([]);
   }
 
   if (unauthorized) return <p role="status">Redirecting to login…</p>;
@@ -124,6 +128,7 @@ function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
           <Button type="button" variant="outline" onClick={() => {
             form.current?.reset();
             setFilters('');
+            setCursors([]);
           }}>Clear filters</Button>
           <Button type="submit">Apply filters</Button>
         </div>
@@ -140,7 +145,7 @@ function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
         <section aria-label="Run results" aria-busy={runs.isFetching} className="space-y-3">
           <div className="flex flex-wrap justify-between gap-2 text-sm text-muted-foreground">
             <p role="status">
-              {runs.data.hasMore ? 'Showing the 50 most recent matching runs' : `${runs.data.runs.length} ${runs.data.runs.length === 1 ? 'run' : 'runs'}`}
+              {`${runs.data.runs.length} ${runs.data.runs.length === 1 ? 'run' : 'runs'}${cursor || nextCursor ? ' on this page' : ''}`}
             </p>
             {!runs.data.costsAvailable && <p role="status">Recorded costs are temporarily unavailable.</p>}
           </div>
@@ -189,6 +194,20 @@ function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
             </div>
           )}
         </section>
+      )}
+      {(cursor || nextCursor) && (
+        <nav aria-label="Runs pagination" className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+          <p className="text-sm text-muted-foreground">Page {cursors.length + 1}</p>
+          <div className="flex gap-2">
+            <Button variant="outline" disabled={!cursor} onClick={() => setCursors((history) => history.slice(0, -1))}>
+              Previous
+            </Button>
+            <Button variant="outline" disabled={!nextCursor || runs.isFetching || runs.isError}
+              onClick={() => { if (nextCursor) setCursors((history) => [...history, nextCursor]); }}>
+              Next
+            </Button>
+          </div>
+        </nav>
       )}
     </div>
   );

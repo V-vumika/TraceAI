@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { db, workflowRuns, workflows } from '@traceai/db';
 import { and, desc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
@@ -17,6 +18,7 @@ const filtersSchema = z.strictObject({
   maxCost: nonNegative.optional(),
   minDurationMs: nonNegative.optional(),
   maxDurationMs: nonNegative.optional(),
+  cursor: z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/).optional(),
 }).superRefine((filters, ctx) => {
   if (filters.from && filters.to && filters.from >= filters.to) {
     ctx.addIssue({ code: 'custom', path: ['to'], message: 'The end date must be later than the start date.' });
@@ -29,9 +31,34 @@ const filtersSchema = z.strictObject({
     ctx.addIssue({ code: 'custom', path: ['maxDurationMs'], message: 'Maximum duration must be at least the minimum duration.' });
   }
 });
-type RunFilters = z.output<typeof filtersSchema>;
+type RunFilters = Omit<z.output<typeof filtersSchema>, 'cursor'>;
 
-export async function readWorkspaceRuns(workspaceId: string, filters: RunFilters, runIds?: string[]) {
+const cursorSchema = z.strictObject({
+  at: z.iso.datetime({ precision: 6 }),
+  id: uuid,
+  scope: z.string(),
+});
+type RunPosition = Pick<z.output<typeof cursorSchema>, 'at' | 'id'>;
+
+function decodeCursor(token: string, scope: string): RunPosition | undefined {
+  try {
+    const bytes = Buffer.from(token, 'base64url');
+    if (bytes.toString('base64url') !== token) return undefined;
+    const cursor = cursorSchema.safeParse(JSON.parse(bytes.toString('utf8')));
+    return cursor.success && cursor.data.scope === scope
+      ? { at: cursor.data.at, id: cursor.data.id }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function readWorkspaceRuns(
+  workspaceId: string,
+  filters: RunFilters,
+  runIds?: string[],
+  after?: RunPosition,
+) {
   if (runIds?.length === 0) return [];
   const duration = sql<number | null>`CASE WHEN ${workflowRuns.finishedAt} IS NOT NULL THEN
     greatest(0, extract(epoch FROM (${workflowRuns.finishedAt} -
@@ -42,6 +69,8 @@ export async function readWorkspaceRuns(workspaceId: string, filters: RunFilters
     workflowName: workflows.name,
     status: workflowRuns.status,
     createdAt: workflowRuns.createdAt,
+    // A JavaScript Date would lose PostgreSQL's sub-millisecond precision.
+    cursorCreatedAt: sql<string>`to_char(${workflowRuns.createdAt}, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
     durationMs: duration,
   }).from(workflowRuns)
     .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
@@ -54,6 +83,7 @@ export async function readWorkspaceRuns(workspaceId: string, filters: RunFilters
       filters.minDurationMs !== undefined ? gte(duration, filters.minDurationMs) : undefined,
       filters.maxDurationMs !== undefined ? lte(duration, filters.maxDurationMs) : undefined,
       runIds ? inArray(workflowRuns.id, runIds) : undefined,
+      after ? sql`(${workflowRuns.createdAt}, ${workflowRuns.id}) < (${after.at}::timestamp, ${after.id}::uuid)` : undefined,
     ))
     .orderBy(desc(workflowRuns.createdAt), desc(workflowRuns.id))
     .limit(runLimit + 1);
@@ -130,7 +160,12 @@ export const workspaceRunListRoutes: FastifyPluginAsync<Options> = async (app, o
     if (!parsed.success) {
       return options.sendProblem(reply, 400, parsed.error.issues[0]?.message ?? 'Invalid run filters.', request.url);
     }
-    const filters = parsed.data;
+    const { cursor, ...filters } = parsed.data;
+    const scope = createHash('sha256').update(JSON.stringify([id, filters])).digest('base64url');
+    const after = cursor ? decodeCursor(cursor, scope) : undefined;
+    if (cursor && !after) {
+      return options.sendProblem(reply, 400, 'Invalid run cursor. Use the same workspace and filters.', request.url);
+    }
     const hasCostFilter = filters.minCost !== undefined || filters.maxCost !== undefined;
     let costs = new Map<string, number>();
     let costsAvailable = true;
@@ -142,8 +177,12 @@ export const workspaceRunListRoutes: FastifyPluginAsync<Options> = async (app, o
         return options.sendProblem(reply, 503, 'Run cost filtering is temporarily unavailable.', request.url);
       }
     }
-    const rows = await options.readRuns(id, filters, hasCostFilter ? [...costs.keys()] : undefined);
+    const rows = await options.readRuns(id, filters, hasCostFilter ? [...costs.keys()] : undefined, after);
     const visible = rows.slice(0, runLimit);
+    const last = visible.at(-1);
+    const nextCursor = rows.length > runLimit && last
+      ? Buffer.from(JSON.stringify({ at: last.cursorCreatedAt, id: last.id, scope })).toString('base64url')
+      : null;
     if (!hasCostFilter && visible.length) {
       try {
         costs = await options.readCosts(id, { runIds: visible.map(({ id }) => id) });
@@ -153,8 +192,12 @@ export const workspaceRunListRoutes: FastifyPluginAsync<Options> = async (app, o
       }
     }
     return {
-      runs: visible.map((run) => ({ ...run, costUsd: costs.get(run.id) ?? null })),
-      hasMore: rows.length > runLimit,
+      runs: visible.map(({ cursorCreatedAt: _cursorCreatedAt, ...run }) => ({
+        ...run,
+        costUsd: costs.get(run.id) ?? null,
+      })),
+      hasMore: nextCursor !== null,
+      nextCursor,
       costsAvailable,
     };
   });

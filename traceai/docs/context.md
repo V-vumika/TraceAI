@@ -285,7 +285,7 @@ Finish the core path first: **build, run, trace, replay, eval, gated publish**. 
 | `POST /api/v1/workflows/:workflowId/runs` | Create a run and its steps from a workflow version, then dispatch ready steps after commit |
 | `POST /api/v1/workflows/:workflowId/test-runs` | Validate the submitted draft and create a test run with sample JSON. Returns `202 { runId }` to a signed-in owner or member. |
 | `GET /api/v1/runs/:runId` | Read run status and step results with a user token or workspace API key |
-| `GET /api/v1/workspaces/:workspaceId/runs` | List the newest 50 matching runs by workflow, status, creation date, duration, and recorded LLM cost |
+| `GET /api/v1/workspaces/:workspaceId/runs` | List matching runs by workflow, status, creation date, duration, and recorded LLM cost, 50 at a time using a cursor |
 | `GET /api/v1/runs/:runId/steps/:stepId` | Read one step's saved input, output, logs, and error with a user access token and run workspace membership |
 | `GET /api/v1/workspaces/:workspaceId/metrics` | Read ClickHouse totals and p50, p95, and p99 latency for an authorized workspace |
 | `GET` and `POST /api/v1/workspaces/:workspaceId/api-keys` | List metadata or create a key. Creation returns the secret once. |
@@ -302,7 +302,7 @@ CORS allows `http://localhost:3000` with credentials and methods GET, POST, PUT,
 | `/workflows` | Lists workflows of the user's workspace (creates a first workspace if none), **New workflow** button |
 | `/workflows/[workflowId]` | Editor: node palette, canvas, settings panel, autosave status |
 | `/workflows/demo` | Early demo canvas without persistence |
-| `/runs` | Workspace run table with workflow, status, date, cost, and duration filters. Run IDs open the existing run detail view. |
+| `/runs` | Workspace run table with filters and Previous / Next controls. Run IDs open the existing run detail view. |
 
 Editor details:
 - **Canvas:** pan, zoom, minimap, snap-to-grid (16 px), shortcuts (Delete, Ctrl+A, Ctrl+D), drag from palette, connection rules, problems list with click-to-focus.
@@ -437,7 +437,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add cursor pagination to the runs table** (task 113). The [Runs page](./workflow.md#a6-monitor) lists and filters runs by workspace. The [metrics endpoint](./architecture.md#9-api-design) serves grouped totals and latency percentiles from ClickHouse. A published mock workflow verified the run, step, and LLM spans in the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
+2. **Add error-text search to Runs using ClickHouse** (task 114). The [Runs page](./workflow.md#a6-monitor) filters and paginates runs by workspace. The [metrics endpoint](./architecture.md#9-api-design) serves grouped totals and latency percentiles from ClickHouse. A published mock workflow verified the run, step, and LLM spans in the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

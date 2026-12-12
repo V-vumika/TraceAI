@@ -631,7 +631,7 @@ POST   /api/v1/workflows/:id/triggers            { type: "webhook" } → 201 { w
 PATCH  /api/v1/triggers/:id                       (planned trigger settings)
 POST   /api/v1/workflows/:id/runs                 { input, versionId, maxDurationMs? } → 202 { runId }
 POST   /api/v1/workflows/:id/test-runs            { input, draftGraph }        → 202 { runId }
-GET    /api/v1/workspaces/:ws/runs                ?workflowId&status&from&to&minCost&maxCost&minDurationMs&maxDurationMs
+GET    /api/v1/workspaces/:ws/runs                ?workflowId&status&from&to&minCost&maxCost&minDurationMs&maxDurationMs&cursor
 GET    /api/v1/runs/:runId                         (run status and step outputs)
 GET    /api/v1/runs/:runId/steps/:stepId           (input, output, error)
 POST   /api/v1/runs/:runId/cancel
@@ -657,7 +657,9 @@ GET    /api/v1/workspaces/:ws/alert-events
 POST   /v1/traces                                   (ingest service — OTLP)
 ```
 
-The runs list requires a signed-in workspace owner or member. It returns up to 50 matching runs newest first, plus `hasMore` and `costsAvailable`. The date range uses the creation time and includes `from` while excluding `to`. Finished-run duration uses the start time or falls back to the creation time. Cost and duration bounds are inclusive.
+The runs list requires a signed-in workspace owner or member. It returns up to 50 matching runs newest first, plus `nextCursor`, `hasMore`, and `costsAvailable`. Start without a cursor. Pass the returned `nextCursor` as `cursor` with the same workspace and filters to load the next page. A null cursor marks the end. Invalid cursors and cursors from other filters or workspaces return `400` to authorized callers.
+
+PostgreSQL resumes after the last visible run by creation time and run ID. The cursor preserves microseconds, and the ID breaks ties for runs created at the same time. The date range includes `from` and excludes `to`. Finished-run duration uses the start time or falls back to the creation time. Cost and duration bounds are inclusive. [PostgreSQL row comparisons](https://www.postgresql.org/docs/17/functions-comparisons.html#ROW-WISE-COMPARISON)
 
 ClickHouse sums priced LLM spans once per span ID and run. A zero estimate is valid, and a run without priced spans has a null cost. Cost filters use the matching run IDs before PostgreSQL limits the results. If ClickHouse cannot read costs, the API returns the run list with unavailable costs, or returns `503` when a cost filter is active.
 

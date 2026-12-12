@@ -13,6 +13,7 @@ const row = {
   id: runId, workflowId, workflowName: 'Summarize', status: 'succeeded',
   createdAt: new Date('2026-12-12T01:00:00Z'), durationMs: 1250,
 };
+const storedRow = { ...row, cursorCreatedAt: '2026-12-12T01:00:00.000125Z' };
 
 describe('Workspace runs list', () => {
   let app: ReturnType<typeof Fastify>;
@@ -62,6 +63,9 @@ describe('Workspace runs list', () => {
     { status: 'unknown' },
     { from: '2026-12-12T01:00:00Z', to: '2026-12-11T01:00:00Z' },
     { workflowId: 'invalid' },
+    { cursor: 'bad!' },
+    { cursor: 'bm90LWpzb24' },
+    { cursor: 'a'.repeat(257) },
   ];
   it.each(invalidFilters)('rejects invalid filters %j', async (filters) => {
     expect((await request(filters)).statusCode).toBe(400);
@@ -71,7 +75,7 @@ describe('Workspace runs list', () => {
 
   it('finds matching costs before listing filtered PostgreSQL rows', async () => {
     fetchCosts.mockResolvedValue(new Response(JSON.stringify({ run_id: runId, cost_usd: 0 })));
-    readRuns.mockResolvedValue([row]);
+    readRuns.mockResolvedValue([storedRow]);
     const response = await request({
       workflowId, status: 'succeeded', from: '2026-12-12T06:00:00+05:30',
       to: '2026-12-13T00:00:00Z', minDurationMs: '1000', maxDurationMs: '2000', maxCost: '0',
@@ -81,10 +85,11 @@ describe('Workspace runs list', () => {
     expect(readRuns).toHaveBeenCalledExactlyOnceWith(workspaceId, {
       workflowId, status: 'succeeded', from: new Date('2026-12-12T00:30:00Z'),
       to: new Date('2026-12-13T00:00:00Z'), minDurationMs: 1000, maxDurationMs: 2000, maxCost: 0,
-    }, [runId]);
+    }, [runId], undefined);
     expect(response.json()).toEqual({
       runs: [{ ...row, createdAt: row.createdAt.toISOString(), costUsd: 0 }],
       hasMore: false,
+      nextCursor: null,
       costsAvailable: true,
     });
     const [url, init] = fetchCosts.mock.calls[0]!;
@@ -94,11 +99,12 @@ describe('Workspace runs list', () => {
     expect(init?.body).toContain('HAVING cost_usd <= {max_cost:Float64}');
   });
 
-  it('only looks up visible run costs and indicates more matches', async () => {
-    readRuns.mockResolvedValue(Array.from({ length: 51 }, (_, index) => ({
-      ...row, id: `30000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
-    })));
-    fetchCosts.mockResolvedValue(new Response(''));
+  it('resumes after the last visible run at its full timestamp precision', async () => {
+    const rows = Array.from({ length: 51 }, (_, index) => ({
+      ...storedRow, id: `30000000-0000-4000-8000-${String(51 - index).padStart(12, '0')}`,
+    }));
+    readRuns.mockResolvedValueOnce(rows).mockResolvedValueOnce([storedRow]);
+    fetchCosts.mockResolvedValueOnce(new Response('')).mockResolvedValueOnce(new Response(''));
     const response = await request();
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ hasMore: true, costsAvailable: true });
@@ -106,11 +112,35 @@ describe('Workspace runs list', () => {
     expect(response.json().runs[0].costUsd).toBeNull();
     const [url] = fetchCosts.mock.calls[0]!;
     expect(new URL(String(url)).searchParams.get('param_run_ids')?.split(',')).toHaveLength(50);
+    const nextCursor = response.json().nextCursor as string;
+    const next = await request({ cursor: nextCursor });
+    expect(next.statusCode).toBe(200);
+    expect(next.json()).toMatchObject({
+      runs: [{ id: runId }],
+      hasMore: false,
+      nextCursor: null,
+    });
+    expect(readRuns).toHaveBeenNthCalledWith(2, workspaceId, {}, undefined, {
+      at: storedRow.cursorCreatedAt,
+      id: rows[49]?.id,
+    });
+  });
+
+  it('binds cursors to the applied filters', async () => {
+    readRuns.mockResolvedValue(Array.from({ length: 51 }, () => storedRow));
+    fetchCosts.mockResolvedValue(new Response(''));
+    const first = await request({ status: 'succeeded' });
+    const nextCursor = first.json().nextCursor as string;
+    expect(nextCursor).toBeTruthy();
+    const differentFilters = await request({ status: 'failed', cursor: nextCursor });
+    expect(differentFilters.statusCode).toBe(400);
+    expect(readRuns).toHaveBeenCalledTimes(1);
+    expect(fetchCosts).toHaveBeenCalledTimes(1);
   });
 
   it('keeps unfiltered runs available when ClickHouse fails', async () => {
     fetchCosts.mockRejectedValue(new Error('fixture unavailable'));
-    readRuns.mockResolvedValue([row]);
+    readRuns.mockResolvedValue([storedRow]);
     const response = await request();
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ runs: [{ id: runId, costUsd: null }], costsAvailable: false });
