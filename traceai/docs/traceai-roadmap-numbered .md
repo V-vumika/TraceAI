@@ -111,7 +111,7 @@
 - [x] **108.** Verify: run workflow, query its spans
 - [x] **109.** step_metrics_1m and run_metrics_1m views
 - [x] **110.** GET /metrics with groupBy and time range
-- [ ] **111.** p50/p95/p99 via quantilesTDigestMerge
+- [x] **111.** p50/p95/p99 via quantilesTDigestMerge
 - [ ] **112.** Runs table with filters (workflow, status, date, cost, duration)
 - [ ] **113.** Cursor pagination
 - [ ] **114.** Error text search via ClickHouse

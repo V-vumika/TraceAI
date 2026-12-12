@@ -1,13 +1,27 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
+const durationQuantiles = 'quantilesTDigestMerge(0.5, 0.95, 0.99)(duration_quantiles)';
+const p50 = `${durationQuantiles}[1]`;
+const p95 = `${durationQuantiles}[2]`;
+const p99 = `${durationQuantiles}[3]`;
+
 const metricDefinitions = {
   runs: { source: 'run', value: 'sum(runs)' },
   failed_runs: { source: 'run', value: 'sum(errors)' },
   success_rate: { source: 'run', value: 'sum(successes) / nullIf(sum(runs), 0)' },
+  p50: { source: 'run', value: p50 },
+  p95: { source: 'run', value: p95 },
+  p99: { source: 'run', value: p99 },
   step_calls: { source: 'step', value: 'sum(calls)' },
   step_errors: { source: 'step', value: 'sum(errors)' },
+  step_p50: { source: 'step', value: p50 },
+  step_p95: { source: 'step', value: p95 },
+  step_p99: { source: 'step', value: p99 },
   llm_calls: { source: 'llm', value: 'sum(calls)' },
+  llm_p50: { source: 'llm', value: p50 },
+  llm_p95: { source: 'llm', value: p95 },
+  llm_p99: { source: 'llm', value: p99 },
   input_tokens: { source: 'llm', value: 'sum(input_tokens)' },
   output_tokens: { source: 'llm', value: 'sum(output_tokens)' },
   cost_usd: { source: 'llm', value: 'if(sum(priced_calls) > 0, sum(cost_usd), NULL)' },

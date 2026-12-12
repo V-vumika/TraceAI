@@ -96,7 +96,7 @@ describe('Workspace metrics', () => {
     [{ from: to, to: from }, 'reversed range'],
     [{ from, to: '2027-01-12T01:00:00Z' }, 'range beyond retention'],
     [{ ...range, workflowId: 'invalid' }, 'invalid workflow'],
-    [{ ...range, metric: 'p95' }, 'unsupported metric'],
+    [{ ...range, metric: 'p90' }, 'unsupported metric'],
     [{ ...range, groupBy: 'unknown' }, 'unsupported grouping'],
     [{ ...range, metric: 'runs', groupBy: 'node' }, 'grouping incompatible with run metric'],
     [{ ...range, mode: 'other' }, 'unsupported mode'],
@@ -122,6 +122,33 @@ describe('Workspace metrics', () => {
     expect(new URL(String(url)).searchParams.get('param_mode')).toBe('');
     expect(init?.body).toContain("span_kind = 'llm'");
     expect(init?.body).toContain('GROUP BY group_key, provider');
+  });
+
+  it.each([
+    ['p50', 'hour', 'run', 1],
+    ['p95', 'hour', 'run', 2],
+    ['p99', 'hour', 'run', 3],
+    ['step_p50', 'node', 'step', 1],
+    ['step_p95', 'node', 'step', 2],
+    ['step_p99', 'node', 'step', 3],
+    ['llm_p50', 'model', 'llm', 1],
+    ['llm_p95', 'model', 'llm', 2],
+    ['llm_p99', 'model', 'llm', 3],
+  ] as const)('merges stored duration states for %s', async (metric, groupBy, source, index) => {
+    const point = groupBy === 'model'
+      ? { key: 'mock-1', provider: 'mock', value: 123.45 }
+      : { key: groupBy === 'node' ? 'summarize' : from, value: 123.45 };
+    const { key, ...row } = point;
+    fetchMetrics.mockResolvedValue(new Response(JSON.stringify({ group_key: key, ...row })));
+
+    const response = await request({ ...range, metric, groupBy, workflowId });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ metric, groupBy, points: [point] });
+    const [url, init] = fetchMetrics.mock.calls[0]!;
+    expect(new URL(String(url)).searchParams.get('param_workflow')).toBe(workflowId);
+    expect(init?.body).toContain(`quantilesTDigestMerge(0.5, 0.95, 0.99)(duration_quantiles)[${index}] AS value`);
+    expect(init?.body).toContain(source === 'run' ? 'FROM run_metrics_1m' : 'FROM step_metrics_1m');
+    if (source !== 'run') expect(init?.body).toContain(`AND span_kind = '${source}'`);
   });
 
   it('preserves large integers and returns an empty list when no rows match', async () => {

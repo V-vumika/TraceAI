@@ -286,7 +286,7 @@ Finish the core path first: **build, run, trace, replay, eval, gated publish**. 
 | `POST /api/v1/workflows/:workflowId/test-runs` | Validate the submitted draft and create a test run with sample JSON. Returns `202 { runId }` to a signed-in owner or member. |
 | `GET /api/v1/runs/:runId` | Read run status and step results with a user token or workspace API key |
 | `GET /api/v1/runs/:runId/steps/:stepId` | Read one step's saved input, output, logs, and error with a user access token and run workspace membership |
-| `GET /api/v1/workspaces/:workspaceId/metrics` | Read ClickHouse totals by time, workflow, node, or model for an authorized workspace |
+| `GET /api/v1/workspaces/:workspaceId/metrics` | Read ClickHouse totals and p50, p95, and p99 latency for an authorized workspace |
 | `GET` and `POST /api/v1/workspaces/:workspaceId/api-keys` | List metadata or create a key. Creation returns the secret once. |
 | `DELETE /api/v1/api-keys/:keyId` | Revoke a workspace API key |
 
@@ -435,7 +435,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add p50, p95, and p99 latency to the metrics API** (task 111). The [workspace metrics endpoint](./architecture.md#9-api-design) serves grouped totals from the ClickHouse minute rollups. A published mock workflow verified the run, step, and LLM spans in the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
+2. **Build the runs table with workflow, status, date, cost, and duration filters** (task 112). The [workspace metrics endpoint](./architecture.md#9-api-design) serves grouped totals and latency percentiles from ClickHouse. A published mock workflow verified the run, step, and LLM spans in the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
