@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { createClickHouseReader, type ClickHouseConnection } from './clickhouse';
 
 const durationQuantiles = 'quantilesTDigestMerge(0.5, 0.95, 0.99)(duration_quantiles)';
 const p50 = `${durationQuantiles}[1]`;
@@ -76,33 +77,10 @@ type MetricPoint = {
 
 type ReadMetrics = (workspaceId: string, query: MetricsQuery) => Promise<MetricPoint[]>;
 
-export function createClickHouseMetricsReader({
-  endpoint,
-  user,
-  password,
-  database = 'traceai',
-}: {
-  endpoint: string;
-  user: string;
-  password: string;
-  database?: string;
-}): ReadMetrics {
-  const url = new URL(endpoint);
-  url.searchParams.set('database', database);
-  url.searchParams.set('wait_end_of_query', '1');
-  url.searchParams.set('max_execution_time', '5');
-  url.searchParams.set('max_result_rows', '50000');
-  url.searchParams.set('result_overflow_mode', 'throw');
-  url.searchParams.set('output_format_json_quote_64bit_integers', '1');
+export function createClickHouseMetricsReader(connection: ClickHouseConnection): ReadMetrics {
+  const read = createClickHouseReader(connection);
 
   return async (workspaceId, query) => {
-    const target = new URL(url);
-    target.searchParams.set('param_workspace', workspaceId);
-    target.searchParams.set('param_from', String(Date.parse(query.from)));
-    target.searchParams.set('param_to', String(Date.parse(query.to)));
-    target.searchParams.set('param_mode', query.mode === 'external' ? '' : query.mode);
-    if (query.workflowId) target.searchParams.set('param_workflow', query.workflowId);
-
     // SQL expressions come only from the fixed metric and grouping definitions.
     const { source, value } = metricDefinitions[query.metric];
     const table = source === 'run' ? 'run_metrics_1m' : 'step_metrics_1m';
@@ -120,26 +98,15 @@ export function createClickHouseMetricsReader({
       ORDER BY ${groupBy}
       FORMAT JSONEachRow`;
 
-    const response = await fetch(target, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain; charset=utf-8',
-        'X-ClickHouse-User': user,
-        'X-ClickHouse-Key': password,
-      },
-      body,
-      redirect: 'error',
-      signal: AbortSignal.timeout(8_000),
+    const rows = await read(body, {
+      workspace: workspaceId,
+      from: String(Date.parse(query.from)),
+      to: String(Date.parse(query.to)),
+      mode: query.mode === 'external' ? '' : query.mode,
+      ...(query.workflowId && { workflow: query.workflowId }),
     });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error('ClickHouse rejected the metrics query.');
-    }
-
-    const result = (await response.text()).trim();
-    if (!result) return [];
-    return result.split('\n').map((line) => {
-      const row = metricRowSchema.parse(JSON.parse(line));
+    return rows.map((value) => {
+      const row = metricRowSchema.parse(value);
       const numericValue = Number(row.value);
       return {
         key: row.group_key,

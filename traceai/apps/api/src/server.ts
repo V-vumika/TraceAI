@@ -39,6 +39,7 @@ import {
 import { credentialRoutes, validatePublishCredentials } from "./credentials";
 import { apiKeyRoutes, readWorkspaceBearer } from "./api-keys";
 import { createClickHouseMetricsReader, workspaceMetricsRoutes } from "./metrics";
+import { createRunCostReader, readWorkspaceRuns, workspaceRunListRoutes } from "./run-list";
 import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
 import { compareVersionGraphs } from "./version-diff";
 import argon2 from "argon2";
@@ -298,14 +299,21 @@ app.register(credentialRoutes, {
   problem,
 });
 app.register(apiKeyRoutes, { requireWorkspaceRole, sendProblem });
+const clickHouse = {
+  endpoint: env.CLICKHOUSE_URL || `http://${env.CLICKHOUSE_HOST}:${env.CLICKHOUSE_HTTP_PORT}`,
+  user: env.CLICKHOUSE_USER,
+  password: env.CLICKHOUSE_PASSWORD,
+};
 app.register(workspaceMetricsRoutes, {
   requireWorkspaceRole,
   sendProblem,
-  readMetrics: createClickHouseMetricsReader({
-    endpoint: env.CLICKHOUSE_URL || `http://${env.CLICKHOUSE_HOST}:${env.CLICKHOUSE_HTTP_PORT}`,
-    user: env.CLICKHOUSE_USER,
-    password: env.CLICKHOUSE_PASSWORD,
-  }),
+  readMetrics: createClickHouseMetricsReader(clickHouse),
+});
+app.register(workspaceRunListRoutes, {
+  requireWorkspaceRole,
+  sendProblem,
+  readRuns: readWorkspaceRuns,
+  readCosts: createRunCostReader(clickHouse),
 });
 
 // ---------------------------------------------------------------------------

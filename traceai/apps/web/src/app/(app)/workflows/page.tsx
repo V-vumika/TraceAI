@@ -103,12 +103,12 @@ export default function WorkflowsPage() {
             {workspace?.name} · build, run and trace your automations.
           </p>
         </div>
-        <Button
-          onClick={() => createMutation.mutate()}
-          disabled={createMutation.isPending}
-        >
-          {createMutation.isPending ? 'Creating...' : 'New workflow'}
-        </Button>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button asChild variant="outline"><Link href="/runs">Runs</Link></Button>
+          <Button onClick={() => createMutation.mutate()} disabled={createMutation.isPending}>
+            {createMutation.isPending ? 'Creating...' : 'New workflow'}
+          </Button>
+        </div>
       </div>
 
       {createMutation.isError && (

@@ -1,0 +1,232 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { ApiError } from '@/lib/api';
+import { fetchRuns } from '@/lib/runs-api';
+import { fetchWorkflows, fetchWorkspaces } from '@/lib/workflows-api';
+
+const statuses: Record<string, { label: string; color: string }> = {
+  queued: { label: 'Queued', color: 'bg-muted text-muted-foreground' },
+  running: { label: 'Running', color: 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200' },
+  waiting: { label: 'Waiting', color: 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200' },
+  succeeded: { label: 'Succeeded', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' },
+  failed: { label: 'Failed', color: 'bg-destructive/10 text-destructive' },
+  cancelled: { label: 'Cancelled', color: 'bg-muted text-muted-foreground' },
+  timed_out: { label: 'Timed out', color: 'bg-destructive/10 text-destructive' },
+};
+
+const selectStyle = 'h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const usdFormat = new Intl.NumberFormat(undefined, {
+  style: 'currency', currency: 'USD', maximumFractionDigits: 6,
+});
+const durationFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
+
+function durationLabel(ms: number | null) {
+  if (ms === null) return '—';
+  if (ms < 1_000) return `${durationFormat.format(ms)} ms`;
+  return `${durationFormat.format(ms / 1_000)} s`;
+}
+
+function costLabel(cost: number | null) {
+  if (cost === null) return '—';
+  if (cost > 0 && cost < 0.000001) return '<$0.000001';
+  return usdFormat.format(cost);
+}
+
+function runFilters(form: HTMLFormElement) {
+  const values = new FormData(form);
+  const query = new URLSearchParams();
+  for (const key of ['workflowId', 'status', 'minCost', 'maxCost']) {
+    const value = values.get(key);
+    if (typeof value === 'string' && value) query.set(key, value);
+  }
+  for (const key of ['from', 'to']) {
+    const value = values.get(key);
+    if (typeof value === 'string' && value) {
+      const date = new Date(`${value}T00:00:00`);
+      if (key === 'to') date.setDate(date.getDate() + 1);
+      query.set(key, date.toISOString());
+    }
+  }
+  for (const [field, key] of [['minDuration', 'minDurationMs'], ['maxDuration', 'maxDurationMs']] as const) {
+    const value = values.get(field);
+    if (typeof value === 'string' && value) query.set(key, String(Number(value) * 1_000));
+  }
+  return query.toString();
+}
+
+function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
+  const router = useRouter();
+  const form = useRef<HTMLFormElement>(null);
+  const [filters, setFilters] = useState('');
+  const workflows = useQuery({
+    queryKey: ['workflows', workspaceId], queryFn: () => fetchWorkflows(workspaceId), retry: false,
+  });
+  const runs = useQuery({
+    queryKey: ['runs', workspaceId, filters],
+    queryFn: ({ signal }) => fetchRuns(workspaceId, filters, signal),
+    retry: false,
+  });
+  const unauthorized = [workflows.error, runs.error].some((error) => error instanceof ApiError && error.status === 401);
+  useEffect(() => {
+    if (unauthorized) router.replace('/login');
+  }, [unauthorized, router]);
+
+  function apply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const next = runFilters(event.currentTarget);
+    if (next === filters) void runs.refetch();
+    else setFilters(next);
+  }
+
+  if (unauthorized) return <p role="status">Redirecting to login…</p>;
+
+  return (
+    <div className="space-y-5">
+      <form ref={form} onSubmit={apply} className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
+        <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="grid gap-1.5 text-sm font-medium">
+            Workflow
+            <select name="workflowId" className={selectStyle} disabled={workflows.isPending || workflows.isError}>
+              <option value="">All workflows</option>
+              {workflows.data?.workflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1.5 text-sm font-medium">
+            Status
+            <select name="status" className={selectStyle}>
+              <option value="">All statuses</option>
+              {Object.entries(statuses).map(([value, status]) => <option key={value} value={value}>{status.label}</option>)}
+            </select>
+          </label>
+          {[
+            { label: 'From date', name: 'from', type: 'date' },
+            { label: 'Through date', name: 'to', type: 'date' },
+            { label: 'Min cost (USD)', name: 'minCost', type: 'number' },
+            { label: 'Max cost (USD)', name: 'maxCost', type: 'number' },
+            { label: 'Min duration (s)', name: 'minDuration', type: 'number' },
+            { label: 'Max duration (s)', name: 'maxDuration', type: 'number' },
+          ].map(({ label, name, type }) => (
+            <label key={name} className="grid min-w-0 gap-1.5 text-sm font-medium">
+              {label}
+              <Input name={name} type={type} {...(type === 'number' ? { min: 0, step: 'any' } : { max: '9999-12-31' })} className="h-9" />
+            </label>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {workflows.isError && <p role="alert" className="mr-auto text-sm text-destructive">Could not load workflows.</p>}
+          <Button type="button" variant="outline" onClick={() => {
+            form.current?.reset();
+            setFilters('');
+          }}>Clear filters</Button>
+          <Button type="submit">Apply filters</Button>
+        </div>
+      </form>
+
+      {runs.isPending ? (
+        <p role="status" className="rounded-xl border p-6 text-sm text-muted-foreground">Loading runs…</p>
+      ) : runs.isError ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border p-5 text-sm">
+          <span>{runs.error.message}</span>
+          <Button variant="outline" onClick={() => void runs.refetch()}>Try again</Button>
+        </div>
+      ) : (
+        <section aria-label="Run results" aria-busy={runs.isFetching} className="space-y-3">
+          <div className="flex flex-wrap justify-between gap-2 text-sm text-muted-foreground">
+            <p role="status">
+              {runs.data.hasMore ? 'Showing the 50 most recent matching runs' : `${runs.data.runs.length} ${runs.data.runs.length === 1 ? 'run' : 'runs'}`}
+            </p>
+            {!runs.data.costsAvailable && <p role="status">Recorded costs are temporarily unavailable.</p>}
+          </div>
+          {runs.data.runs.length === 0 ? (
+            <p className="rounded-xl border p-6 text-sm text-muted-foreground">
+              {filters ? 'No runs match these filters.' : 'No runs in this workspace yet.'}
+            </p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border bg-card">
+              <table className="w-full min-w-[40rem] text-left text-sm">
+                <thead className="border-b bg-muted/60 text-muted-foreground">
+                  <tr>
+                    {['Workflow', 'Run ID', 'Status', 'Created', 'Duration', 'Est. cost'].map((column) => (
+                      <th key={column} scope="col" className="whitespace-nowrap px-4 py-3 font-medium last:text-right">{column}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {runs.data.runs.map((run) => (
+                    <tr key={run.id} className="border-b transition-colors last:border-0 hover:bg-muted/40">
+                      <td className="px-4 py-3 font-medium">{run.workflowName}</td>
+                      <td className="px-4 py-3">
+                        <Link href={`/runs/${run.id}`} title={run.id} aria-label={`Open run ${run.id}`}
+                          className="font-mono text-xs underline underline-offset-4 hover:text-muted-foreground">
+                          {run.id.slice(0, 8)}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${statuses[run.status]?.color ?? 'bg-muted text-muted-foreground'}`}>
+                          {statuses[run.status]?.label ?? run.status}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
+                        <time dateTime={run.createdAt}>{dateFormat.format(new Date(run.createdAt))}</time>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums" title={run.durationMs === null ? 'Run has not finished' : undefined}>
+                        {durationLabel(run.durationMs)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums" title={run.costUsd === null ? 'No recorded estimate' : undefined}>
+                        {costLabel(run.costUsd)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+export default function RunsPage() {
+  const router = useRouter();
+  const [selectedWorkspace, setSelectedWorkspace] = useState('');
+  const workspaces = useQuery({ queryKey: ['run-workspaces'], queryFn: fetchWorkspaces, retry: false });
+  const available = workspaces.data?.workspaces ?? [];
+  const workspace = available.find(({ id }) => id === selectedWorkspace) ?? available[0];
+  const unauthorized = workspaces.error instanceof ApiError && workspaces.error.status === 401;
+  useEffect(() => {
+    if (unauthorized) router.replace('/login');
+  }, [unauthorized, router]);
+
+  return (
+    <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-7 sm:px-6">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Runs</h1>
+          {workspace && available.length === 1 && <p className="mt-1 text-sm text-muted-foreground">{workspace.name}</p>}
+        </div>
+        <Button asChild variant="outline"><Link href="/workflows">Workflows</Link></Button>
+      </header>
+      {available.length > 1 && (
+        <label className="grid w-full max-w-xs gap-1.5 text-sm font-medium">
+          Workspace
+          <select className={selectStyle} value={workspace?.id} onChange={(event) => setSelectedWorkspace(event.target.value)}>
+            {available.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>
+      )}
+      {unauthorized ? <p role="status">Redirecting to login…</p>
+        : workspaces.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading workspaces…</p>
+          : workspaces.isError ? <p role="alert" className="text-sm text-destructive">{workspaces.error.message}</p>
+            : workspace ? <WorkspaceRuns key={workspace.id} workspaceId={workspace.id} />
+              : <p className="rounded-xl border p-6 text-sm text-muted-foreground">Create a workspace from Workflows to see its runs here.</p>}
+    </main>
+  );
+}

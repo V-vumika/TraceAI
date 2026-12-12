@@ -112,7 +112,7 @@
 - [x] **109.** step_metrics_1m and run_metrics_1m views
 - [x] **110.** GET /metrics with groupBy and time range
 - [x] **111.** p50/p95/p99 via quantilesTDigestMerge
-- [ ] **112.** Runs table with filters (workflow, status, date, cost, duration)
+- [x] **112.** Runs table with filters (workflow, status, date, cost, duration)
 - [ ] **113.** Cursor pagination
 - [ ] **114.** Error text search via ClickHouse
 - [ ] **115.** GET /runs/:id/trace

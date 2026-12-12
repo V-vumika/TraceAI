@@ -575,7 +575,7 @@ Run mode, trigger type, and node type are planned metadata. Agent tool spans wil
 | UI feature | Query |
 |------------|-------|
 | Trace viewer | `SELECT ... FROM spans WHERE workspace_id=? AND trace_id=? ORDER BY start_time` (bloom-filter index on trace_id) |
-| Runs explorer | PostgreSQL `runs` (status, cost, duration), plus ClickHouse for error-text search |
+| Runs explorer | PostgreSQL `workflow_runs` for run records and durations. ClickHouse `spans` supplies recorded LLM costs. |
 | Dashboards | `run_metrics_1m` / `step_metrics_1m` aggregates with `quantilesTDigestMerge` |
 | Alerts | Same aggregates over the rule's window |
 | Top expensive nodes | `SELECT node_id, sum(cost_usd) ... GROUP BY node_id ORDER BY 2 DESC LIMIT 5` |
@@ -631,7 +631,7 @@ POST   /api/v1/workflows/:id/triggers            { type: "webhook" } → 201 { w
 PATCH  /api/v1/triggers/:id                       (planned trigger settings)
 POST   /api/v1/workflows/:id/runs                 { input, versionId, maxDurationMs? } → 202 { runId }
 POST   /api/v1/workflows/:id/test-runs            { input, draftGraph }        → 202 { runId }
-GET    /api/v1/workspaces/:ws/runs                ?workflowId&status&from&to&minCost&q&cursor
+GET    /api/v1/workspaces/:ws/runs                ?workflowId&status&from&to&minCost&maxCost&minDurationMs&maxDurationMs
 GET    /api/v1/runs/:runId                         (run status and step outputs)
 GET    /api/v1/runs/:runId/steps/:stepId           (input, output, error)
 POST   /api/v1/runs/:runId/cancel
@@ -656,6 +656,10 @@ GET    /api/v1/workspaces/:ws/alert-rules  |  POST  |  PATCH /alert-rules/:id  |
 GET    /api/v1/workspaces/:ws/alert-events
 POST   /v1/traces                                   (ingest service — OTLP)
 ```
+
+The runs list requires a signed-in workspace owner or member. It returns up to 50 matching runs newest first, plus `hasMore` and `costsAvailable`. The date range uses the creation time and includes `from` while excluding `to`. Finished-run duration uses the start time or falls back to the creation time. Cost and duration bounds are inclusive.
+
+ClickHouse sums priced LLM spans once per span ID and run. A zero estimate is valid, and a run without priced spans has a null cost. Cost filters use the matching run IDs before PostgreSQL limits the results. If ClickHouse cannot read costs, the API returns the run list with unavailable costs, or returns `503` when a cost filter is active.
 
 Workspace metrics require a signed-in workspace owner or member. The API binds the authorized workspace ID and filter values as ClickHouse query parameters. The API uses the existing `CLICKHOUSE_URL` (or host and HTTP port), user, and password settings. Its ClickHouse user needs read access to the two [minute rollup tables](#52-minute-metrics). [ClickHouse query parameters](https://clickhouse.com/docs/reference/syntax#defining-and-using-query-parameters)
 
