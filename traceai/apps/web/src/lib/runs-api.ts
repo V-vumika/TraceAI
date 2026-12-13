@@ -10,6 +10,27 @@ export type RunListRow = {
   costUsd: number | null;
 };
 
+export type RunTraceSpan = {
+  spanId: string;
+  parentSpanId: string | null;
+  nodeId: string | null;
+  nodeType: string | null;
+  name: string;
+  kind: 'run' | 'step' | 'http' | 'llm' | 'custom';
+  status: 'ok' | 'error';
+  startTime: string;
+  endTime: string;
+  durationMs: number;
+  attempt: number;
+};
+
+export function fetchRunTrace(runId: string, signal: AbortSignal) {
+  return apiFetch<{ runId: string; traceId: string; spans: RunTraceSpan[] }>(
+    `/api/v1/runs/${encodeURIComponent(runId)}/trace`,
+    { signal, cache: 'no-store' },
+  );
+}
+
 export function fetchRuns(workspaceId: string, filters: string, cursor: string | undefined, signal: AbortSignal) {
   const query = new URLSearchParams(filters);
   if (cursor) query.set('cursor', cursor);

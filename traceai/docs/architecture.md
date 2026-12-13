@@ -669,6 +669,8 @@ The run trace endpoint requires a signed-in workspace owner or member. PostgreSQ
 
 The response carries summary fields for the trace viewer. Trace payloads and object storage references stay in storage. A run with no retained spans returns `200` with an empty array. An invalid run ID returns `400`. A missing or inaccessible run returns `404`. A failed ClickHouse read returns `503`.
 
+The run page loads trace summaries after it opens the run. The waterfall uses the earliest span start and latest end as its shared time range, with microseconds preserved for spacing. The tree uses `parentSpanId`. Spans with a missing parent appear at the top level until that parent is available. Both views use the same response. **Refresh trace** fetches it again while the run status and node inspector keep using their existing data sources.
+
 Workspace metrics require a signed-in workspace owner or member. The API binds the authorized workspace ID and filter values as ClickHouse query parameters. The API uses the existing `CLICKHOUSE_URL` (or host and HTTP port), user, and password settings. Its ClickHouse user needs read access to the two [minute rollup tables](#52-minute-metrics). [ClickHouse query parameters](https://clickhouse.com/docs/reference/syntax#defining-and-using-query-parameters)
 
 - `from` and `to` are required ISO 8601 timestamps with a UTC offset. The range must be ordered and at most 30 days. It includes buckets that start at or after `from` and before `to`. An optional `workflowId` limits the results to one workflow.

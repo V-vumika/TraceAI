@@ -100,11 +100,13 @@ Owners can list key metadata with `GET /api/v1/workspaces/:workspaceId/api-keys`
 
 ### A6. Monitor
 
-1. **Runs explorer:** open Runs from Workflows and choose a workspace. Use the workflow, status, date, duration, estimated USD cost, and Error text filters, then select Apply filters. Error text finds a phrase such as `HTTP 503` or `timed out` in saved trace error messages, ignoring case. Dates use your local calendar and include the through date. Use Previous and Next to move through the results. Applying or clearing filters or switching workspaces returns you to page one. Select a run ID to open its live status and step details. Version and trigger filters are planned.
+1. **Runs explorer:** open Runs from Workflows and choose a workspace. Use the workflow, status, date, duration, estimated USD cost, and Error text filters, then select Apply filters. Error text finds a phrase such as `HTTP 503` or `timed out` in saved trace error messages, ignoring case. Dates use your local calendar and include the through date. Use Previous and Next to move through the results. Applying or clearing filters or switching workspaces returns you to page one. Select a run ID to open its live status, step details, and trace. Version and trigger filters are planned.
 2. **Dashboards:** success rate, run volume, p50/p95/p99 latency, cost per day / workflow / model, token usage, top failing nodes, slowest nodes.
 3. **Alerts:** user creates a rule, e.g. *"error rate > 10% over 15 min for workflow X → Slack #alerts"*.
 
 ### A7. Debug a Failed Run (the core loop)
+
+Open a run and scroll to **Trace**. **Waterfall** places bars on one timeline so you can see when spans started and overlapped. **Tree** groups each span under its parent and lets you fold or reopen branches. Both views show the span duration and status. If the trace is empty while spans are still arriving, select **Refresh trace**.
 
 ```
 Alert in Slack / failed run in the explorer
@@ -475,6 +477,8 @@ ORDER BY start_time, span_id
 Expect a `workflow.run` root, a `workflow.step` child with the LLM step's saved span ID, and a `gen_ai.chat` child under that step. The API completes the Manual Trigger during run creation, so its step has an empty span ID. The mock call records its model, token counts, and zero cost. If the rows have just been exported, give ingest and the writer a few seconds to finish and run the query again. Use your local ClickHouse credentials if they differ from the examples.
 
 With a workspace member's user access token, call `GET /api/v1/runs/{runId}/trace` for the same run. The response lists chronologically ordered span summaries. Use `parentSpanId` to follow the links from the workflow span to the step and its LLM call. If `spans` is empty for a new run, wait briefly and try again after the writer processes the export.
+
+Open the same run in the web app and find **Trace** below the run status. Compare the bars in **Waterfall** with the parent and child spans in **Tree**. Collapse the workflow branch to hide the step and its LLM call, then expand it to show them again.
 
 ### B13. Alert Evaluation Flow
 

@@ -7,6 +7,7 @@ import type { ApiError } from '@/lib/api';
 import { fetchRun, latestRunSteps, watchRun, type RunConnection } from '@/lib/run-stream';
 import { RunCanvas } from '@/components/run-canvas';
 import { RunNodeInspector } from '@/components/run-node-inspector';
+import { RunTrace } from '@/components/run-trace';
 import { cn } from '@/lib/utils';
 
 const connectionLabel = {
@@ -120,6 +121,7 @@ export function RunStatus({ runId }: { runId: string }) {
               )}
             </div>
           )}
+          {loaded && data && <RunTrace runId={runId} />}
         </>
       )}
     </main>

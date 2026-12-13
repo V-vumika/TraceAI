@@ -438,7 +438,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Build the trace waterfall and tree views** (task 116). The [run trace endpoint](./architecture.md#9-api-design) returns the parent links and timing for those views. The [Runs page](./workflow.md#a6-monitor) filters and paginates runs by workspace, including error text from ClickHouse. The metrics endpoint serves grouped totals and latency percentiles from ClickHouse. A published mock workflow verified the run, step, and LLM spans in the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
+2. **Add span details** (task 117). The [run page](./workflow.md#a7-debug-a-failed-run-the-core-loop) shows trace summaries in a waterfall and a collapsible tree. It loads span timing and parent links from the [run trace endpoint](./architecture.md#9-api-design). The [Runs page](./workflow.md#a6-monitor) filters and paginates runs by workspace, including error text from ClickHouse. The metrics endpoint serves grouped totals and latency percentiles from ClickHouse. A published mock workflow verified the run, step, and LLM spans in the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---
