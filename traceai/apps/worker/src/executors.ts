@@ -2,7 +2,7 @@ import type { ExecContext, NodeResult } from '@traceai/engine';
 import { MockProvider, MockProviderError, OpenAIProvider, OpenAIProviderError } from '@traceai/llm';
 import { delayConfig, httpConfig, javascriptConfig, llmConfig, mergeConfig } from '@traceai/nodes';
 import { SpanKind, withSpan } from '@traceai/telemetry/spans';
-import { classifyExecutionError, NodeExecutionError } from './execution-error';
+import { classifyExecutionError, NodeExecutionError, traceFailureSummary } from './execution-error';
 import { executeHttp } from './http-executor';
 import { executeJavaScript } from './javascript-executor';
 import type { StepCompletion } from './advance';
@@ -13,6 +13,24 @@ type NodeOutput =
 type NodeExecutionContext = Omit<ExecContext, 'signal'> & { signal?: AbortSignal };
 const mock = new MockProvider();
 const openai = new OpenAIProvider();
+
+function providerError(error: unknown, token: string | undefined) {
+  if (error instanceof OpenAIProviderError) {
+    const { status, retryAfter } = error;
+    return new NodeExecutionError('provider-error', error.message, error.retryable, {
+      status,
+      retryAfter: token && retryAfter?.includes(token) ? undefined : retryAfter,
+    });
+  }
+  if (error instanceof MockProviderError) {
+    return new NodeExecutionError('provider-error', error.message, error.retryable);
+  }
+  return error;
+}
+
+function traceMessage(role: 'user' | 'assistant', content: string) {
+  return JSON.stringify([{ role, parts: [{ type: 'text', content }] }]);
+}
 
 function parseConfig<T>(
   schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
@@ -91,18 +109,22 @@ async function runNode(
       const provider = config.provider === 'openai' && !context.safeMode ? openai : mock;
       const chat = async (key?: string): Promise<NodeOutput> => {
         const token = key?.trim();
-        try {
-          const response = await withSpan(
-            'gen_ai.chat',
-            {
-              kind: SpanKind.CLIENT,
-              attributes: {
-                'gen_ai.operation.name': 'chat',
-                'gen_ai.provider.name': provider.id,
-                'gen_ai.request.model': token && config.model.includes(token) ? undefined : config.model,
-              },
+        const captureContent = process.env.TRACE_CAPTURE_LLM_CONTENT === 'true';
+        const response = await withSpan(
+          'gen_ai.chat',
+          {
+            kind: SpanKind.CLIENT,
+            attributes: {
+              'gen_ai.operation.name': 'chat',
+              'gen_ai.provider.name': provider.id,
+              'gen_ai.request.model': token && config.model.includes(token) ? undefined : config.model,
             },
-            async (span) => {
+          },
+          async (span) => {
+            if (captureContent && !(token && config.prompt.includes(token))) {
+              span.setAttribute('gen_ai.input.messages', traceMessage('user', config.prompt));
+            }
+            try {
               const result = await provider.chat(
                 {
                   model: config.model,
@@ -124,29 +146,25 @@ async function runNode(
               if (result.finishReason !== 'unknown') {
                 span.setAttribute('gen_ai.response.finish_reasons', [result.finishReason]);
               }
+              if (token && result.content.includes(token)) {
+                throw new NodeExecutionError('provider-error', 'The provider response contained credential data.');
+              }
+              if (captureContent) {
+                span.setAttribute('gen_ai.output.messages', traceMessage('assistant', result.content));
+              }
               return result;
-            },
-          );
-          if (token && response.content.includes(token)) {
-            throw new NodeExecutionError(
-              'provider-error',
-              'The provider response contained credential data.',
-            );
-          }
-          return { status: 'success', output: response.content, usage: response.usage };
-        } catch (error) {
-          if (error instanceof OpenAIProviderError) {
-            const { status, retryAfter } = error;
-            throw new NodeExecutionError('provider-error', error.message, error.retryable, {
-              status,
-              retryAfter: token && retryAfter?.includes(token) ? undefined : retryAfter,
-            });
-          }
-          if (error instanceof MockProviderError) {
-            throw new NodeExecutionError('provider-error', error.message, error.retryable);
-          }
-          throw error;
-        }
+            } catch (error) {
+              const failure = providerError(error, token);
+              const traceError = classifyExecutionError(failure, context.signal);
+              span.setAttributes({
+                'error.type': traceError.code,
+                'error.message': traceFailureSummary(traceError),
+              });
+              throw failure;
+            }
+          },
+        );
+        return { status: 'success', output: response.content, usage: response.usage };
       };
       if (provider === openai && config.credentialId) {
         if (!context.useCredential) {

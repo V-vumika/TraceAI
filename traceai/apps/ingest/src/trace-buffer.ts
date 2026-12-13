@@ -14,6 +14,11 @@ type ObjectStorage = {
   put(key: string, body: Buffer): Promise<void>;
 };
 
+export function traceBatchKey(payload: Buffer, source: TraceSource) {
+  const hash = createHash('sha256').update(JSON.stringify(source)).update(payload).digest('hex');
+  return `trace-batches/${hash}.json`;
+}
+
 export class TraceBufferFullError extends Error {}
 
 const appendUnlessFull = `
@@ -58,8 +63,7 @@ export function createTraceBuffer({
     if (payload.length > offloadBytes) {
       // Avoid an upload when the stream is already full. The append rechecks atomically.
       if ((await redis.xlen(traceStreamKey)) >= streamLimit) throw new TraceBufferFullError();
-      const hash = createHash('sha256').update(JSON.stringify(source)).update(payload).digest('hex');
-      const key = `trace-batches/${hash}.json`;
+      const key = traceBatchKey(payload, source);
       await storage.put(key, payload);
       fields.push('payload_ref', key, 'payload_bucket', storage.bucket);
     } else {

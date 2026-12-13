@@ -27,6 +27,7 @@ const app = createIngestServer({
   bodyLimit: env.INGEST_BODY_LIMIT_BYTES,
   redactionRules: env.INGEST_REDACTION_RULES,
   loadModelPricing: readModelPricing,
+  getPayload: storage.get,
   onBatch: createTraceBuffer({
     redis,
     storage,

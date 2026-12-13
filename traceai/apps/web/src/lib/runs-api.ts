@@ -24,6 +24,26 @@ export type RunTraceSpan = {
   attempt: number;
 };
 
+export type RunSpanDetail = RunTraceSpan & {
+  input: string | null;
+  output: string | null;
+  provider: string | null;
+  model: string | null;
+  inputTokens: string | null;
+  outputTokens: string | null;
+  costUsd: number | null;
+  errorType: string | null;
+  errorMessage: string | null;
+  contentUnavailable: boolean;
+};
+
+export function fetchRunSpan(runId: string, spanId: string, signal: AbortSignal) {
+  return apiFetch<{ span: RunSpanDetail }>(
+    `/api/v1/runs/${encodeURIComponent(runId)}/trace/spans/${encodeURIComponent(spanId)}`,
+    { signal, cache: 'no-store' },
+  );
+}
+
 export function fetchRunTrace(runId: string, signal: AbortSignal) {
   return apiFetch<{ runId: string; traceId: string; spans: RunTraceSpan[] }>(
     `/api/v1/runs/${encodeURIComponent(runId)}/trace`,

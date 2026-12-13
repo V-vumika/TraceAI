@@ -2,7 +2,7 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { exportRequest, jsonType, protobufType, type TraceBatch } from './otlp';
 import { createIngestServer } from './server';
-import { TraceBufferFullError, type TraceSource } from './trace-buffer';
+import { createTraceBuffer, TraceBufferFullError, type TraceSource } from './trace-buffer';
 
 const internalToken = 'fixture-service-token';
 const workspaceKey = 'traceai_' + 'a'.repeat(43);
@@ -90,6 +90,48 @@ it('accepts a workspace key looked up by the server', async () => {
   expect(onBatch).toHaveBeenCalledExactlyOnceWith(batch([span]), {
     kind: 'workspace', workspaceId: 'fixture-workspace',
   });
+});
+
+it('returns only the requested redacted content from an internal offloaded batch', async () => {
+  const objects = new Map<string, Buffer>();
+  const getPayload = vi.fn(async (_bucket: string, key: string) => {
+    const payload = objects.get(key);
+    if (!payload) throw new Error('Fixture object missing');
+    return payload;
+  });
+  await app.close();
+  app = createIngestServer({
+    internalToken, resolveWorkspaceKey, getPayload,
+    onBatch: createTraceBuffer({
+      redis: { eval: vi.fn().mockResolvedValue('1-0'), xlen: vi.fn().mockResolvedValue(0) },
+      storage: { bucket: 'test-traces', put: async (key, buffer) => { objects.set(key, buffer); } },
+      offloadBytes: 1,
+    }),
+  });
+  const attributes = [
+    { key: 'gen_ai.input.messages', value: { stringValue: 'Contact alice@example.test' } },
+    { key: 'gen_ai.output.messages', value: { stringValue: 'Done' } },
+    { key: 'traceai.private.fixture', value: { stringValue: 'other metadata' } },
+  ];
+  const payload = JSON.stringify(batch([{ ...span, attributes }]));
+  expect((await send(payload, jsonType)).statusCode).toBe(200);
+  expect((await send(payload, jsonType, workspaceKey)).statusCode).toBe(200);
+  const [internalKey, workspaceKeyRef] = [...objects.keys()];
+  const location = { bucket: 'test-traces', key: internalKey, traceId: span.traceId.toLowerCase(), spanId: span.spanId.toLowerCase() };
+  const read = (body = location, token = internalToken) => app.inject({
+    method: 'POST', url: '/internal/trace-span-content',
+    headers: { 'content-type': jsonType, authorization: 'Bearer ' + token }, payload: body,
+  });
+  expect((await read(location, workspaceKey)).statusCode).toBe(401);
+  expect((await read({ ...location, key: 'other-file.json' })).statusCode).toBe(400);
+  expect(getPayload).not.toHaveBeenCalled();
+  expect((await read({ ...location, key: workspaceKeyRef })).statusCode).toBe(404);
+  expect((await read({ ...location, traceId: 'f'.repeat(32) })).statusCode).toBe(404);
+  expect((await read({ ...location, spanId: 'f'.repeat(16) })).statusCode).toBe(404);
+  const response = await read();
+  expect(response.statusCode).toBe(200);
+  expect(response.headers['cache-control']).toBe('no-store');
+  expect(response.json()).toEqual({ input: 'Contact [REDACTED]', output: 'Done' });
 });
 
 it('returns a retryable 429 with Retry-After when the stream is full', async () => {

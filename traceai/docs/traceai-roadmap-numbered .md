@@ -117,7 +117,7 @@
 - [x] **114.** Error text search via ClickHouse
 - [x] **115.** GET /runs/:id/trace
 - [x] **116.** Waterfall + tree views
-- [ ] **117.** Span detail: prompt, response, tokens, cost, error
+- [x] **117.** Span detail: prompt, response, tokens, cost, error
 - [ ] **118.** Canvas node <-> span links
 - [ ] **119.** Runs, success rate, latency, cost, token charts (Recharts)
 - [ ] **120.** Top failing, slowest and most expensive nodes

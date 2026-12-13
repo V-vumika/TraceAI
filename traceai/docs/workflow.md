@@ -108,6 +108,8 @@ Owners can list key metadata with `GET /api/v1/workspaces/:workspaceId/api-keys`
 
 Open a run and scroll to **Trace**. **Waterfall** places bars on one timeline so you can see when spans started and overlapped. **Tree** groups each span under its parent and lets you fold or reopen branches. Both views show the span duration and status. If the trace is empty while spans are still arriving, select **Refresh trace**.
 
+Click a span name in either view to open **Span details**. For an LLM call, the panel shows the provider, model, token counts, estimated cost, and any recorded error. The worker stores new prompt and response text when `TRACE_CAPTURE_LLM_CONTENT=true`. Restart the worker after changing the setting, then run a workflow again. If stored text is temporarily unavailable, select **Retry content**.
+
 ```
 Alert in Slack / failed run in the explorer
   → Open run → trace waterfall + canvas overlay; failed step highlighted
@@ -479,6 +481,8 @@ Expect a `workflow.run` root, a `workflow.step` child with the LLM step's saved 
 With a workspace member's user access token, call `GET /api/v1/runs/{runId}/trace` for the same run. The response lists chronologically ordered span summaries. Use `parentSpanId` to follow the links from the workflow span to the step and its LLM call. If `spans` is empty for a new run, wait briefly and try again after the writer processes the export.
 
 Open the same run in the web app and find **Trace** below the run status. Compare the bars in **Waterfall** with the parent and child spans in **Tree**. Collapse the workflow branch to hide the step and its LLM call, then expand it to show them again.
+
+Select `gen_ai.chat` to check that the mock call shows input and output token counts and a zero estimated cost. To test prompt and response capture, enable `TRACE_CAPTURE_LLM_CONTENT` on the worker and create a new run with a sample prompt. A sample email address in the prompt should appear as `[REDACTED]` with the default ingest masks.
 
 ### B13. Alert Evaluation Flow
 

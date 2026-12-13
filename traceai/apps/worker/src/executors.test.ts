@@ -16,6 +16,7 @@ const dns = vi.mocked(lookup);
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   http.mockReset();
@@ -72,6 +73,7 @@ function captureSpanAttributes() {
 }
 
 it('records model, token counts, and finish reason for OpenAI and safe mode', async () => {
+  vi.stubEnv('TRACE_CAPTURE_LLM_CONTENT', 'false');
   const { span, setAttribute, setAttributes } = captureSpanAttributes();
   const fetch = vi.fn().mockResolvedValue(
     Response.json({
@@ -126,6 +128,19 @@ it('records model, token counts, and finish reason for OpenAI and safe mode', as
   ]);
 });
 
+it('records the resolved prompt and response on the LLM span when content capture is enabled', async () => {
+  vi.stubEnv('TRACE_CAPTURE_LLM_CONTENT', 'true');
+  const { setAttribute } = captureSpanAttributes();
+  const node = context('llm', { provider: 'mock', model: 'mock-1', prompt: 'Classify ticket 42' });
+  await expect(executeNode(node)).resolves.toMatchObject({ status: 'success', output: 'Mock response: Classify ticket 42' });
+  expect(setAttribute).toHaveBeenCalledWith('gen_ai.input.messages', JSON.stringify([
+    { role: 'user', parts: [{ type: 'text', content: 'Classify ticket 42' }] },
+  ]));
+  expect(setAttribute).toHaveBeenCalledWith('gen_ai.output.messages', JSON.stringify([
+    { role: 'assistant', parts: [{ type: 'text', content: 'Mock response: Classify ticket 42' }] },
+  ]));
+});
+
 it('omits missing and unknown response attributes while preserving the execution result', async () => {
   const { setAttribute, setAttributes } = captureSpanAttributes();
   vi.stubGlobal(
@@ -171,7 +186,8 @@ it('does not look up a stored credential in safe mode or resolve a dynamic crede
 });
 
 it('keeps credentials out of provider results, retry metadata, and span attributes', async () => {
-  const { span, setAttribute } = captureSpanAttributes();
+  vi.stubEnv('TRACE_CAPTURE_LLM_CONTENT', 'true');
+  const { span, setAttribute, setAttributes } = captureSpanAttributes();
   const key = 'test-secret-material';
   const fetch = vi
     .fn()
@@ -183,7 +199,7 @@ it('keeps credentials out of provider results, retry metadata, and span attribut
     )
     .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': key } }));
   vi.stubGlobal('fetch', fetch);
-  const node = context('llm', { provider: 'openai', model: 'chat-' + key, prompt: 'Hello' });
+  const node = context('llm', { provider: 'openai', model: 'chat-' + key, prompt: 'Hello ' + key });
   const reflected = await executeNode(node, key);
   const throttled = await executeNode(node, key);
   expect(reflected).toMatchObject({
@@ -199,8 +215,12 @@ it('keeps credentials out of provider results, retry metadata, and span attribut
     error: { code: 'provider-error', retryable: true, details: { status: 429 } },
   });
   expect(JSON.stringify([reflected, throttled])).not.toContain(key);
-  expect(JSON.stringify([span.mock.calls, setAttribute.mock.calls])).not.toContain(key);
+  expect(JSON.stringify([span.mock.calls, setAttribute.mock.calls, setAttributes.mock.calls])).not.toContain(key);
   expect(setAttribute.mock.calls).toEqual([['gen_ai.response.finish_reasons', ['stop']]]);
+  expect(setAttributes).toHaveBeenCalledWith({
+    'error.type': 'provider-error',
+    'error.message': 'The model provider request failed (HTTP 429).',
+  });
 });
 
 it.each(['timeout', 'cancelled'] as const)(

@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
+import { RunSpanDetails } from '@/components/run-span-details';
 import { ApiError } from '@/lib/api';
 import { fetchRunTrace, type RunTraceSpan } from '@/lib/runs-api';
 import { traceTimeline, traceTree } from '@/lib/trace-layout';
@@ -16,16 +17,24 @@ function timeLabel(ms: number, seconds = ms >= 1_000) {
   return seconds ? `${timeFormat.format(ms / 1_000)} s` : `${timeFormat.format(ms)} ms`;
 }
 
-function SpanLabel({ span }: { span: RunTraceSpan }) {
+type SpanSelection = {
+  selectedId: string | null;
+  select: (spanId: string, trigger: HTMLButtonElement) => void;
+};
+
+function SpanLabel({ span, selection }: { span: RunTraceSpan; selection: SpanSelection }) {
   return (
-    <span className="min-w-0">
-      <span className="block truncate font-medium" title={span.name}>{span.name}</span>
+    <button type="button" aria-pressed={selection.selectedId === span.spanId}
+      aria-label={`Inspect ${span.name}${span.nodeType ? `, ${span.nodeType}` : ''}`}
+      onClick={(event) => selection.select(span.spanId, event.currentTarget)}
+      className="group min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring">
+      <span className="block truncate font-medium group-hover:underline group-aria-pressed:underline" title={span.name}>{span.name}</span>
       {span.nodeType && (
         <span className="block truncate text-xs text-muted-foreground" title={span.nodeId ?? undefined}>
           {span.nodeType}
         </span>
       )}
-    </span>
+    </button>
   );
 }
 
@@ -42,7 +51,7 @@ function SpanStatus({ status }: { status: RunTraceSpan['status'] }) {
   );
 }
 
-function Waterfall({ spans }: { spans: RunTraceSpan[] }) {
+function Waterfall({ spans, selection }: { spans: RunTraceSpan[]; selection: SpanSelection }) {
   const { durationMs, rows } = useMemo(() => traceTimeline(spans), [spans]);
   const ticks = durationMs ? quarters : [0];
   const seconds = durationMs >= 1_000;
@@ -75,8 +84,8 @@ function Waterfall({ spans }: { spans: RunTraceSpan[] }) {
         </thead>
         <tbody className="divide-y">
           {rows.map(({ span, offsetMs, offsetPercent, widthPercent }) => (
-            <tr key={span.spanId} className="hover:bg-muted/40">
-              <th scope="row" className="px-4 py-2.5 font-normal"><SpanLabel span={span} /></th>
+            <tr key={span.spanId} className={cn('hover:bg-muted/40', selection.selectedId === span.spanId && 'bg-muted/60')}>
+              <th scope="row" className="px-4 py-2.5 font-normal"><SpanLabel span={span} selection={selection} /></th>
               <td className="px-3">
                 <span className="sr-only">Starts {timeLabel(offsetMs)} after trace start</span>
                 <div aria-hidden="true" className="relative h-6 overflow-hidden rounded-sm border-r border-border/70">
@@ -104,9 +113,10 @@ type SpanTreeProps = {
   spans: RunTraceSpan[];
   collapsed: ReadonlySet<string>;
   toggleBranch: (spanId: string) => void;
+  selection: SpanSelection;
 };
 
-function SpanTree({ spans, collapsed, toggleBranch }: SpanTreeProps) {
+function SpanTree({ spans, collapsed, toggleBranch, selection }: SpanTreeProps) {
   const rows = useMemo(() => traceTree(spans), [spans]);
   const visible: typeof rows = [];
   let hiddenBelow = Infinity;
@@ -119,7 +129,10 @@ function SpanTree({ spans, collapsed, toggleBranch }: SpanTreeProps) {
   return (
     <ul aria-label="Trace span tree" className="divide-y text-sm">
       {visible.map(({ span, depth, hasChildren }) => (
-        <li key={span.spanId} className="grid grid-cols-[minmax(0,1fr)_5.25rem_3.5rem] items-center gap-2 px-4 py-2.5 hover:bg-muted/40">
+        <li key={span.spanId} className={cn(
+          'grid grid-cols-[minmax(0,1fr)_5.25rem_3.5rem] items-center gap-2 px-4 py-2.5 hover:bg-muted/40',
+          selection.selectedId === span.spanId && 'bg-muted/60',
+        )}>
           <div className="flex min-w-0 items-center gap-1.5" style={{ marginInlineStart: `min(${depth * 18}px, 35%)` }}>
             {hasChildren ? (
               <Button type="button" variant="ghost" size="icon-xs"
@@ -130,7 +143,7 @@ function SpanTree({ spans, collapsed, toggleBranch }: SpanTreeProps) {
               </Button>
             ) : <span aria-hidden="true" className="size-6 shrink-0" />}
             <span className="sr-only">Level {depth + 1}</span>
-            <SpanLabel span={span} />
+            <SpanLabel span={span} selection={selection} />
           </div>
           <span className="text-right font-mono text-xs whitespace-nowrap tabular-nums">{timeLabel(span.durationMs)}</span>
           <span className="justify-self-end"><SpanStatus status={span.status} /></span>
@@ -142,6 +155,9 @@ function SpanTree({ spans, collapsed, toggleBranch }: SpanTreeProps) {
 
 export function RunTrace({ runId }: { runId: string }) {
   const heading = useId();
+  const traceHeading = useRef<HTMLHeadingElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<'Waterfall' | 'Tree'>('Waterfall');
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const trace = useQuery({
@@ -150,6 +166,14 @@ export function RunTrace({ runId }: { runId: string }) {
     retry: false,
   });
   const spans = trace.data?.spans;
+  const selected = spans?.find((span) => span.spanId === selectedId);
+  const selection: SpanSelection = {
+    selectedId,
+    select: (spanId, button) => {
+      trigger.current = button;
+      setSelectedId(spanId);
+    },
+  };
 
   function toggleBranch(spanId: string) {
     setCollapsed((previous) => {
@@ -164,7 +188,7 @@ export function RunTrace({ runId }: { runId: string }) {
     <section aria-labelledby={heading} className="min-w-0 overflow-hidden rounded-lg border bg-card">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
         <div className="flex items-baseline gap-2.5">
-          <h2 id={heading} className="font-medium">Trace</h2>
+          <h2 id={heading} ref={traceHeading} tabIndex={-1} className="font-medium">Trace</h2>
           {spans && !trace.isError && (
             <p className="text-sm text-muted-foreground">{spans.length} {spans.length === 1 ? 'span' : 'spans'}</p>
           )}
@@ -194,10 +218,17 @@ export function RunTrace({ runId }: { runId: string }) {
         </p>
       ) : spans?.length ? (
         view === 'Waterfall'
-          ? <Waterfall spans={spans} />
-          : <SpanTree spans={spans} collapsed={collapsed} toggleBranch={toggleBranch} />
+          ? <Waterfall spans={spans} selection={selection} />
+          : <SpanTree spans={spans} collapsed={collapsed} toggleBranch={toggleBranch} selection={selection} />
       ) : (
         <p role="status" className="p-4 text-sm text-muted-foreground">No spans available. Refresh to check for new spans.</p>
+      )}
+      {selected && !trace.isError && (
+        <RunSpanDetails key={selected.spanId} runId={runId} span={selected} close={() => {
+          setSelectedId(null);
+          if (trigger.current?.isConnected) trigger.current.focus();
+          else traceHeading.current?.focus();
+        }} />
       )}
     </section>
   );

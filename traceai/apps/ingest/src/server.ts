@@ -3,10 +3,12 @@ import { STATUS_CODES } from 'node:http';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import { encodeOtlpError, jsonType, parseTraceBatch, protobufType, type TraceBatch } from './otlp';
 import { createPiiRedactor, redactTraceBatch } from './redaction';
 import { createTraceCostEnricher, type LoadModelPricing } from './model-pricing';
-import { TraceBufferFullError, traceRetryAfterSeconds, type TraceSource } from './trace-buffer';
+import { traceBatchKey, TraceBufferFullError, traceRetryAfterSeconds, type TraceSource } from './trace-buffer';
+import { readTraceBatchSpanContent } from './trace-rows';
 
 const route = '/v1/traces';
 export const defaultBodyLimit = 4 * 1024 * 1024;
@@ -20,7 +22,19 @@ type Options = {
   redactionRules?: string;
   loadModelPricing?: LoadModelPricing;
   onBatch?: (batch: TraceBatch, source: TraceSource) => void | Promise<void>;
+  getPayload?: (bucket: string, key: string) => Promise<Buffer>;
 };
+
+const payloadLocation = z.strictObject({
+  bucket: z.string().min(1).max(255),
+  key: z.string().regex(/^trace-batches\/[0-9a-f]{64}\.json$/),
+  traceId: z.string().regex(/^[0-9a-f]{32}$/),
+  spanId: z.string().regex(/^[0-9a-f]{16}$/),
+});
+
+function bearerToken(request: FastifyRequest) {
+  return /^Bearer[ \t]+([^\s,]+)$/i.exec(request.headers.authorization ?? '')?.[1];
+}
 
 function contentType(request: FastifyRequest) {
   const type = request.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase();
@@ -53,6 +67,7 @@ export function createIngestServer({
   redactionRules,
   loadModelPricing = async () => [],
   onBatch,
+  getPayload,
 }: Options) {
   const configuredToken = internalToken?.trim();
   const internalDigest = configuredToken ? digest(configuredToken) : undefined;
@@ -81,7 +96,7 @@ export function createIngestServer({
 
   app.post(route, {
     onRequest: async (request, reply) => {
-      const token = /^Bearer[ \t]+([^\s,]+)$/i.exec(request.headers.authorization ?? '')?.[1];
+      const token = bearerToken(request);
       if (token && internalDigest && timingSafeEqual(internalDigest, digest(token))) {
         sources.set(request, { kind: 'internal' });
         return;
@@ -136,6 +151,41 @@ export function createIngestServer({
       return sendError(request, reply, 503, 'Trace buffering is temporarily unavailable.');
     }
     return reply.type(type).send(type === protobufType ? Buffer.alloc(0) : {});
+  });
+
+  app.post('/internal/trace-span-content', {
+    bodyLimit: 4_096,
+    onRequest: async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const token = bearerToken(request);
+      if (!token || !internalDigest || !timingSafeEqual(internalDigest, digest(token))) {
+        return reply.code(401).send({ message: 'A valid internal credential is required.' });
+      }
+    },
+  }, async (request, reply) => {
+    let decoded: unknown;
+    try {
+      if (Buffer.isBuffer(request.body) && contentType(request) === jsonType) {
+        decoded = JSON.parse(request.body.toString('utf8'));
+      }
+    } catch {
+      return reply.code(400).send({ message: 'Invalid trace span location.' });
+    }
+    const location = payloadLocation.safeParse(decoded);
+    if (!location.success) return reply.code(400).send({ message: 'Invalid trace span location.' });
+    if (!getPayload) return reply.code(503).send({ message: 'Trace payload storage is unavailable.' });
+    try {
+      const { bucket, key, traceId, spanId } = location.data;
+      const payload = await getPayload(bucket, key);
+      if (traceBatchKey(payload, { kind: 'internal' }) === key) {
+        const content = readTraceBatchSpanContent(payload, traceId, spanId);
+        if (content) return content;
+      }
+      return reply.code(404).send({ message: 'Trace span content was not found.' });
+    } catch {
+      request.log.warn('Could not read trace span content');
+      return reply.code(503).send({ message: 'Trace payload storage is unavailable.' });
+    }
   });
   return app;
 }

@@ -41,7 +41,7 @@ import { credentialRoutes, validatePublishCredentials } from "./credentials";
 import { apiKeyRoutes, readWorkspaceBearer } from "./api-keys";
 import { createClickHouseMetricsReader, workspaceMetricsRoutes } from "./metrics";
 import { createRunCostReader, createRunErrorReader, readWorkspaceRuns, workspaceRunListRoutes } from "./run-list";
-import { createRunTraceReader, runTraceRoutes } from "./run-trace";
+import { createRunSpanReader, createRunTraceReader, createSpanContentReader, runTraceRoutes } from "./run-trace";
 import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
 import { compareVersionGraphs } from "./version-diff";
 import argon2 from "argon2";
@@ -80,6 +80,9 @@ const envSchema = z.object({
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
   MASTER_KEY: z.string().optional(),
+  INGEST_INTERNAL_URL: z.union([z.literal(""), z.url({ protocol: /^https?$/ })]).optional(),
+  INGEST_INTERNAL_TOKEN: z.string().optional(),
+  INGEST_PORT: z.coerce.number().int().min(1).max(65535).default(4318),
   CLICKHOUSE_URL: z.union([z.literal(""), z.url({ protocol: /^https?$/ })]).optional(),
   CLICKHOUSE_HOST: z.string().min(1).default("127.0.0.1"),
   CLICKHOUSE_HTTP_PORT: z.coerce.number().int().min(1).max(65535).default(8123),
@@ -322,6 +325,10 @@ app.register(workspaceRunListRoutes, {
 app.register(runTraceRoutes, {
   readScope: readRunTraceScope,
   readTrace: createRunTraceReader(clickHouse),
+  readSpan: createRunSpanReader(clickHouse, createSpanContentReader(
+    env.INGEST_INTERNAL_URL || `http://127.0.0.1:${env.INGEST_PORT}`,
+    env.INGEST_INTERNAL_TOKEN,
+  )),
   sendProblem,
 });
 

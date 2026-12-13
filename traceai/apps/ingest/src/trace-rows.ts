@@ -39,6 +39,25 @@ function tokenCount(value: Value) {
   return String(value.intValue);
 }
 
+function spanContent(attributes: Map<string, Value>) {
+  const text = (key: string) => stringifyValue(attributes.get(key));
+  return {
+    input: text('gen_ai.input.messages') || text('input') || null,
+    output: text('gen_ai.output.messages') || text('output') || null,
+  };
+}
+
+export function readTraceBatchSpanContent(payload: Buffer, traceId: string, spanId: string) {
+  const batch = parseTraceBatch(jsonType, payload);
+  for (const resource of batch?.resourceSpans ?? []) {
+    for (const scope of resource.scopeSpans ?? []) {
+      const span = scope.spans?.find((span) => hexId(span.traceId) === traceId && hexId(span.spanId) === spanId);
+      if (span) return spanContent(new Map((span.attributes ?? []).map(({ key, value }) => [key, value])));
+    }
+  }
+  return undefined;
+}
+
 function spanType(name: string, provider: string) {
   switch (name) {
     case 'workflow.run': return 'run';
@@ -57,6 +76,7 @@ function toRow(
   scope: Scope,
 ) {
   const attributes = new Map((span.attributes ?? []).map(({ key, value }) => [key, value]));
+  const content = payload ? undefined : spanContent(attributes);
   const text = (key: string) => stringifyValue(attributes.get(key));
   const provider = text('gen_ai.provider.name');
   const start = BigInt(span.startTimeUnixNano);
@@ -98,8 +118,8 @@ function toRow(
     input_tokens: tokenCount(attributes.get('gen_ai.usage.input_tokens')),
     output_tokens: tokenCount(attributes.get('gen_ai.usage.output_tokens')),
     cost_usd: typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null,
-    input: payload ? '' : text('gen_ai.input.messages') || text('input'),
-    output: payload ? '' : text('gen_ai.output.messages') || text('output'),
+    input: content?.input ?? '',
+    output: content?.output ?? '',
     payload_bucket: payload?.bucket ?? '',
     payload_ref: payload?.key ?? '',
     error_type: text('error.type'),

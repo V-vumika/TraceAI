@@ -288,6 +288,7 @@ Finish the core path first: **build, run, trace, replay, eval, gated publish**. 
 | `GET /api/v1/workspaces/:workspaceId/runs` | List matching runs by workflow, status, creation date, duration, recorded LLM cost, and trace error text, 50 at a time using a cursor |
 | `GET /api/v1/runs/:runId/steps/:stepId` | Read one step's saved input, output, logs, and error with a user access token and run workspace membership |
 | `GET /api/v1/runs/:runId/trace` | Read span IDs, parent links, timing, status, and node metadata from ClickHouse with a user access token and run workspace membership |
+| `GET /api/v1/runs/:runId/trace/spans/:spanId` | Read one span's recorded prompt, response, model, token counts, cost, and error with a user access token and run workspace membership |
 | `GET /api/v1/workspaces/:workspaceId/metrics` | Read ClickHouse totals and p50, p95, and p99 latency for an authorized workspace |
 | `GET` and `POST /api/v1/workspaces/:workspaceId/api-keys` | List metadata or create a key. Creation returns the secret once. |
 | `DELETE /api/v1/api-keys/:keyId` | Revoke a workspace API key |
@@ -438,7 +439,7 @@ Common problems:
 ## 14. Next steps
 
 1. **Settle the differences in section 11**, at least the graph format, node type ids, and the `NodeResult`/`ExecContext` types.
-2. **Add span details** (task 117). The [run page](./workflow.md#a7-debug-a-failed-run-the-core-loop) shows trace summaries in a waterfall and a collapsible tree. It loads span timing and parent links from the [run trace endpoint](./architecture.md#9-api-design). The [Runs page](./workflow.md#a6-monitor) filters and paginates runs by workspace, including error text from ClickHouse. The metrics endpoint serves grouped totals and latency percentiles from ClickHouse. A published mock workflow verified the run, step, and LLM spans in the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
+2. **Link canvas nodes and trace spans** (task 118). The [run page](./workflow.md#a7-debug-a-failed-run-the-core-loop) shows a waterfall and a collapsible tree. Select a span to read its recorded content, tokens, estimated cost, and error. The [run trace API](./architecture.md#9-api-design) supplies timing, parent links, and the details for the selected span. The [Runs page](./workflow.md#a6-monitor) filters and paginates runs by workspace, including error text from ClickHouse. The metrics endpoint serves grouped totals and latency percentiles from ClickHouse. A published mock workflow verified the run, step, and LLM spans in the [local trace check](./workflow.md#verify-a-workflow-trace-locally). The demo path still needs replay, evals, and gated publish.
 3. **Finish the CI gap:** run the API integration tests in GitHub Actions (needs a Postgres service and migrations).
 
 ---

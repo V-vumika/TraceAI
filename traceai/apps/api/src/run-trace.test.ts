@@ -1,7 +1,7 @@
 import fastifyJwt from '@fastify/jwt';
 import Fastify, { type FastifyReply } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createRunTraceReader, runTraceRoutes } from './run-trace';
+import { createRunSpanReader, createRunTraceReader, createSpanContentReader, runTraceRoutes } from './run-trace';
 
 const scope = {
   runId: '10000000-0000-4000-8000-000000000001',
@@ -35,6 +35,20 @@ const child = {
   nodeId: 'fetch-weather',
   nodeType: 'http-request',
 };
+const llmDetail = {
+  ...child,
+  name: 'gen_ai.chat',
+  kind: 'llm',
+  provider: 'mock',
+  model: 'mock-1',
+  inputTokens: '9007199254740993',
+  outputTokens: '0',
+  costUsd: 0,
+  errorType: 'provider-error',
+  errorMessage: 'The model provider request failed.',
+  input: 'Redacted prompt [REDACTED]',
+  output: null,
+};
 
 describe('Run trace API', () => {
   let app: ReturnType<typeof Fastify>;
@@ -48,13 +62,11 @@ describe('Run trace API', () => {
     vi.stubGlobal('fetch', fetchTrace);
     app = Fastify();
     app.register(fastifyJwt, { secret: 'run-trace-test-access-secret' });
+    const clickHouse = { endpoint: 'http://127.0.0.1:8123', user: 'reader', password: 'fixture' };
     app.register(runTraceRoutes, {
       readScope,
-      readTrace: createRunTraceReader({
-        endpoint: 'http://127.0.0.1:8123',
-        user: 'reader',
-        password: 'fixture',
-      }),
+      readTrace: createRunTraceReader(clickHouse),
+      readSpan: createRunSpanReader(clickHouse, createSpanContentReader('http://127.0.0.1:4318', 'test-internal')),
       sendProblem: (reply: FastifyReply, status: number, detail: string, instance: string) =>
         reply.code(status).type('application/problem+json').send({ status, detail, instance }),
     });
@@ -70,6 +82,68 @@ describe('Run trace API', () => {
   function request(id = scope.runId, auth = authorization) {
     return app.inject({ url: `/api/v1/runs/${id}/trace`, headers: { authorization: auth } });
   }
+
+  function requestSpan(id = child.spanId, auth = authorization) {
+    return app.inject({ url: `/api/v1/runs/${scope.runId}/trace/spans/${id}`, headers: { authorization: auth } });
+  }
+
+  it('checks authorization and span ID before looking up span content', async () => {
+    expect((await requestSpan(child.spanId, '')).statusCode).toBe(401);
+    expect((await requestSpan('invalid')).statusCode).toBe(400);
+    expect(readScope).not.toHaveBeenCalled();
+    readScope.mockResolvedValueOnce(undefined);
+    expect((await requestSpan()).statusCode).toBe(404);
+    expect(fetchTrace).not.toHaveBeenCalled();
+  });
+
+  it('returns the selected inline span with precise token counts, zero cost, and stored error', async () => {
+    fetchTrace.mockResolvedValueOnce(new Response(JSON.stringify({ ...llmDetail, payloadBucket: '', payloadRef: '' })));
+    const res = await requestSpan();
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.json()).toEqual({ span: { ...llmDetail, contentUnavailable: false } });
+    const [url, init] = fetchTrace.mock.calls[0]!;
+    const params = new URL(String(url)).searchParams;
+    expect(params.get('param_workspace')).toBe(scope.workspaceId);
+    expect(params.get('param_run')).toBe(scope.runId);
+    expect(params.get('param_trace')).toBe(scope.traceId);
+    expect(params.get('param_span')).toBe(child.spanId);
+    expect(init?.body).toContain('AND span_id = {span:FixedString(16)}');
+    expect(fetchTrace).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns 404 for a span outside the scoped trace', async () => {
+    fetchTrace.mockResolvedValueOnce(new Response(''));
+    expect((await requestSpan()).statusCode).toBe(404);
+    expect(fetchTrace).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads offloaded content by scoped reference without returning the storage location', async () => {
+    const payloadRef = `trace-batches/${'a'.repeat(64)}.json`;
+    fetchTrace
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...llmDetail, input: null, payloadBucket: 'test', payloadRef })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ input: 'Stored prompt', output: 'Stored response' })));
+    const res = await requestSpan();
+    expect(res.statusCode).toBe(200);
+    expect(res.json().span).toMatchObject({ input: 'Stored prompt', output: 'Stored response', contentUnavailable: false });
+    expect(res.json().span).not.toHaveProperty('payloadRef');
+    expect(res.json().span).not.toHaveProperty('payloadBucket');
+    const [url, init] = fetchTrace.mock.calls[1]!;
+    expect(String(url)).toBe('http://127.0.0.1:4318/internal/trace-span-content');
+    expect(init?.headers).toMatchObject({ authorization: 'Bearer test-internal' });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      bucket: 'test', key: payloadRef, traceId: scope.traceId, spanId: child.spanId,
+    });
+  });
+
+  it('preserves metadata when offloaded content is unavailable', async () => {
+    fetchTrace
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...llmDetail, input: null, payloadBucket: 'test', payloadRef: 'missing' })))
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }));
+    const res = await requestSpan();
+    expect(res.statusCode).toBe(200);
+    expect(res.json().span).toMatchObject({ provider: 'mock', input: null, costUsd: 0, contentUnavailable: true });
+  });
 
   it('requires a valid user token and validates the run ID before lookup', async () => {
     expect((await request(scope.runId, '')).statusCode).toBe(401);
