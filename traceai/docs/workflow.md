@@ -110,6 +110,8 @@ Open a run and scroll to **Trace**. **Waterfall** places bars on one timeline so
 
 Click a span name in either view to open **Span details**. For an LLM call, the panel shows the provider, model, token counts, estimated cost, and any recorded error. The worker stores new prompt and response text when `TRACE_CAPTURE_LLM_CONTENT=true`. Restart the worker after changing the setting, then run a workflow again. If stored text is temporarily unavailable, select **Retry content**.
 
+To move from the canvas to the trace, select a node and choose **View span** in the node inspector. The trace selects that step's span and opens its parent branches in Tree view. To go back, choose **View node** in Span details. LLM and HTTP call spans link to the node that ran their parent step. **View span** appears when the step's span is available. Use **Refresh trace** if the run is still sending spans.
+
 ```
 Alert in Slack / failed run in the explorer
   → Open run → trace waterfall + canvas overlay; failed step highlighted

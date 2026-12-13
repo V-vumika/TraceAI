@@ -37,7 +37,13 @@ function Payload({ label, text }: { label: string; text: string | null }) {
   );
 }
 
-export function RunSpanDetails({ runId, span, close }: { runId: string; span: RunTraceSpan; close: () => void }) {
+export function RunSpanDetails({ runId, span, focusDetails, linkedNode, close }: {
+  runId: string;
+  span: RunTraceSpan;
+  focusDetails: boolean;
+  linkedNode?: { label: string; view: () => void } | undefined;
+  close: () => void;
+}) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const detail = useQuery({
@@ -45,7 +51,9 @@ export function RunSpanDetails({ runId, span, close }: { runId: string; span: Ru
     queryFn: ({ signal }) => fetchRunSpan(runId, span.spanId, signal),
     retry: false,
   });
-  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => {
+    if (focusDetails) heading.current?.focus();
+  }, [focusDetails]);
   const item = detail.data?.span;
   const llm = span.kind === 'llm';
 
@@ -56,7 +64,15 @@ export function RunSpanDetails({ runId, span, close }: { runId: string; span: Ru
           <h3 id={id} ref={heading} tabIndex={-1} className="font-medium">Span details</h3>
           <p className="mt-1 break-words text-sm text-muted-foreground">{span.name} · <code>{span.spanId}</code></p>
         </div>
-        <Button type="button" size="sm" variant="outline" onClick={close}>Close span details</Button>
+        <div className="flex flex-wrap justify-end gap-2">
+          {linkedNode && (
+            <Button type="button" size="sm" variant="outline" aria-label={`View ${linkedNode.label} on canvas`}
+              onClick={linkedNode.view}>
+              View node
+            </Button>
+          )}
+          <Button type="button" size="sm" variant="outline" onClick={close}>Close span details</Button>
+        </div>
       </header>
       {detail.isPending ? (
         <p role="status" className="text-sm text-muted-foreground">Loading span details…</p>

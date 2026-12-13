@@ -7,7 +7,9 @@ import type { ApiError } from '@/lib/api';
 import { fetchRun, latestRunSteps, watchRun, type RunConnection } from '@/lib/run-stream';
 import { RunCanvas } from '@/components/run-canvas';
 import { RunNodeInspector } from '@/components/run-node-inspector';
-import { RunTrace } from '@/components/run-trace';
+import { RunTrace, type TraceSelection } from '@/components/run-trace';
+import { fetchRunTrace } from '@/lib/runs-api';
+import { nodeForSpan, spanAncestorIds, spanForStep } from '@/lib/trace-links';
 import { cn } from '@/lib/utils';
 
 const connectionLabel = {
@@ -22,12 +24,32 @@ export function RunStatus({ runId }: { runId: string }) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<ApiError>();
   const [inspected, setInspected] = useState<{ nodeId: string; stepId?: string } | null>(null);
+  const [selection, setSelection] = useState<TraceSelection | null>(null);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [canvasFocus, setCanvasFocus] = useState<{ nodeId: string } | null>(null);
   const inspectorTrigger = useRef<HTMLButtonElement>(null);
+  const spanTrigger = useRef<HTMLButtonElement>(null);
   const { data } = useQuery({
     queryKey: ['run', runId],
     queryFn: ({ signal }) => fetchRun(runId, signal),
     enabled: false,
   });
+  const trace = useQuery({
+    queryKey: ['run-trace', runId],
+    queryFn: ({ signal }) => fetchRunTrace(runId, signal),
+    enabled: loaded && !error,
+    retry: false,
+  });
+  const spansById = useMemo(() => new Map(
+    (trace.data?.spans ?? []).map((span) => [span.spanId, span]),
+  ), [trace.data?.spans]);
+  const stepNodes = useMemo(() => {
+    const nodes = new Map<string, string>();
+    for (const step of data?.steps ?? []) {
+      if (step.spanId) nodes.set(step.spanId, step.nodeId);
+    }
+    return nodes;
+  }, [data?.steps]);
   const latestSteps = useMemo(() => latestRunSteps(data?.steps ?? []), [data?.steps]);
   const inspect = useCallback((nodeId: string, trigger: HTMLButtonElement, stepId?: string) => {
     inspectorTrigger.current = trigger;
@@ -37,6 +59,21 @@ export function RunStatus({ runId }: { runId: string }) {
   const inspectedStep = inspected?.stepId
     ? data?.steps.find((step) => step.id === inspected.stepId)
     : inspected && latestSteps.get(inspected.nodeId);
+  const inspectedSpan = inspectedStep && !trace.isError && spanForStep(inspectedStep, data?.steps ?? [], spansById);
+  const selectedSpan = selection && !trace.isError ? spansById.get(selection.spanId) : undefined;
+  const linkedNodeId = selectedSpan ? nodeForSpan(selectedSpan, spansById, stepNodes) : null;
+  const linkedNode = data?.graph?.nodes.find((node) => node.id === linkedNodeId);
+
+  function viewInspectedSpan(trigger: HTMLButtonElement) {
+    if (!inspectedSpan) return;
+    spanTrigger.current = trigger;
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      for (const id of spanAncestorIds(inspectedSpan, spansById)) next.delete(id);
+      return next;
+    });
+    setSelection({ spanId: inspectedSpan.spanId, focusRow: true });
+  }
 
   useEffect(
     () =>
@@ -85,6 +122,8 @@ export function RunStatus({ runId }: { runId: string }) {
                     graph={data.graph}
                     steps={data.steps}
                     inspectedNodeId={inspected?.nodeId ?? null}
+                    linkedNodeId={linkedNode?.id ?? null}
+                    focusRequest={canvasFocus}
                     onInspect={inspect}
                   />
                 ) : (
@@ -113,6 +152,7 @@ export function RunStatus({ runId }: { runId: string }) {
                   runId={runId}
                   label={inspectedNode?.data.label || inspected.nodeId}
                   step={inspectedStep ?? undefined}
+                  viewSpan={inspectedSpan ? viewInspectedSpan : undefined}
                   onClose={() => {
                     setInspected(null);
                     inspectorTrigger.current?.focus();
@@ -121,7 +161,33 @@ export function RunStatus({ runId }: { runId: string }) {
               )}
             </div>
           )}
-          {loaded && data && <RunTrace runId={runId} />}
+          {loaded && data && (
+            <RunTrace
+              runId={runId}
+              trace={trace}
+              selected={selection}
+              collapsed={collapsed}
+              onToggleBranch={(id) => setCollapsed((previous) => {
+                const next = new Set(previous);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              })}
+              onSelectSpan={(spanId, trigger) => {
+                spanTrigger.current = trigger;
+                setSelection({ spanId, focusRow: false });
+              }}
+              onCloseSpan={(heading) => {
+                setSelection(null);
+                if (spanTrigger.current?.isConnected) spanTrigger.current.focus();
+                else heading?.focus();
+              }}
+              linkedNode={linkedNode && {
+                label: linkedNode.data.label || linkedNode.data.nodeType,
+                view: () => setCanvasFocus({ nodeId: linkedNode.id }),
+              }}
+            />
+          )}
         </>
       )}
     </main>

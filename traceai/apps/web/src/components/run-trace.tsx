@@ -1,12 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { useId, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
+import type { UseQueryResult } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { RunSpanDetails } from '@/components/run-span-details';
 import { ApiError } from '@/lib/api';
-import { fetchRunTrace, type RunTraceSpan } from '@/lib/runs-api';
+import type { fetchRunTrace, RunTraceSpan } from '@/lib/runs-api';
 import { traceTimeline, traceTree } from '@/lib/trace-layout';
 import { cn } from '@/lib/utils';
 
@@ -19,12 +19,14 @@ function timeLabel(ms: number, seconds = ms >= 1_000) {
 
 type SpanSelection = {
   selectedId: string | null;
+  selectedButton: RefObject<HTMLButtonElement | null>;
   select: (spanId: string, trigger: HTMLButtonElement) => void;
 };
 
 function SpanLabel({ span, selection }: { span: RunTraceSpan; selection: SpanSelection }) {
   return (
     <button type="button" aria-pressed={selection.selectedId === span.spanId}
+      ref={selection.selectedId === span.spanId ? selection.selectedButton : undefined}
       aria-label={`Inspect ${span.name}${span.nodeType ? `, ${span.nodeType}` : ''}`}
       onClick={(event) => selection.select(span.spanId, event.currentTarget)}
       className="group min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring">
@@ -153,36 +155,37 @@ function SpanTree({ spans, collapsed, toggleBranch, selection }: SpanTreeProps) 
   );
 }
 
-export function RunTrace({ runId }: { runId: string }) {
+export type TraceSelection = { spanId: string; focusRow: boolean };
+
+type RunTraceProps = {
+  runId: string;
+  trace: UseQueryResult<Awaited<ReturnType<typeof fetchRunTrace>>>;
+  selected: TraceSelection | null;
+  collapsed: ReadonlySet<string>;
+  onToggleBranch: (spanId: string) => void;
+  onSelectSpan: SpanSelection['select'];
+  onCloseSpan: (heading: HTMLHeadingElement | null) => void;
+  linkedNode?: { label: string; view: () => void } | undefined;
+};
+
+export function RunTrace({
+  runId, trace, selected, collapsed, onToggleBranch, onSelectSpan, onCloseSpan, linkedNode,
+}: RunTraceProps) {
   const heading = useId();
   const traceHeading = useRef<HTMLHeadingElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedButton = useRef<HTMLButtonElement>(null);
   const [view, setView] = useState<'Waterfall' | 'Tree'>('Waterfall');
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const trace = useQuery({
-    queryKey: ['run-trace', runId],
-    queryFn: ({ signal }) => fetchRunTrace(runId, signal),
-    retry: false,
-  });
   const spans = trace.data?.spans;
-  const selected = spans?.find((span) => span.spanId === selectedId);
+  const span = spans?.find((span) => span.spanId === selected?.spanId);
   const selection: SpanSelection = {
-    selectedId,
-    select: (spanId, button) => {
-      trigger.current = button;
-      setSelectedId(spanId);
-    },
+    selectedId: selected?.spanId ?? null,
+    selectedButton,
+    select: onSelectSpan,
   };
 
-  function toggleBranch(spanId: string) {
-    setCollapsed((previous) => {
-      const next = new Set(previous);
-      if (next.has(spanId)) next.delete(spanId);
-      else next.add(spanId);
-      return next;
-    });
-  }
+  useEffect(() => {
+    if (selected?.focusRow) selectedButton.current?.focus();
+  }, [selected]);
 
   return (
     <section aria-labelledby={heading} className="min-w-0 overflow-hidden rounded-lg border bg-card">
@@ -219,16 +222,13 @@ export function RunTrace({ runId }: { runId: string }) {
       ) : spans?.length ? (
         view === 'Waterfall'
           ? <Waterfall spans={spans} selection={selection} />
-          : <SpanTree spans={spans} collapsed={collapsed} toggleBranch={toggleBranch} selection={selection} />
+          : <SpanTree spans={spans} collapsed={collapsed} toggleBranch={onToggleBranch} selection={selection} />
       ) : (
         <p role="status" className="p-4 text-sm text-muted-foreground">No spans available. Refresh to check for new spans.</p>
       )}
-      {selected && !trace.isError && (
-        <RunSpanDetails key={selected.spanId} runId={runId} span={selected} close={() => {
-          setSelectedId(null);
-          if (trigger.current?.isConnected) trigger.current.focus();
-          else traceHeading.current?.focus();
-        }} />
+      {span && !trace.isError && (
+        <RunSpanDetails key={span.spanId} runId={runId} span={span} focusDetails={!selected?.focusRow}
+          linkedNode={linkedNode} close={() => onCloseSpan(traceHeading.current)} />
       )}
     </section>
   );

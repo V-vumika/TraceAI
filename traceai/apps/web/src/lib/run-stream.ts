@@ -13,6 +13,7 @@ export type RunGraph = {
 export type RunStep = {
   id: string;
   nodeId: string;
+  spanId?: string | null;
   iteration: number;
   status: string;
   attempt: number;

@@ -63,11 +63,13 @@ export function RunNodeInspector({
   runId,
   label,
   step,
+  viewSpan,
   onClose,
 }: {
   runId: string;
   label: string;
   step: RunStep | undefined;
+  viewSpan?: ((trigger: HTMLButtonElement) => void) | undefined;
   onClose: () => void;
 }) {
   const title = useRef<HTMLHeadingElement>(null);
@@ -83,6 +85,11 @@ export function RunNodeInspector({
           Close
         </Button>
       </div>
+      {viewSpan && (
+        <Button type="button" variant="outline" size="sm" onClick={(event) => viewSpan(event.currentTarget)}>
+          View span
+        </Button>
+      )}
       {step ? (
         <StepData runId={runId} selected={step} />
       ) : (
