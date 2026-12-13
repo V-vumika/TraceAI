@@ -32,6 +32,7 @@ import {
   persistTestRun,
   readRun,
   readRunStep,
+  readRunTraceScope,
   updatePublishedSchedule,
   type RunAccess,
   type RunOptions,
@@ -40,6 +41,7 @@ import { credentialRoutes, validatePublishCredentials } from "./credentials";
 import { apiKeyRoutes, readWorkspaceBearer } from "./api-keys";
 import { createClickHouseMetricsReader, workspaceMetricsRoutes } from "./metrics";
 import { createRunCostReader, createRunErrorReader, readWorkspaceRuns, workspaceRunListRoutes } from "./run-list";
+import { createRunTraceReader, runTraceRoutes } from "./run-trace";
 import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
 import { compareVersionGraphs } from "./version-diff";
 import argon2 from "argon2";
@@ -316,6 +318,11 @@ app.register(workspaceRunListRoutes, {
   readRuns: readWorkspaceRuns,
   readCosts: createRunCostReader(clickHouse),
   readErrors: createRunErrorReader(clickHouse),
+});
+app.register(runTraceRoutes, {
+  readScope: readRunTraceScope,
+  readTrace: createRunTraceReader(clickHouse),
+  sendProblem,
 });
 
 // ---------------------------------------------------------------------------

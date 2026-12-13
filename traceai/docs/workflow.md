@@ -474,6 +474,8 @@ ORDER BY start_time, span_id
 
 Expect a `workflow.run` root, a `workflow.step` child with the LLM step's saved span ID, and a `gen_ai.chat` child under that step. The API completes the Manual Trigger during run creation, so its step has an empty span ID. The mock call records its model, token counts, and zero cost. If the rows have just been exported, give ingest and the writer a few seconds to finish and run the query again. Use your local ClickHouse credentials if they differ from the examples.
 
+With a workspace member's user access token, call `GET /api/v1/runs/{runId}/trace` for the same run. The response lists chronologically ordered span summaries. Use `parentSpanId` to follow the links from the workflow span to the step and its LLM call. If `spans` is empty for a new run, wait briefly and try again after the writer processes the export.
+
 ### B13. Alert Evaluation Flow
 
 ```

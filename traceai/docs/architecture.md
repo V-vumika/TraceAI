@@ -650,7 +650,7 @@ The test-run endpoint requires a signed-in owner or member. The API validates th
 
 **Observability**
 ```
-GET    /api/v1/runs/:runId/trace                   (all spans)
+GET    /api/v1/runs/:runId/trace                   (run trace and span summaries)
 GET    /api/v1/workspaces/:ws/metrics              ?from&to&metric&groupBy&workflowId&mode
 GET    /api/v1/workspaces/:ws/alert-rules  |  POST  |  PATCH /alert-rules/:id  |  DELETE
 GET    /api/v1/workspaces/:ws/alert-events
@@ -664,6 +664,10 @@ PostgreSQL resumes after the last visible run by creation time and run ID. The c
 ClickHouse sums priced LLM spans once per span ID and run. A zero estimate is valid, and a run without priced spans has a null cost. Cost filters use the matching run IDs before PostgreSQL limits the results. If ClickHouse cannot read costs, the API returns the run list with unavailable costs, or returns `503` when a cost filter is active.
 
 The optional `q` filter accepts 1–200 characters after trimming. ClickHouse finds runs in the authorized workspace with an errored span whose stored message includes the exact phrase, ignoring case. Search combines with the other filters before pagination and returns `503` if ClickHouse cannot complete the search. Worker spans record fixed failure summaries and valid HTTP status codes. Older spans with no message and spans past the retention period cannot match. [ClickHouse case-insensitive string search](https://clickhouse.com/docs/reference/functions/regular-functions/string-search-functions#positioncaseinsensitiveutf8)
+
+The run trace endpoint requires a signed-in workspace owner or member. PostgreSQL checks membership and resolves the run's workspace, workflow, and trace IDs. ClickHouse uses those IDs and the run ID to return `{ runId, traceId, spans }` with `Cache-Control: no-store`. Each span has `spanId`, `parentSpanId`, `name`, `kind`, `status`, `startTime`, `endTime`, `durationMs`, `attempt`, `nodeId`, and `nodeType`. Parent and node fields can be null. Times are UTC ISO 8601 strings with microseconds. The query returns each span ID once, ordered by start time and span ID. [ClickHouse LIMIT BY](https://clickhouse.com/docs/reference/statements/select/limit-by)
+
+The response carries summary fields for the trace viewer. Trace payloads and object storage references stay in storage. A run with no retained spans returns `200` with an empty array. An invalid run ID returns `400`. A missing or inaccessible run returns `404`. A failed ClickHouse read returns `503`.
 
 Workspace metrics require a signed-in workspace owner or member. The API binds the authorized workspace ID and filter values as ClickHouse query parameters. The API uses the existing `CLICKHOUSE_URL` (or host and HTTP port), user, and password settings. Its ClickHouse user needs read access to the two [minute rollup tables](#52-minute-metrics). [ClickHouse query parameters](https://clickhouse.com/docs/reference/syntax#defining-and-using-query-parameters)
 

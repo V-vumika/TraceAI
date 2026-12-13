@@ -115,7 +115,7 @@
 - [x] **112.** Runs table with filters (workflow, status, date, cost, duration)
 - [x] **113.** Cursor pagination
 - [x] **114.** Error text search via ClickHouse
-- [ ] **115.** GET /runs/:id/trace
+- [x] **115.** GET /runs/:id/trace
 - [ ] **116.** Waterfall + tree views
 - [ ] **117.** Span detail: prompt, response, tokens, cost, error
 - [ ] **118.** Canvas node <-> span links

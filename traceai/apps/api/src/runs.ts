@@ -91,6 +91,21 @@ export async function readRunStep(runId: string, stepId: string, userId: string)
   return step;
 }
 
+export async function readRunTraceScope(runId: string, userId: string) {
+  const [run] = await db
+    .select({
+      runId: workflowRuns.id,
+      traceId: workflowRuns.traceId,
+      workspaceId: workflows.workspaceId,
+      workflowId: workflows.id,
+    })
+    .from(workflowRuns)
+    .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+    .where(and(eq(workflowRuns.id, runId), runWorkspaceScope({ userId })))
+    .limit(1);
+  return run;
+}
+
 export async function readRun(runId: string, access: RunAccess) {
   return db.transaction(
     async (tx) => {
