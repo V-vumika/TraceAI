@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { MetricsChart } from '@/components/metrics-chart';
+import { NodeRankings } from '@/components/node-rankings';
 import { ApiError } from '@/lib/api';
 import { metricWindow, type DashboardPeriod } from '@/lib/metric-series';
 import type { MetricsMode } from '@/lib/metrics-api';
@@ -100,6 +101,7 @@ function WorkspaceDashboard({ workspaceId, workspaceControl }: { workspaceId: st
             </label>
           } />
       </div>
+      <NodeRankings {...chartProps} workflowNames={workflowNames} />
     </>
   );
 }

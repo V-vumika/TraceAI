@@ -6,26 +6,9 @@ import { useQuery } from '@tanstack/react-query';
 import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
-import { fetchMetricPoints, type DashboardMetric, type MetricsMode, type MetricValue } from '@/lib/metrics-api';
-import { groupedCostRows, timeSeriesRows, type MetricRow, type metricWindow } from '@/lib/metric-series';
+import { fetchMetricPoints, type DashboardMetric, type MetricsMode } from '@/lib/metrics-api';
+import { formatMetricValue, groupedCostRows, timeSeriesRows, type MetricRow, type metricWindow } from '@/lib/metric-series';
 import { cn } from '@/lib/utils';
-
-const count = new Intl.NumberFormat();
-const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
-const percentage = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
-const currency = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
-const duration = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-
-function formatValue(metric: DashboardMetric, value: MetricValue | undefined, axis = false) {
-  if (value == null) return '—';
-  const numeric = Number(value);
-  if (metric === 'success_rate') return percentage.format(numeric);
-  if (metric === 'cost_usd') return numeric > 0 && numeric < 0.000001 ? '<$0.000001' : currency.format(numeric);
-  if (metric === 'p50' || metric === 'p95' || metric === 'p99') {
-    return numeric >= 1_000 ? `${duration.format(numeric / 1_000)} s` : `${duration.format(numeric)} ms`;
-  }
-  return axis ? compact.format(numeric) : count.format(typeof value === 'string' ? BigInt(value) : value);
-}
 
 const seriesStyle = {
   runs: { label: 'Runs', color: '#2563eb', line: false },
@@ -51,7 +34,7 @@ function MetricPlot({ rows, metrics, title, vertical }: {
     const label = labelFor(key);
     return label.length > 19 ? label.slice(0, 17) + '…' : label;
   };
-  const axisFormat = (value: number) => formatValue(primary, value, true);
+  const axisFormat = (value: number) => formatMetricValue(primary, value, true);
   const categoryAxis = { dataKey: 'key', tickFormatter: tickLabel, tickLine: false, axisLine: false, fontSize: 11 };
   const valueAxis = { tickFormatter: axisFormat, tickLine: false, axisLine: false, fontSize: 11 };
   return (
@@ -82,7 +65,7 @@ function MetricPlot({ rows, metrics, title, vertical }: {
                   {metrics.map((metric) => (
                     <div key={metric} className="flex justify-between gap-4">
                       <span>{seriesStyle[metric].label}</span>
-                      <span className="font-medium tabular-nums">{formatValue(metric, row.values[metric])}</span>
+                      <span className="font-medium tabular-nums">{formatMetricValue(metric, row.values[metric])}</span>
                     </div>
                   ))}
                 </div>
@@ -184,7 +167,7 @@ export function MetricsChart({
                   {rows.map((row) => (
                     <tr key={row.key} className="border-b last:border-0">
                       <th scope="row" className="py-2 font-normal break-all">{row.label}</th>
-                      {metrics.map((metric) => <td key={metric} className="py-2 pl-2 text-right">{formatValue(metric, row.values[metric])}</td>)}
+                      {metrics.map((metric) => <td key={metric} className="py-2 pl-2 text-right">{formatMetricValue(metric, row.values[metric])}</td>)}
                     </tr>
                   ))}
                 </tbody>

@@ -34,9 +34,11 @@ const groups = {
   day: "formatDateTime(toStartOfDay(minute), '%Y-%m-%dT%H:%i:%SZ', 'UTC')",
   workflow: 'toString(workflow_id)',
   node: "nullIf(node_id, '')",
+  workflow_node: "nullIf(node_id, '')",
   model: "nullIf(gen_ai_model, '')",
 } as const;
 
+const rankedNodeMetrics = new Set(['step_errors', 'step_p95', 'cost_usd']);
 const maxRangeMs = 30 * 24 * 60 * 60 * 1_000;
 const workspaceIdSchema = z.uuid();
 const metricsQuerySchema = z.strictObject({
@@ -52,7 +54,8 @@ const metricsQuerySchema = z.strictObject({
     ctx.addIssue({ code: 'custom', path: ['to'], message: 'Use an ordered time range of up to 30 days.' });
   }
   const { source } = metricDefinitions[query.metric];
-  if ((query.groupBy === 'node' && source !== 'step') || (query.groupBy === 'model' && source !== 'llm')) {
+  if ((query.groupBy === 'node' && source !== 'step') || (query.groupBy === 'model' && source !== 'llm')
+    || (query.groupBy === 'workflow_node' && !rankedNodeMetrics.has(query.metric))) {
     ctx.addIssue({ code: 'custom', path: ['groupBy'], message: 'This metric does not support the selected grouping.' });
   }
 }).transform(({ from, to, ...query }) => ({
@@ -65,17 +68,59 @@ type MetricsQuery = z.output<typeof metricsQuerySchema>;
 
 const metricRowSchema = z.object({
   group_key: z.string().nullable(),
+  workflow_id: z.uuid().nullable().optional(),
   provider: z.string().nullable().optional(),
   value: z.union([z.number(), z.string().regex(/^\d+$/), z.null()]),
 });
 
 type MetricPoint = {
   key: string | null;
+  workflowId?: string | null;
   provider?: string | null;
   value: number | string | null;
 };
 
 type ReadMetrics = (workspaceId: string, query: MetricsQuery) => Promise<MetricPoint[]>;
+
+const fromTime = "fromUnixTimestamp64Milli({from:Int64}, 'UTC')";
+const toTime = "fromUnixTimestamp64Milli({to:Int64}, 'UTC')";
+const rankingOrder = 'ORDER BY value DESC, group_key ASC, workflow_id ASC LIMIT 10 FORMAT JSONEachRow';
+
+function nodeRankingQuery(query: MetricsQuery, scope: string) {
+  if (query.metric !== 'cost_usd') {
+    return `SELECT node_id AS group_key, workflow_id, ${metricDefinitions[query.metric].value} AS value
+      FROM step_metrics_1m
+      WHERE ${scope} AND minute >= ${fromTime} AND minute < ${toTime}
+        AND span_kind = 'step' AND node_id != ''
+      GROUP BY workflow_id, group_key
+      ${query.metric === 'step_errors' ? 'HAVING value > 0' : ''}
+      ${rankingOrder}`;
+  }
+
+  // Older LLM spans record the step's span ID as their parent. The parent can
+  // start before the selected window, so only the calls use both time bounds.
+  return `WITH priced_calls AS (
+      SELECT trace_id, span_id, parent_span_id, workflow_id,
+        ifNull(toString(workflow_id), '') AS workflow_key, node_id, max(cost_usd) AS cost
+      FROM spans
+      WHERE ${scope} AND span_kind = 'llm' AND isNotNull(cost_usd)
+        AND toStartOfMinute(start_time) >= ${fromTime} AND toStartOfMinute(start_time) < ${toTime}
+      GROUP BY trace_id, span_id, parent_span_id, workflow_id, node_id
+    ), parent_steps AS (
+      SELECT trace_id, span_id, ifNull(toString(workflow_id), '') AS workflow_key, node_id
+      FROM spans
+      WHERE ${scope} AND span_kind = 'step' AND node_id != '' AND start_time < ${toTime}
+    )
+    SELECT coalesce(nullIf(call.node_id, ''), nullIf(parent.node_id, '')) AS group_key,
+      call.workflow_id AS workflow_id, sum(call.cost) AS value
+    FROM priced_calls AS call
+    LEFT ANY JOIN parent_steps AS parent
+      ON call.trace_id = parent.trace_id AND call.parent_span_id = parent.span_id
+        AND call.workflow_key = parent.workflow_key
+    GROUP BY call.workflow_id, group_key
+    HAVING isNotNull(group_key)
+    ${rankingOrder}`;
+}
 
 export function createClickHouseMetricsReader(connection: ClickHouseConnection): ReadMetrics {
   const read = createClickHouseReader(connection);
@@ -86,13 +131,13 @@ export function createClickHouseMetricsReader(connection: ClickHouseConnection):
     const table = source === 'run' ? 'run_metrics_1m' : 'step_metrics_1m';
     const provider = query.groupBy === 'model' ? ", nullIf(gen_ai_system, '') AS provider" : '';
     const groupBy = provider ? 'group_key, provider' : 'group_key';
-    const body = `SELECT ${groups[query.groupBy]} AS group_key${provider}, ${value} AS value
+    const scope = `workspace_id = {workspace:UUID} AND mode = {mode:String}
+      ${query.workflowId ? 'AND workflow_id = {workflow:UUID}' : ''}`;
+    const body = query.groupBy === 'workflow_node' ? nodeRankingQuery(query, scope) :
+      `SELECT ${groups[query.groupBy]} AS group_key${provider}, ${value} AS value
       FROM ${table}
-      WHERE workspace_id = {workspace:UUID}
-        AND minute >= fromUnixTimestamp64Milli({from:Int64}, 'UTC')
-        AND minute < fromUnixTimestamp64Milli({to:Int64}, 'UTC')
-        AND mode = {mode:String}
-        ${query.workflowId ? 'AND workflow_id = {workflow:UUID}' : ''}
+      WHERE ${scope}
+        AND minute >= ${fromTime} AND minute < ${toTime}
         ${source === 'run' ? '' : `AND span_kind = '${source}'`}
       GROUP BY ${groupBy}
       ORDER BY ${groupBy}
@@ -110,6 +155,7 @@ export function createClickHouseMetricsReader(connection: ClickHouseConnection):
       const numericValue = Number(row.value);
       return {
         key: row.group_key,
+        ...(row.workflow_id !== undefined && { workflowId: row.workflow_id }),
         ...(row.provider !== undefined && { provider: row.provider }),
         value: typeof row.value === 'string' && Number.isSafeInteger(numericValue) ? numericValue : row.value,
       };

@@ -99,6 +99,7 @@ describe('Workspace metrics', () => {
     [{ ...range, metric: 'p90' }, 'unsupported metric'],
     [{ ...range, groupBy: 'unknown' }, 'unsupported grouping'],
     [{ ...range, metric: 'runs', groupBy: 'node' }, 'grouping incompatible with run metric'],
+    [{ ...range, metric: 'runs', groupBy: 'workflow_node' }, 'ranking incompatible with run metric'],
     [{ ...range, mode: 'other' }, 'unsupported mode'],
   ] satisfies [Record<string, string>, string][])('returns a problem for %j (%s)', async (query, _reason) => {
     const response = await request(query);
@@ -161,6 +162,36 @@ describe('Workspace metrics', () => {
     const empty = await request(query);
     expect(empty.statusCode).toBe(200);
     expect(empty.json().points).toEqual([]);
+  });
+
+  it.each([
+    ['step_errors', 'sum(errors)', '9223372036854775807'],
+    ['step_p95', 'quantilesTDigestMerge(0.5, 0.95, 0.99)(duration_quantiles)[2]', 1300],
+  ] as const)('ranks nodes by %s separately for each workflow', async (metric, expression, value) => {
+    const otherWorkflow = '20000000-0000-4000-8000-000000000002';
+    const rows = [workflowId, otherWorkflow].map((id) => ({ group_key: 'classify', workflow_id: id, value }));
+    fetchMetrics.mockResolvedValue(new Response(rows.map((row) => JSON.stringify(row)).join('\n')));
+
+    const response = await request({ ...range, metric, groupBy: 'workflow_node' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().points).toEqual([workflowId, otherWorkflow].map((id) => ({ key: 'classify', workflowId: id, value })));
+    const sql = fetchMetrics.mock.calls[0]![1]?.body;
+    expect(sql).toContain(`${expression} AS value`);
+    expect(sql).toContain('GROUP BY workflow_id, group_key');
+    expect(sql).toContain('ORDER BY value DESC, group_key ASC, workflow_id ASC LIMIT 10');
+  });
+
+  it('scopes both sides of node cost attribution and preserves a recorded zero', async () => {
+    fetchMetrics.mockResolvedValue(new Response('{"group_key":"classify","workflow_id":null,"value":0}\n'));
+    const response = await request({ ...range, metric: 'cost_usd', groupBy: 'workflow_node', mode: 'external' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().points).toEqual([{ key: 'classify', workflowId: null, value: 0 }]);
+    const [url, init] = fetchMetrics.mock.calls[0]!;
+    expect(new URL(String(url)).searchParams.get('param_mode')).toBe('');
+    const sql = String(init?.body);
+    expect(sql.match(/workspace_id = \{workspace:UUID\} AND mode = \{mode:String\}/g)).toHaveLength(2);
+    expect(sql).toContain('LEFT ANY JOIN parent_steps');
+    expect(sql).toContain('isNotNull(cost_usd)');
   });
 
   it('returns a generic service problem if ClickHouse fails', async () => {
