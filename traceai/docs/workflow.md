@@ -101,7 +101,7 @@ Owners can list key metadata with `GET /api/v1/workspaces/:workspaceId/api-keys`
 ### A6. Monitor
 
 1. **Runs explorer:** open Runs from Workflows and choose a workspace. Use the workflow, status, date, duration, estimated USD cost, and Error text filters, then select Apply filters. Error text finds a phrase such as `HTTP 503` or `timed out` in saved trace error messages, ignoring case. Dates use your local calendar and include the through date. Use Previous and Next to move through the results. Applying or clearing filters or switching workspaces returns you to page one. Select a run ID to open its live status, step details, and trace. Version and trigger filters are planned.
-2. **Dashboards:** success rate, run volume, p50/p95/p99 latency, cost per day / workflow / model, token usage, top failing nodes, slowest nodes.
+2. **Dashboard:** open **Dashboard** from Workflows. Choose a workspace, workflow, run mode, and time range. The charts show runs, success rate, p50/p95/p99 run latency, estimated cost, and input and output tokens. Use **Group by** on estimated cost to switch between time, workflow, and model. Select **View data** below a chart for its values. The time axis uses UTC. Task 120 covers the top failing, slowest, and most expensive nodes.
 3. **Alerts:** user creates a rule, e.g. *"error rate > 10% over 15 min for workflow X → Slack #alerts"*.
 
 ### A7. Debug a Failed Run (the core loop)

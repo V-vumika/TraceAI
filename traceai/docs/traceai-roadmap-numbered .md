@@ -119,7 +119,7 @@
 - [x] **116.** Waterfall + tree views
 - [x] **117.** Span detail: prompt, response, tokens, cost, error
 - [x] **118.** Canvas node <-> span links
-- [ ] **119.** Runs, success rate, latency, cost, token charts (Recharts)
+- [x] **119.** Runs, success rate, latency, cost, token charts (Recharts)
 - [ ] **120.** Top failing, slowest and most expensive nodes
 - [ ] **121.** 30-day queries under 1s
 - [ ] **122.** alert_rules and alert_events tables + CRUD
