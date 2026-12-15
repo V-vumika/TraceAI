@@ -29,9 +29,9 @@ const metricDefinitions = {
 } as const;
 
 const groups = {
-  minute: "formatDateTime(minute, '%Y-%m-%dT%H:%i:%SZ', 'UTC')",
-  hour: "formatDateTime(toStartOfHour(minute), '%Y-%m-%dT%H:%i:%SZ', 'UTC')",
-  day: "formatDateTime(toStartOfDay(minute), '%Y-%m-%dT%H:%i:%SZ', 'UTC')",
+  minute: 'minute',
+  hour: 'toStartOfHour(minute)',
+  day: 'toStartOfDay(minute)',
   workflow: 'toString(workflow_id)',
   node: "nullIf(node_id, '')",
   workflow_node: "nullIf(node_id, '')",
@@ -84,7 +84,9 @@ type ReadMetrics = (workspaceId: string, query: MetricsQuery) => Promise<MetricP
 
 const fromTime = "fromUnixTimestamp64Milli({from:Int64}, 'UTC')";
 const toTime = "fromUnixTimestamp64Milli({to:Int64}, 'UTC')";
-const rankingOrder = 'ORDER BY value DESC, group_key ASC, workflow_id ASC LIMIT 10 FORMAT JSONEachRow';
+// Dashboard panels issue their queries together, so cap per-query parallelism.
+const queryOutput = 'SETTINGS max_threads = 2 FORMAT JSONEachRow';
+const rankingOrder = 'ORDER BY value DESC, group_key ASC, workflow_id ASC LIMIT 10';
 
 function nodeRankingQuery(query: MetricsQuery, scope: string) {
   if (query.metric !== 'cost_usd') {
@@ -99,15 +101,17 @@ function nodeRankingQuery(query: MetricsQuery, scope: string) {
 
   // Older LLM spans record the step's span ID as their parent. The parent can
   // start before the selected window, so only the calls use both time bounds.
+  // Round the bounds up to the next minute when needed. Comparing start_time
+  // directly lets ClickHouse use its time index and keeps the bucket semantics.
   return `WITH priced_calls AS (
-      SELECT trace_id, span_id, parent_span_id, workflow_id,
-        ifNull(toString(workflow_id), '') AS workflow_key, node_id, max(cost_usd) AS cost
+      SELECT trace_id, span_id, parent_span_id, workflow_id, node_id, max(cost_usd) AS cost
       FROM spans
       WHERE ${scope} AND span_kind = 'llm' AND isNotNull(cost_usd)
-        AND toStartOfMinute(start_time) >= ${fromTime} AND toStartOfMinute(start_time) < ${toTime}
+        AND start_time >= toStartOfMinute(${fromTime} + INTERVAL 59999 MILLISECOND)
+        AND start_time < toStartOfMinute(${toTime} + INTERVAL 59999 MILLISECOND)
       GROUP BY trace_id, span_id, parent_span_id, workflow_id, node_id
     ), parent_steps AS (
-      SELECT trace_id, span_id, ifNull(toString(workflow_id), '') AS workflow_key, node_id
+      SELECT trace_id, span_id, workflow_id, node_id
       FROM spans
       WHERE ${scope} AND span_kind = 'step' AND node_id != '' AND start_time < ${toTime}
     )
@@ -116,7 +120,8 @@ function nodeRankingQuery(query: MetricsQuery, scope: string) {
     FROM priced_calls AS call
     LEFT ANY JOIN parent_steps AS parent
       ON call.trace_id = parent.trace_id AND call.parent_span_id = parent.span_id
-        AND call.workflow_key = parent.workflow_key
+        AND isNotDistinctFrom(call.workflow_id, parent.workflow_id)
+        AND call.node_id = ''
     GROUP BY call.workflow_id, group_key
     HAVING isNotNull(group_key)
     ${rankingOrder}`;
@@ -131,19 +136,21 @@ export function createClickHouseMetricsReader(connection: ClickHouseConnection):
     const table = source === 'run' ? 'run_metrics_1m' : 'step_metrics_1m';
     const provider = query.groupBy === 'model' ? ", nullIf(gen_ai_system, '') AS provider" : '';
     const groupBy = provider ? 'group_key, provider' : 'group_key';
+    const group = groups[query.groupBy];
+    const timeBucket = query.groupBy === 'minute' || query.groupBy === 'hour' || query.groupBy === 'day';
+    const groupKey = timeBucket ? `formatDateTime(${group}, '%Y-%m-%dT%H:%i:%SZ', 'UTC')` : group;
     const scope = `workspace_id = {workspace:UUID} AND mode = {mode:String}
       ${query.workflowId ? 'AND workflow_id = {workflow:UUID}' : ''}`;
     const body = query.groupBy === 'workflow_node' ? nodeRankingQuery(query, scope) :
-      `SELECT ${groups[query.groupBy]} AS group_key${provider}, ${value} AS value
+      `SELECT ${groupKey} AS group_key${provider}, ${value} AS value
       FROM ${table}
       WHERE ${scope}
         AND minute >= ${fromTime} AND minute < ${toTime}
         ${source === 'run' ? '' : `AND span_kind = '${source}'`}
-      GROUP BY ${groupBy}
-      ORDER BY ${groupBy}
-      FORMAT JSONEachRow`;
+      GROUP BY ${timeBucket ? group : groupBy}
+      ORDER BY ${groupBy}`;
 
-    const rows = await read(body, {
+    const rows = await read(`${body}\n      ${queryOutput}`, {
       workspace: workspaceId,
       from: String(Date.parse(query.from)),
       to: String(Date.parse(query.to)),

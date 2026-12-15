@@ -693,6 +693,8 @@ The web dashboard at `/dashboard` uses the existing workspace metrics API. Its s
 
 The Dashboard's node rankings request `groupBy=workflow_node` with `step_errors`, `step_p95`, or `cost_usd`. The API groups by workflow and node ID, returns `workflowId` alongside the node ID in `key`, and returns up to ten points per metric in descending order. Failed steps and p95 latency use the step rollups. Cost sums recorded LLM estimates and counts a recorded zero. When an LLM span lacks a node ID, the query looks up its parent step within the same workspace, mode, workflow, and trace. Calls with missing prices or missing node IDs after that lookup are omitted. [ClickHouse JOIN documentation](https://clickhouse.com/docs/reference/statements/select/join)
 
+Dashboard queries cap ClickHouse processing at two threads each because the panels request metrics in parallel. Time-series queries group by timestamps and format the UTC labels after aggregation. The node cost query rounds each requested bound up to a UTC minute and compares it directly with the call's timestamp. This preserves the selected minute buckets and allows ClickHouse to use the time component of the spans index. Only calls without a node ID need a parent match. The join uses workflow UUIDs and matches null workflow IDs for external traces. See the [30-day Dashboard benchmark](./workflow.md#30-day-dashboard-benchmark) and [ClickHouse query optimization guide](https://clickhouse.com/resources/engineering/clickhouse-query-optimisation-definitive-guide).
+
 **Debug & improve**
 ```
 POST   /api/v1/steps/:stepId/replay                { configOverrides, safeMode }

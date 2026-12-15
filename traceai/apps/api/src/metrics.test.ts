@@ -85,6 +85,8 @@ describe('Workspace metrics', () => {
     expect(query.get('param_from')).toBe(String(Date.parse(from)));
     expect(query.get('param_to')).toBe(String(Date.parse(to)));
     expect(init?.body).toContain('FROM run_metrics_1m');
+    expect(init?.body).toContain('GROUP BY toStartOfDay(minute)');
+    expect(init?.body).toContain("formatDateTime(toStartOfDay(minute), '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS group_key");
     expect(init?.body).toContain('workspace_id = {workspace:UUID}');
     expect(init?.body).toContain('workflow_id = {workflow:UUID}');
     expect(init?.body).not.toContain(workspaceId);

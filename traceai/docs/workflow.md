@@ -650,6 +650,12 @@ The task 87 run reached 61 worker replacements before the workload timed out. Th
 
 After the task 88 fixes, the command passed in one invocation. It verified 200 successful runs, 2,000 success writes, zero duplicates, and 400 mock replies after 43 worker replacements. Submission through result verification took 431.06 seconds. The scheduler regained its Redis lease and the stalled job recovered during the benchmark.
 
+#### 30-day Dashboard benchmark
+
+Start local ClickHouse with `docker compose up -d clickhouse`, then run `pnpm bench:dashboard` from the project directory. Set `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, and `CLICKHOUSE_PASSWORD` if your local settings differ from the Compose defaults. If you specify a different ClickHouse user without a password, the benchmark sends an empty password. The ClickHouse account needs permission to create and remove the benchmark database.
+
+The benchmark uses the app migrations and loads 1,555,200 synthetic spans into a separate database by default. Set `TRACEAI_BENCH_RUNS_PER_MINUTE` to change the data volume while keeping the full 30-day window. One run per minute generates 388,800 spans. The benchmark sends the eleven requests the Dashboard uses in parallel, with one warm-up and twenty measured loads per view. It checks the all-workflows and single-workflow views, including the workflow and model cost groupings. Each query must return data and have a 95th-percentile response time below 1,000 ms. The benchmark runs the Fastify route and ClickHouse queries locally with a test workspace membership. It attempts to remove the fixture database when it finishes or handles an error.
+
 ### D4. Release & Environments
 
 | Env | Purpose | Data |
