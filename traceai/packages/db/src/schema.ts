@@ -138,6 +138,7 @@ export const alertRules = pgTable(
     channels: jsonb("channels").$type<AlertChannel[]>().default([]).notNull(),
     state: text("state", { enum: ["ok", "firing", "resolved"] }).default("ok").notNull(),
     enabled: boolean("enabled").default(true).notNull(),
+    lastEvaluatedAt: timestamp("last_evaluated_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },

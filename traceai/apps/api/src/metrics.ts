@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { createClickHouseReader, type ClickHouseConnection } from './clickhouse';
+import { createClickHouseReader, type ClickHouseConnection } from '@traceai/clickhouse';
 
 const durationQuantiles = 'quantilesTDigestMerge(0.5, 0.95, 0.99)(duration_quantiles)';
 const p50 = `${durationQuantiles}[1]`;

@@ -19,11 +19,16 @@ export function createClickHouseReader({
   url.searchParams.set('result_overflow_mode', 'throw');
   url.searchParams.set('output_format_json_quote_64bit_integers', '1');
 
-  return async (query: string, parameters: Record<string, string>): Promise<unknown[]> => {
+  return async (
+    query: string,
+    parameters: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<unknown[]> => {
     const target = new URL(url);
     for (const [name, value] of Object.entries(parameters)) {
       target.searchParams.set(`param_${name}`, value);
     }
+    const timeout = AbortSignal.timeout(8_000);
     const response = await fetch(target, {
       method: 'POST',
       headers: {
@@ -33,7 +38,7 @@ export function createClickHouseReader({
       },
       body: query,
       redirect: 'error',
-      signal: AbortSignal.timeout(8_000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!response.ok) {
       await response.body?.cancel();

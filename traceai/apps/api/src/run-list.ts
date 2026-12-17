@@ -3,7 +3,7 @@ import { db, workflowRuns, workflows } from '@traceai/db';
 import { and, desc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { createClickHouseReader, type ClickHouseConnection } from './clickhouse';
+import { createClickHouseReader, type ClickHouseConnection } from '@traceai/clickhouse';
 
 const runLimit = 50;
 const uuid = z.uuid();

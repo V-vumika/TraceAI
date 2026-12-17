@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { createClickHouseReader, type ClickHouseConnection } from './clickhouse';
+import { createClickHouseReader, type ClickHouseConnection } from '@traceai/clickhouse';
 import type { readRunTraceScope } from './runs';
 
 const spanId = z.string().regex(/^[0-9a-f]{16}$/);

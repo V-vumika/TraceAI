@@ -14,6 +14,7 @@
         "@fastify/cors": "^11.3.1",
         "@fastify/jwt": "^10.2.4",
         "@fastify/websocket": "^11.3.8",
+        "@traceai/clickhouse": "workspace:*",
         "@traceai/crypto": "workspace:*",
         "@traceai/db": "workspace:*",
         "@traceai/engine": "workspace:*",

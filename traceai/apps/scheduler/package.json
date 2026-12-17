@@ -11,6 +11,7 @@
     "test:integration": "vitest run .integration.test.ts"
   },
   "dependencies": {
+    "@traceai/clickhouse": "workspace:*",
     "@traceai/db": "workspace:*",
     "@traceai/engine": "workspace:*",
     "@traceai/nodes": "workspace:*",

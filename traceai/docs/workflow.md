@@ -502,19 +502,19 @@ For example, send this JSON to `POST /api/v1/workspaces/:workspaceId/alert-rules
 }
 ```
 
-Task 123 adds the scheduled evaluation below. Task 124 adds Slack delivery.
+The elected scheduler checks enabled rules every 60 seconds. Start it with `pnpm --filter @traceai/scheduler start`. It reads ClickHouse using `CLICKHOUSE_URL` or `CLICKHOUSE_HOST` and `CLICKHOUSE_HTTP_PORT`, plus `CLICKHOUSE_USER` and `CLICKHOUSE_PASSWORD`.
 
 ```
-Scheduler runs the alert evaluator every 60 s
-  for each enabled alert_rule:
-      query ClickHouse aggregates for rule.window (e.g., last 15 min)
-      value = metric (error_rate | p95_latency | cost | failed_runs_count)
-      breached = compare(value, rule.operator, rule.threshold)
-      state machine per rule: ok → firing → resolved → ok
-      if ok → firing: create alert_event; send notification (Slack / email / webhook)
-      if firing and still breached: no repeat until cooldown elapses
-      if firing → not breached: mark resolved; send "resolved" message
+Scheduler reads the rule's workspace or workflow metrics over the configured window
+  threshold breached → set firing and record one event for the breach
+  still breached → keep the same firing event
+  threshold recovered → set resolved and close the event
+  next healthy evaluation → return to ok
 ```
+
+Each window ends at the latest completed UTC minute. The evaluator reads production run and LLM rollups. Error rate and p95 latency need at least one run. A window with zero failures or LLM calls reports a count or cost of zero. A window with LLM calls but no recorded prices keeps the current cost alert state. An unavailable measurement keeps the current state. On a ClickHouse error, the rule keeps its previous state and evaluation timestamp, and the scheduler continues with other rules.
+
+PostgreSQL saves each state change with its event. The scheduler checks for rule edits and newer evaluations under a row lock before saving. Task 124 adds Slack delivery, cooldown handling, and resolved messages.
 
 ### B14. Step Replay Flow
 

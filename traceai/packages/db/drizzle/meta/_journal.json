@@ -134,6 +134,13 @@
       "when": 1797493525366,
       "tag": "0018_alert_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797495988478,
+      "tag": "0019_alert_evaluation_cursor",
+      "breakpoints": true
     }
   ]
 }

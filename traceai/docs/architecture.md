@@ -301,7 +301,8 @@ alert_rules(id uuid pk, workspace_id fk, name, workflow_id fk null,
             metric text,           -- error_rate|p95_latency_ms|cost_usd|failed_runs
             operator text, threshold numeric, window_minutes int, cooldown_minutes int,
             channels jsonb,        -- [{type:'slack', webhookCredentialId}, {type:'email', to:[...]}]
-            state text default 'ok', enabled bool, created_at, updated_at)
+            state text default 'ok', enabled bool, last_evaluated_at timestamptz null,
+            created_at, updated_at)
 
 alert_events(id uuid pk, rule_id fk, status text check (status in ('firing','resolved')),
              value numeric, fired_at, resolved_at, notified jsonb)
@@ -484,6 +485,7 @@ export type NodeResult<T> =
 | `retry` | Calculates capped exponential backoff and honors `Retry-After`. The worker saves the next attempt and due time in PostgreSQL before publishing a delayed BullMQ job. See `workflow.md` B6. |
 | `dispatcher` | Enqueues ready steps after commit. Workers check workspace capacity at claim time. Provider rate limits are planned. |
 | `reconciler` (`apps/scheduler`) | Runs every 30 seconds under the Redis leader lease. Repairs lost jobs and expired leases, resumes due Delay rows, closes expired running steps on cancelled runs, and cancels open steps when a run times out. |
+| Alert evaluator (`apps/scheduler`) | Runs every 60 seconds under the same lease. Reads production metrics from ClickHouse and commits rule state and event changes together in PostgreSQL. |
 | Durable Delay | The executor returns `status: 'waiting'` with a wake-up time. The worker saves it in `step_runs.resume_at`, clears the lease, and dispatches a separate resume job after commit. The due resume returns the saved input and advances the same attempt. |
 | Run cancellation | The API records cancellation and closes unclaimed steps in one PostgreSQL transaction. Running workers poll the Redis flag and pass an abort signal to their executors. The worker checks the run status under lock before finalizing the step or scheduling downstream work. |
 | Per-run deadline | The worker and reconciler share a PostgreSQL check against `created_at + max_duration_ms`. The worker checks at claim and completion and uses the remaining budget to signal active executors. When the deadline is reached, one transaction records `timed_out` and cancels open steps. |
@@ -686,7 +688,7 @@ POST   /v1/traces                                   (ingest service — OTLP)
 
 Workspace owners can create, edit, and delete alert rules. Owners and members can read rules and event history. A rule applies to the whole workspace with a null `workflowId`, or to one workflow in the same workspace. The API accepts the operators `>`, `>=`, `<`, `<=`, and `=`, and windows from 1 to 43,200 minutes. Use a fraction for an error rate threshold, for example `0.10` for 10%. Responses return `threshold` and event `value` as decimal strings.
 
-New rules default to enabled with state `ok`, zero cooldown, and an empty channel list. A channel can specify email recipients or a Slack or webhook credential ID of the matching type in the workspace. Rules store credential IDs. The credential store holds the encrypted secret. The scheduler owns rule state and event writes. Deleting a rule also deletes its events. The event list returns newest first with up to 50 events by default. Use `ruleId` to filter by rule and `limit` and `offset` to page through the history.
+New rules default to enabled with state `ok`, zero cooldown, and an empty channel list. A channel can specify email recipients or a Slack or webhook credential ID of the matching type in the workspace. Rules store credential IDs. The credential store holds the encrypted secret. The scheduler owns rule state and event writes. The API returns `lastEvaluatedAt`, the end of the latest processed metrics window, once the scheduler has evaluated the rule. Deleting a rule also deletes its events. The event list returns newest first with up to 50 events by default. Use `ruleId` to filter by rule and `limit` and `offset` to page through the history.
 
 The runs list requires a signed-in workspace owner or member. It returns up to 50 matching runs newest first, plus `nextCursor`, `hasMore`, and `costsAvailable`. Start without a cursor. Pass the returned `nextCursor` as `cursor` with the same workspace and filters to load the next page. A null cursor marks the end. Invalid cursors and cursors from other filters or workspaces return `400` to authorized callers.
 

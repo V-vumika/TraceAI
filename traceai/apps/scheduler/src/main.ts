@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { createRunEventPublisher, StepDispatcher, stepRedisConnection } from '@traceai/engine';
 import { startTelemetry } from '@traceai/telemetry';
 import { Redis } from 'ioredis';
+import { createAlertMetricReader } from './alert-metrics';
 import { runLeaderElection } from './leader-election';
 
 async function main() {
@@ -11,7 +12,14 @@ async function main() {
   const { client } = await import('@traceai/db');
   const { runReconciler } = await import('./reconciler');
   const { runSchedules } = await import('./schedules');
+  const { runAlertEvaluator } = await import('./alerts');
   const stopTelemetry = startTelemetry('traceai-scheduler');
+  const readAlertMetric = createAlertMetricReader({
+    endpoint: process.env.CLICKHOUSE_URL ||
+      `http://${process.env.CLICKHOUSE_HOST ?? '127.0.0.1'}:${process.env.CLICKHOUSE_HTTP_PORT ?? '8123'}`,
+    user: process.env.CLICKHOUSE_USER ?? 'traceai',
+    password: process.env.CLICKHOUSE_PASSWORD ?? 'traceai',
+  });
 
   const options = {
     lazyConnect: true,
@@ -58,6 +66,7 @@ async function main() {
             await Promise.all([
               runReconciler(dispatcher, signal, runEvents.publish),
               runSchedules(dispatcher, signal, runEvents.publish),
+              runAlertEvaluator(readAlertMetric, signal),
             ]);
           })
           .catch((error: unknown) => {
