@@ -307,6 +307,10 @@ alert_rules(id uuid pk, workspace_id fk, name, workflow_id fk null,
 alert_events(id uuid pk, rule_id fk, status text check (status in ('firing','resolved')),
              value numeric, fired_at, resolved_at, notified jsonb)
 
+alert_slack_deliveries(event_id fk, credential_id uuid, details jsonb, available_at,
+                       lease_id uuid null, attempts int, firing_sent_at, resolved_sent_at,
+                       primary key (event_id, credential_id))
+
 model_pricing(provider text, model text, input_per_1m numeric, output_per_1m numeric,
               effective_from date, primary key (provider, model, effective_from))
 
@@ -486,6 +490,7 @@ export type NodeResult<T> =
 | `dispatcher` | Enqueues ready steps after commit. Workers check workspace capacity at claim time. Provider rate limits are planned. |
 | `reconciler` (`apps/scheduler`) | Runs every 30 seconds under the Redis leader lease. Repairs lost jobs and expired leases, resumes due Delay rows, closes expired running steps on cancelled runs, and cancels open steps when a run times out. |
 | Alert evaluator (`apps/scheduler`) | Runs every 60 seconds under the same lease. Reads production metrics from ClickHouse and commits rule state and event changes together in PostgreSQL. |
+| Slack alerts (`apps/worker`) | Polls durable Slack deliveries in PostgreSQL. Claims each delivery before posting and records its result. The worker decrypts the Slack credential in memory. |
 | Durable Delay | The executor returns `status: 'waiting'` with a wake-up time. The worker saves it in `step_runs.resume_at`, clears the lease, and dispatches a separate resume job after commit. The due resume returns the saved input and advances the same attempt. |
 | Run cancellation | The API records cancellation and closes unclaimed steps in one PostgreSQL transaction. Running workers poll the Redis flag and pass an abort signal to their executors. The worker checks the run status under lock before finalizing the step or scheduling downstream work. |
 | Per-run deadline | The worker and reconciler share a PostgreSQL check against `created_at + max_duration_ms`. The worker checks at claim and completion and uses the remaining budget to signal active executors. When the deadline is reached, one transaction records `timed_out` and cancels open steps. |
@@ -689,6 +694,8 @@ POST   /v1/traces                                   (ingest service — OTLP)
 Workspace owners can create, edit, and delete alert rules. Owners and members can read rules and event history. A rule applies to the whole workspace with a null `workflowId`, or to one workflow in the same workspace. The API accepts the operators `>`, `>=`, `<`, `<=`, and `=`, and windows from 1 to 43,200 minutes. Use a fraction for an error rate threshold, for example `0.10` for 10%. Responses return `threshold` and event `value` as decimal strings.
 
 New rules default to enabled with state `ok`, zero cooldown, and an empty channel list. A channel can specify email recipients or a Slack or webhook credential ID of the matching type in the workspace. Rules store credential IDs. The credential store holds the encrypted secret. The scheduler owns rule state and event writes. The API returns `lastEvaluatedAt`, the end of the latest processed metrics window, once the scheduler has evaluated the rule. Deleting a rule also deletes its events. The event list returns newest first with up to 50 events by default. Use `ruleId` to filter by rule and `limit` and `offset` to page through the history.
+
+The scheduler creates one durable Slack delivery per event and configured Slack credential in the same transaction as the event. The worker verifies the rule and credential workspace, posts outside the database transaction, and acknowledges the claim in PostgreSQL. The event's `notified` field records the channel type, credential ID, delivered status, and timestamp. It contains no webhook URL. See [Slack delivery](./workflow.md#b13-alert-evaluation-flow).
 
 The runs list requires a signed-in workspace owner or member. It returns up to 50 matching runs newest first, plus `nextCursor`, `hasMore`, and `costsAvailable`. Start without a cursor. Pass the returned `nextCursor` as `cursor` with the same workspace and filters to load the next page. A null cursor marks the end. Invalid cursors and cursors from other filters or workspaces return `400` to authorized callers.
 

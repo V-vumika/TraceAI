@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { alertEvents, alertRules, db } from '@traceai/db';
-import { and, eq, gt, isNull, lt, or } from 'drizzle-orm';
+import { alertEvents, alertRules, alertSlackDeliveries, db, type RunTransaction, type SlackAlertDetails } from '@traceai/db';
+import { and, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { minuteMs, type ReadAlertMetric } from './alert-metrics';
 
 type AlertRule = typeof alertRules.$inferSelect;
@@ -19,6 +19,41 @@ function nextState(rule: AlertRule, value: number | null): AlertRule['state'] {
   if (value === null) return rule.state;
   if (comparisons[rule.operator](value, Number(rule.threshold))) return 'firing';
   return rule.state === 'firing' ? 'resolved' : 'ok';
+}
+
+function notificationDetails(rule: AlertRule, value: number): SlackAlertDetails {
+  const { name, metric, operator, threshold, windowMinutes, workflowId } = rule;
+  return { name, metric, operator, threshold, windowMinutes, workflowId, value: String(value) };
+}
+
+async function recordBreach(tx: RunTransaction, rule: AlertRule, observedAt: Date, value: number) {
+  const details = notificationDetails(rule, value);
+  const [event] = await tx.insert(alertEvents).values({
+    ruleId: rule.id, status: 'firing', value: details.value, firedAt: observedAt,
+  }).returning({ id: alertEvents.id });
+  if (!event) throw new Error('Alert event insert returned no row.');
+  const credentialIds = new Set(rule.channels.flatMap((channel) =>
+    channel.type === 'slack' ? [channel.webhookCredentialId] : []));
+  if (credentialIds.size > 0) {
+    await tx.insert(alertSlackDeliveries).values([...credentialIds].map((credentialId) => ({
+      eventId: event.id, credentialId, details, availableAt: observedAt,
+    })));
+  }
+}
+
+async function recordRecovery(tx: RunTransaction, rule: AlertRule, observedAt: Date, value: number) {
+  const events = await tx.update(alertEvents).set({ status: 'resolved', resolvedAt: observedAt })
+    .where(and(eq(alertEvents.ruleId, rule.id), eq(alertEvents.status, 'firing')))
+    .returning({ id: alertEvents.id });
+  if (events.length === 0) return;
+  await tx.update(alertSlackDeliveries).set({
+    details: notificationDetails(rule, value),
+    // Keep an active claim intact so a firing POST already under way can finish.
+    availableAt: sql`CASE
+      WHEN ${alertSlackDeliveries.leaseId} IS NOT NULL THEN ${alertSlackDeliveries.availableAt}
+      WHEN ${alertSlackDeliveries.firingSentAt} IS NOT NULL THEN ${observedAt.toISOString()}::timestamptz
+      ELSE NULL END`,
+  }).where(inArray(alertSlackDeliveries.eventId, events.map(({ id }) => id)));
 }
 
 async function recordEvaluation(
@@ -43,12 +78,9 @@ async function recordEvaluation(
 
     const state = nextState(current, value);
     if (state === 'firing' && current.state !== 'firing' && value !== null) {
-      await tx.insert(alertEvents).values({
-        ruleId: current.id, status: 'firing', value: String(value), firedAt: windowEnd,
-      });
-    } else if (state === 'resolved' && current.state === 'firing') {
-      await tx.update(alertEvents).set({ status: 'resolved', resolvedAt: windowEnd })
-        .where(and(eq(alertEvents.ruleId, current.id), eq(alertEvents.status, 'firing')));
+      await recordBreach(tx, current, windowEnd, value);
+    } else if (state === 'resolved' && current.state === 'firing' && value !== null) {
+      await recordRecovery(tx, current, windowEnd, value);
     }
     await tx.update(alertRules).set({ state, lastEvaluatedAt: windowEnd }).where(eq(alertRules.id, current.id));
     signal.throwIfAborted();

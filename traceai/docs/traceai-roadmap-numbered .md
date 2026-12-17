@@ -124,7 +124,7 @@
 - [x] **121.** 30-day queries under 1s
 - [x] **122.** alert_rules and alert_events tables + CRUD
 - [x] **123.** Evaluator every 60s (ok, firing, resolved)
-- [ ] **124.** Slack webhook with link, cooldown, resolved message
+- [x] **124.** Slack webhook with link, cooldown, resolved message
 - [ ] **125.** prom-client metrics (steps, queue, reconciler, ingest)
 - [ ] **126.** Basic Grafana dashboard
 - [ ] **127.** Fix performance and UI rough edges

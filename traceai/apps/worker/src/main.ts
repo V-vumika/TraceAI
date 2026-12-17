@@ -4,6 +4,8 @@ import { startTelemetry } from '@traceai/telemetry';
 import { createGraphRedis } from './graph-cache';
 import { localWorkerKeyring } from './credentials';
 import { executeClaimedStep } from './execute-step';
+import { runSlackAlerts } from './slack-alerts';
+import { createSlackSender } from './slack-webhook';
 import { createStepWorker } from './worker';
 import { defaultWorkspaceStepConcurrency } from './workspace-semaphore';
 
@@ -21,6 +23,10 @@ const connection = stepRedisConnection(process.env);
 const dispatcher = new StepDispatcher({ connection });
 const runEvents = createRunEventPublisher(process.env);
 const credentialKeyring = localWorkerKeyring(process.env.MASTER_KEY);
+const slackShutdown = new AbortController();
+const slackWork = credentialKeyring
+  ? runSlackAlerts(createSlackSender(process.env.WEB_ORIGIN || 'http://localhost:3000', credentialKeyring), slackShutdown.signal)
+  : Promise.resolve();
 const worker = createStepWorker(
   { connection: { ...connection, maxRetriesPerRequest: null } },
   graphRedis,
@@ -42,8 +48,9 @@ worker.on('error', (error) => console.error('Worker connection error', error));
 worker.on('failed', (job, error) => console.error('Step job failed', job?.id, error));
 
 async function shutdown() {
+  slackShutdown.abort();
   try {
-    await worker.close();
+    await Promise.all([worker.close(), slackWork]);
   } finally {
     graphRedis.disconnect();
     runEvents.close();

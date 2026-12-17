@@ -182,6 +182,30 @@ export const alertEvents = pgTable(
     check("alert_events_notified_check", sql`jsonb_typeof(${table.notified}) = 'array'`),
   ],
 );
+
+export type SlackAlertDetails = Pick<
+  typeof alertRules.$inferSelect,
+  "name" | "metric" | "operator" | "threshold" | "windowMinutes" | "workflowId"
+> & { value: string };
+
+export const alertSlackDeliveries = pgTable(
+  "alert_slack_deliveries",
+  {
+    eventId: uuid("event_id").notNull().references(() => alertEvents.id, { onDelete: "cascade" }),
+    credentialId: uuid("credential_id").notNull(),
+    details: jsonb("details").$type<SlackAlertDetails>().notNull(),
+    availableAt: timestamp("available_at", { withTimezone: true }),
+    leaseId: uuid("lease_id"),
+    attempts: integer("attempts").default(0).notNull(),
+    firingSentAt: timestamp("firing_sent_at", { withTimezone: true }),
+    resolvedSentAt: timestamp("resolved_sent_at", { withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.eventId, table.credentialId] }),
+    index("alert_slack_deliveries_due_idx").on(table.availableAt, table.eventId, table.credentialId)
+      .where(sql`${table.availableAt} IS NOT NULL`),
+  ],
+);
   
   export const workflowVersions = pgTable("workflow_versions", {
   id: uuid("id").defaultRandom().primaryKey(),

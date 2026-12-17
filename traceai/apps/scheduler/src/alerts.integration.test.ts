@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { alertEvents, alertRules, client, db } from '@traceai/db';
+import { alertEvents, alertRules, alertSlackDeliveries, client, db } from '@traceai/db';
 import { asc, eq, sql } from 'drizzle-orm';
 import { afterAll, expect, it, vi } from 'vitest';
 import type { ReadAlertMetric } from './alert-metrics';
@@ -12,6 +12,7 @@ const tick = (minute: number, seconds = 5) => new Date(Date.UTC(2026, 11, 17, 12
 async function alertFixture(tx: TestDatabase) {
   await tx.execute(sql`CREATE TEMP TABLE alert_rules (LIKE public.alert_rules INCLUDING ALL) ON COMMIT DROP`);
   await tx.execute(sql`CREATE TEMP TABLE alert_events (LIKE public.alert_events INCLUDING ALL) ON COMMIT DROP`);
+  await tx.execute(sql`CREATE TEMP TABLE alert_slack_deliveries (LIKE public.alert_slack_deliveries INCLUDING ALL) ON COMMIT DROP`);
 }
 
 async function insertRule(tx: TestDatabase, enabled = true) {
@@ -35,6 +36,9 @@ it('records one firing event per breach, resolves it, and returns to ok', async 
   await db.transaction(async (tx) => {
     await alertFixture(tx);
     const ruleId = await insertRule(tx);
+    const webhookCredentialId = randomUUID();
+    const slack = { type: 'slack', webhookCredentialId } as const;
+    await tx.update(alertRules).set({ channels: [slack, slack] }).where(eq(alertRules.id, ruleId));
     const signal = new AbortController().signal;
     const readState = async () => (await tx.select().from(alertRules))[0]?.state;
     const observe = (value: number | null, minute: number) =>
@@ -49,11 +53,18 @@ it('records one firing event per breach, resolves it, and returns to ok', async 
     expect(await tx.select().from(alertEvents)).toMatchObject([
       { ruleId, status: 'firing', value: '0.1', firedAt: tick(1, 0), resolvedAt: null },
     ]);
+    expect(await tx.select().from(alertSlackDeliveries)).toMatchObject([
+      { credentialId: webhookCredentialId, details: { value: '0.1' }, availableAt: tick(1, 0) },
+    ]);
+    await tx.update(alertSlackDeliveries).set({ firingSentAt: tick(3, 0), availableAt: null });
 
     await observe(0.02, 4);
     expect(await readState()).toBe('resolved');
     expect(await tx.select().from(alertEvents)).toMatchObject([
       { ruleId, status: 'resolved', value: '0.1', resolvedAt: tick(4, 0) },
+    ]);
+    expect(await tx.select().from(alertSlackDeliveries)).toMatchObject([
+      { credentialId: webhookCredentialId, details: { value: '0.02' }, availableAt: tick(4, 0) },
     ]);
     await observe(0.04, 5);
     expect(await readState()).toBe('ok');

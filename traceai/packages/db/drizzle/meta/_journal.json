@@ -141,6 +141,13 @@
       "when": 1797495988478,
       "tag": "0019_alert_evaluation_cursor",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797498948539,
+      "tag": "0020_slack_alert_deliveries",
+      "breakpoints": true
     }
   ]
 }

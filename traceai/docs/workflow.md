@@ -514,7 +514,13 @@ Scheduler reads the rule's workspace or workflow metrics over the configured win
 
 Each window ends at the latest completed UTC minute. The evaluator reads production run and LLM rollups. Error rate and p95 latency need at least one run. A window with zero failures or LLM calls reports a count or cost of zero. A window with LLM calls but no recorded prices keeps the current cost alert state. An unavailable measurement keeps the current state. On a ClickHouse error, the rule keeps its previous state and evaluation timestamp, and the scheduler continues with other rules.
 
-PostgreSQL saves each state change with its event. The scheduler checks for rule edits and newer evaluations under a row lock before saving. Task 124 adds Slack delivery, cooldown handling, and resolved messages.
+PostgreSQL saves each state change with its event. The scheduler checks for rule edits and newer evaluations under a row lock before saving.
+
+To deliver Slack alerts, save an incoming webhook URL as the value of a workspace credential with type `slack`. Add `{ "type": "slack", "webhookCredentialId": "<credential-id>" }` to the rule's `channels`. Run `pnpm db:migrate` and start the scheduler and worker. Set the worker's `MASTER_KEY` to the key used by the API and `WEB_ORIGIN` to the web app's address. [Slack incoming webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)
+
+The worker sends one firing message per breach and Slack credential. A new firing message waits until `cooldownMinutes` has passed since the last acknowledged firing for that rule and credential. If the breach clears during the wait, the worker skips it. Recovery messages for acknowledged firing alerts are eligible as soon as recovery is recorded, even during cooldown. Each message shows the observed value, threshold, and window. The link opens the Runs page for that workspace and window. Workflow rules also scope the link to that workflow. Error-rate and failed-run alerts preselect failed runs. Users who sign in from the link return to the same filtered page.
+
+Deliveries retry after network and server failures. For Slack rate limits, the worker waits at least as long as Slack's `Retry-After` header. The database prevents duplicate claims within an active lease. A crash after Slack accepts a message and before the worker records it can lead to redelivery. Delivery tracking starts with new breaches after this migration. [Slack rate limits](https://docs.slack.dev/apis/web-api/rate-limits/)
 
 ### B14. Step Replay Flow
 

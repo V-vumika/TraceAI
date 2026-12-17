@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/api';
@@ -27,6 +28,11 @@ const usdFormat = new Intl.NumberFormat(undefined, {
 });
 const durationFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 
+function loginPath() {
+  const search = window.location.search;
+  return search ? `/login?${new URLSearchParams({ runs: search.slice(1) })}` : '/login';
+}
+
 function durationLabel(ms: number | null) {
   if (ms === null) return '—';
   if (ms < 1_000) return `${durationFormat.format(ms)} ms`;
@@ -39,7 +45,31 @@ function costLabel(cost: number | null) {
   return usdFormat.format(cost);
 }
 
-function runFilters(form: HTMLFormElement) {
+function linkedRunFilters(params: Pick<URLSearchParams, 'get'>) {
+  const filters = new URLSearchParams();
+  const workflowId = z.uuid().safeParse(params.get('workflowId'));
+  const status = params.get('status');
+  const from = z.iso.datetime().safeParse(params.get('from'));
+  const to = z.iso.datetime().safeParse(params.get('to'));
+  if (workflowId.success) filters.set('workflowId', workflowId.data);
+  if (status && Object.hasOwn(statuses, status)) filters.set('status', status);
+  if (from.success && to.success && Date.parse(from.data) < Date.parse(to.data)) {
+    filters.set('from', from.data);
+    filters.set('to', to.data);
+  }
+  return filters.toString();
+}
+
+function dateField(timestamp: string | null, end: boolean) {
+  if (!timestamp) return '';
+  const local = new Date(Date.parse(timestamp) - (end ? 1 : 0));
+  const year = String(local.getFullYear()).padStart(4, '0');
+  const month = String(local.getMonth() + 1).padStart(2, '0');
+  const day = String(local.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function runFilters(form: HTMLFormElement, linked: URLSearchParams) {
   const values = new FormData(form);
   const query = new URLSearchParams();
   for (const key of ['workflowId', 'status', 'minCost', 'maxCost', 'q']) {
@@ -49,6 +79,11 @@ function runFilters(form: HTMLFormElement) {
   for (const key of ['from', 'to']) {
     const value = values.get(key);
     if (typeof value === 'string' && value) {
+      const linkedTimestamp = linked.get(key);
+      if (linkedTimestamp && value === dateField(linkedTimestamp, key === 'to')) {
+        query.set(key, linkedTimestamp);
+        continue;
+      }
       const date = new Date(`${value}T00:00:00`);
       if (key === 'to') date.setDate(date.getDate() + 1);
       query.set(key, date.toISOString());
@@ -61,10 +96,12 @@ function runFilters(form: HTMLFormElement) {
   return query.toString();
 }
 
-function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
+function WorkspaceRuns({ workspaceId, initialFilters }: { workspaceId: string; initialFilters: string }) {
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
-  const [filters, setFilters] = useState('');
+  const [filters, setFilters] = useState(initialFilters);
+  const [formDefaults, setFormDefaults] = useState(initialFilters);
+  const linked = new URLSearchParams(formDefaults);
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors.at(-1);
   const workflows = useQuery({
@@ -78,12 +115,12 @@ function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
   const nextCursor = runs.data?.nextCursor;
   const unauthorized = [workflows.error, runs.error].some((error) => error instanceof ApiError && error.status === 401);
   useEffect(() => {
-    if (unauthorized) router.replace('/login');
+    if (unauthorized) router.replace(loginPath());
   }, [unauthorized, router]);
 
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const next = runFilters(event.currentTarget);
+    const next = runFilters(event.currentTarget, linked);
     if (next === filters && !cursor) void runs.refetch();
     setFilters(next);
     setCursors([]);
@@ -93,18 +130,25 @@ function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
 
   return (
     <div className="space-y-5">
-      <form ref={form} onSubmit={apply} className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
+      <form key={formDefaults} ref={form} onSubmit={apply} className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
         <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="grid gap-1.5 text-sm font-medium">
             Workflow
-            <select name="workflowId" className={selectStyle} disabled={workflows.isPending || workflows.isError}>
+            <select name="workflowId" className={selectStyle} defaultValue={linked.get('workflowId') ?? ''}
+              disabled={workflows.isPending || workflows.isError}>
               <option value="">All workflows</option>
-              {workflows.data?.workflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
+              {linked.has('workflowId') && (
+                <option value={linked.get('workflowId') ?? ''}>
+                  {workflows.data?.workflows.find(({ id }) => id === linked.get('workflowId'))?.name ?? 'Linked workflow'}
+                </option>
+              )}
+              {workflows.data?.workflows.filter(({ id }) => id !== linked.get('workflowId'))
+                .map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
             </select>
           </label>
           <label className="grid gap-1.5 text-sm font-medium">
             Status
-            <select name="status" className={selectStyle}>
+            <select name="status" className={selectStyle} defaultValue={linked.get('status') ?? ''}>
               <option value="">All statuses</option>
               {Object.entries(statuses).map(([value, status]) => <option key={value} value={value}>{status.label}</option>)}
             </select>
@@ -119,7 +163,10 @@ function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
           ].map(({ label, name, type }) => (
             <label key={name} className="grid min-w-0 gap-1.5 text-sm font-medium">
               {label}
-              <Input name={name} type={type} {...(type === 'number' ? { min: 0, step: 'any' } : { max: '9999-12-31' })} className="h-9" />
+              <Input name={name} type={type} {...(type === 'number'
+                ? { min: 0, step: 'any' }
+                : { max: '9999-12-31', defaultValue: dateField(linked.get(name), name === 'to') })}
+              className="h-9" />
             </label>
           ))}
         </div>
@@ -132,6 +179,7 @@ function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
           <div className="ml-auto flex gap-2">
             <Button type="button" variant="outline" onClick={() => {
               form.current?.reset();
+              setFormDefaults('');
               setFilters('');
               setCursors([]);
             }}>Clear filters</Button>
@@ -219,15 +267,17 @@ function WorkspaceRuns({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-export default function RunsPage() {
+function RunsPageContent({ params }: { params: Pick<URLSearchParams, 'get'> }) {
   const router = useRouter();
+  const requestedWorkspace = params.get('workspaceId');
   const [selectedWorkspace, setSelectedWorkspace] = useState('');
   const workspaces = useQuery({ queryKey: ['run-workspaces'], queryFn: fetchWorkspaces, retry: false });
   const available = workspaces.data?.workspaces ?? [];
-  const workspace = available.find(({ id }) => id === selectedWorkspace) ?? available[0];
+  const workspace = available.find(({ id }) => id === (selectedWorkspace || requestedWorkspace)) ?? available[0];
+  const initialFilters = workspace?.id === requestedWorkspace ? linkedRunFilters(params) : '';
   const unauthorized = workspaces.error instanceof ApiError && workspaces.error.status === 401;
   useEffect(() => {
-    if (unauthorized) router.replace('/login');
+    if (unauthorized) router.replace(loginPath());
   }, [unauthorized, router]);
 
   return (
@@ -250,8 +300,21 @@ export default function RunsPage() {
       {unauthorized ? <p role="status">Redirecting to login…</p>
         : workspaces.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading workspaces…</p>
           : workspaces.isError ? <p role="alert" className="text-sm text-destructive">{workspaces.error.message}</p>
-            : workspace ? <WorkspaceRuns key={workspace.id} workspaceId={workspace.id} />
+            : workspace ? <WorkspaceRuns key={workspace.id} workspaceId={workspace.id} initialFilters={initialFilters} />
               : <p className="rounded-xl border p-6 text-sm text-muted-foreground">Create a workspace from Workflows to see its runs here.</p>}
     </main>
+  );
+}
+
+function RunsPageWithLink() {
+  const params = useSearchParams();
+  return <RunsPageContent key={params.toString()} params={params} />;
+}
+
+export default function RunsPage() {
+  return (
+    <Suspense fallback={<p role="status">Loading runs…</p>}>
+      <RunsPageWithLink />
+    </Suspense>
   );
 }

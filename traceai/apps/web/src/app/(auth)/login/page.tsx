@@ -25,7 +25,8 @@ export default function LoginPage() {
         body: JSON.stringify({ email: email.trim(), password }),
       }),
     onSuccess: () => {
-      router.push('/workflows');
+      const runs = new URLSearchParams(window.location.search).get('runs');
+      router.push(runs ? `/runs?${new URLSearchParams(runs)}` : '/workflows');
     },
   });
 
