@@ -121,7 +121,7 @@
 - [x] **118.** Canvas node <-> span links
 - [x] **119.** Runs, success rate, latency, cost, token charts (Recharts)
 - [x] **120.** Top failing, slowest and most expensive nodes
-- [ ] **121.** 30-day queries under 1s
+- [x] **121.** 30-day queries under 1s
 - [ ] **122.** alert_rules and alert_events tables + CRUD
 - [ ] **123.** Evaluator every 60s (ok, firing, resolved)
 - [ ] **124.** Slack webhook with link, cooldown, resolved message

@@ -20,7 +20,7 @@ ENGINE = AggregatingMergeTree
 PARTITION BY toYYYYMM(minute)
 ORDER BY (workspace_id, minute, workflow_id, mode, span_kind, node_id, gen_ai_system, gen_ai_model)
 TTL minute + INTERVAL 30 DAY
-SETTINGS allow_nullable_key = 1;
+SETTINGS allow_nullable_key = 1, index_granularity = 1024;
 
 CREATE TABLE IF NOT EXISTS traceai.run_metrics_1m
 (
@@ -37,7 +37,7 @@ ENGINE = AggregatingMergeTree
 PARTITION BY toYYYYMM(minute)
 ORDER BY (workspace_id, minute, workflow_id, mode)
 TTL minute + INTERVAL 30 DAY
-SETTINGS allow_nullable_key = 1;
+SETTINGS allow_nullable_key = 1, index_granularity = 1024;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS traceai.step_metrics_1m_mv TO traceai.step_metrics_1m AS
 SELECT

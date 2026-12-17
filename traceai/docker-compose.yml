@@ -23,6 +23,17 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:latest
     container_name: traceai-clickhouse
+    mem_limit: 1536m
+    command:
+      - --
+      - --max_server_memory_usage=${CLICKHOUSE_MAX_SERVER_MEMORY_USAGE:-1342177280}
+      - --memory_worker_dynamic_hard_limit=0
+      - --memory_worker_correct_memory_tracker=1
+      - --memory_worker_period_ms=100
+      - --asynchronous_metrics_update_period_s=10
+      - --metric_log.collect_interval_milliseconds=10000
+      - --metric_log.flush_interval_milliseconds=60000
+      - --asynchronous_metric_log.flush_interval_milliseconds=60000
     environment:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-traceai}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-traceai}

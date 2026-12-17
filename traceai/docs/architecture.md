@@ -380,6 +380,26 @@ Get-Content -Raw packages/clickhouse/migrations/002_minute_metrics.sql |
 
 The migration is safe to reapply. The views begin counting with new inserts. Earlier spans remain available in `traceai.spans`. Duplicate span rows from writer retries also contribute to the totals.
 
+The [node cost migration](../packages/clickhouse/migrations/003_node_cost_metrics.sql) adds a refreshable view and cost table. Each refresh processes six five-day windows and gives ClickHouse a 256 MB threshold for spilling aggregates and sorts to disk. Within each window, it deduplicates priced LLM spans and looks up parents only for traces that need attribution. Parents can be outside the window and must match the call's workspace, mode, workflow, and trace. A later refresh can attribute calls whose parent arrived late. The view atomically replaces the previous snapshot and waits five minutes before refreshing again. It stores hourly and minute totals so ranges with partial hours include the right minutes. [ClickHouse refreshable materialized views](https://clickhouse.com/docs/materialized-view/refreshable-materialized-view)
+
+Apply or reapply the node cost migration to existing volumes before starting an API version that uses the rollup. Run a refresh and wait for it to populate costs for retained spans.
+
+```powershell
+Get-Content -Raw packages/clickhouse/migrations/003_node_cost_metrics.sql |
+  docker compose exec -T clickhouse clickhouse-client --user traceai --password traceai --multiquery
+docker compose exec -T clickhouse clickhouse-client --user traceai --password traceai --query 'SYSTEM REFRESH VIEW traceai.node_cost_metrics_mv'
+docker compose exec -T clickhouse clickhouse-client --user traceai --password traceai --query 'SYSTEM WAIT VIEW traceai.node_cost_metrics_mv'
+```
+
+The [coarse metrics migration](../packages/clickhouse/migrations/004_coarse_metrics.sql) stores hourly and daily projections inside each minute table. ClickHouse builds them from retained minute rows and updates them during inserts and merges. Each rollup retains the dimensions needed for workflow, node, and model queries, along with partial counts, totals, and mergeable latency states. [ClickHouse projections](https://clickhouse.com/docs/data-modeling/projections)
+
+Compose applies this migration to fresh volumes. Apply it to existing volumes from the project directory to build projections for data already retained in ClickHouse. Fresh minute and node cost tables use a smaller primary-index granule to limit reads at the edges of a time range.
+
+```powershell
+Get-Content -Raw packages/clickhouse/migrations/004_coarse_metrics.sql |
+  docker compose exec -T clickhouse clickhouse-client --user traceai --password traceai --multiquery
+```
+
 ### 5.3 Why both PostgreSQL and ClickHouse?
 
 | Concern | PostgreSQL | ClickHouse |
@@ -680,7 +700,7 @@ Selecting a span fetches `{ span }` from the detail endpoint. It checks the same
 
 For offloaded content, the API sends a private request to ingest with `INGEST_INTERNAL_TOKEN`. Configure `INGEST_INTERNAL_URL` when ingest runs on another host. It defaults to localhost using `INGEST_PORT`. Ingest verifies the stored batch key and returns only the selected span's redacted input and output. Storage references stay server-side. If the batch cannot be read, the API returns the span metadata with `contentUnavailable: true`, and the viewer offers a retry.
 
-Workspace metrics require a signed-in workspace owner or member. The API binds the authorized workspace ID and filter values as ClickHouse query parameters. The API uses the existing `CLICKHOUSE_URL` (or host and HTTP port), user, and password settings. Its ClickHouse user needs read access to the two [minute rollup tables](#52-minute-metrics) and `spans` for node cost attribution. [ClickHouse query parameters](https://clickhouse.com/docs/reference/syntax#defining-and-using-query-parameters)
+Workspace metrics require a signed-in workspace owner or member. The API binds the authorized workspace ID and filter values as ClickHouse query parameters. The API uses the existing `CLICKHOUSE_URL` (or host and HTTP port), user, and password settings. Its ClickHouse user needs read access to the two [minute rollup tables](#52-minute-metrics) and `node_cost_metrics`. [ClickHouse query parameters](https://clickhouse.com/docs/reference/syntax#defining-and-using-query-parameters)
 
 - `from` and `to` are required ISO 8601 timestamps with a UTC offset. The range must be ordered and at most 30 days. It includes buckets that start at or after `from` and before `to`. An optional `workflowId` limits the results to one workflow.
 - `metric` defaults to `runs`. Run metrics are `runs`, `failed_runs`, and `success_rate`. Step metrics are `step_calls` and `step_errors`. LLM metrics are `llm_calls`, `input_tokens`, `output_tokens`, and `cost_usd`.
@@ -691,9 +711,9 @@ Workspace metrics require a signed-in workspace owner or member. The API binds t
 
 The web dashboard at `/dashboard` uses the existing workspace metrics API. Its shared filters select the workspace, workflow, run mode, and a rolling range of 24 hours, 7 days, or 30 days. The 24-hour view uses hourly buckets. The longer ranges use daily buckets. The estimated cost chart also supports workflow and model grouping. Recharts draws each chart, and a data table shows the values behind it. Each chart handles loading and retry separately. Gaps in success rate, latency, or estimated cost stay empty when those values are unavailable. [Recharts responsive charts](https://recharts.github.io/en-US/api/ResponsiveContainer/)
 
-The Dashboard's node rankings request `groupBy=workflow_node` with `step_errors`, `step_p95`, or `cost_usd`. The API groups by workflow and node ID, returns `workflowId` alongside the node ID in `key`, and returns up to ten points per metric in descending order. Failed steps and p95 latency use the step rollups. Cost sums recorded LLM estimates and counts a recorded zero. When an LLM span lacks a node ID, the query looks up its parent step within the same workspace, mode, workflow, and trace. Calls with missing prices or missing node IDs after that lookup are omitted. [ClickHouse JOIN documentation](https://clickhouse.com/docs/reference/statements/select/join)
+The Dashboard's node rankings request `groupBy=workflow_node` with `step_errors`, `step_p95`, or `cost_usd`. The API groups by workflow and node ID, returns `workflowId` alongside the node ID in `key`, and returns up to ten points per metric in descending order. Failed steps and p95 latency use the step rollups. Cost ranks sum the latest node cost snapshot. That snapshot includes recorded zero estimates and omits calls with missing prices or unresolved node IDs.
 
-Dashboard queries cap ClickHouse processing at two threads each because the panels request metrics in parallel. Time-series queries group by timestamps and format the UTC labels after aggregation. The node cost query rounds each requested bound up to a UTC minute and compares it directly with the call's timestamp. This preserves the selected minute buckets and allows ClickHouse to use the time component of the spans index. Only calls without a node ID need a parent match. The join uses workflow UUIDs and matches null workflow IDs for external traces. See the [30-day Dashboard benchmark](./workflow.md#30-day-dashboard-benchmark) and [ClickHouse query optimization guide](https://clickhouse.com/resources/engineering/clickhouse-query-optimisation-definitive-guide).
+Dashboard queries use one ClickHouse processing thread each because the panels request metrics in parallel. For ranges of at least seven days, matching run summaries, matching token and cost totals, and the two step rankings can each share a read. Run latency percentiles also share a read for shorter ranges. Each shared read ends when the query finishes. Long ranges use daily projections for complete days, hourly projections for the remaining complete hours, and minute rows for at most two partial hours. Requests grouped by hour skip the daily projections. Requests grouped by minute keep minute resolution. Counters are summed and latency states are merged across buckets. Node cost rankings use separate range reads for the complete hours and partial-hour totals in the cost snapshot. The API performs these reads without `FINAL`. See the [30-day Dashboard benchmark](./workflow.md#30-day-dashboard-benchmark).
 
 **Debug & improve**
 ```

@@ -142,16 +142,38 @@ describe('Workspace metrics', () => {
       ? { key: 'mock-1', provider: 'mock', value: 123.45 }
       : { key: groupBy === 'node' ? 'summarize' : from, value: 123.45 };
     const { key, ...row } = point;
-    fetchMetrics.mockResolvedValue(new Response(JSON.stringify({ group_key: key, ...row })));
+    const value = source === 'run' ? [1, 2, 3].map((position) => position === index ? row.value : 0) : row.value;
+    fetchMetrics.mockResolvedValue(new Response(JSON.stringify({ ...row, group_key: key, value })));
 
     const response = await request({ ...range, metric, groupBy, workflowId });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ metric, groupBy, points: [point] });
     const [url, init] = fetchMetrics.mock.calls[0]!;
     expect(new URL(String(url)).searchParams.get('param_workflow')).toBe(workflowId);
-    expect(init?.body).toContain(`quantilesTDigestMerge(0.5, 0.95, 0.99)(duration_quantiles)[${index}] AS value`);
+    const element = source === 'run' ? '' : `[${index}]`;
+    expect(init?.body).toContain(`quantilesTDigestMerge(0.5, 0.95, 0.99)(duration_quantiles)${element} AS value`);
     expect(init?.body).toContain(source === 'run' ? 'FROM run_metrics_1m' : 'FROM step_metrics_1m');
     if (source !== 'run') expect(init?.body).toContain(`AND span_kind = '${source}'`);
+  });
+
+  it('shares only concurrent run percentile reads with the same workspace and filters', async () => {
+    fetchMetrics.mockResolvedValueOnce(new Response(JSON.stringify({ group_key: from, value: [1, 2, 3] })));
+    fetchMetrics.mockResolvedValueOnce(new Response(JSON.stringify({ group_key: from, value: [4, 5, 6] })));
+    const read = createClickHouseMetricsReader({ endpoint, user: 'reader', password: 'fixture' });
+    const filters = { ...range, groupBy: 'day', mode: 'production' } as const;
+
+    const results = await Promise.all([
+      read(workspaceId, { ...filters, metric: 'p50' }),
+      read(workspaceId, { ...filters, metric: 'p95' }),
+      read(workspaceId, { ...filters, metric: 'p99' }),
+      read(otherWorkspaceId, { ...filters, metric: 'p95' }),
+    ]);
+
+    expect(results.map(([point]) => point?.value)).toEqual([1, 2, 3, 5]);
+    expect(fetchMetrics).toHaveBeenCalledTimes(2);
+    fetchMetrics.mockResolvedValueOnce(new Response(JSON.stringify({ group_key: from, value: [7, 8, 9] })));
+    await expect(read(workspaceId, { ...filters, metric: 'p95' })).resolves.toEqual([{ key: from, value: 8 }]);
+    expect(fetchMetrics).toHaveBeenCalledTimes(3);
   });
 
   it('preserves large integers and returns an empty list when no rows match', async () => {
@@ -183,17 +205,97 @@ describe('Workspace metrics', () => {
     expect(sql).toContain('ORDER BY value DESC, group_key ASC, workflow_id ASC LIMIT 10');
   });
 
-  it('scopes both sides of node cost attribution and preserves a recorded zero', async () => {
+  it('reads scoped hourly and partial-hour node cost totals and preserves a recorded zero', async () => {
     fetchMetrics.mockResolvedValue(new Response('{"group_key":"classify","workflow_id":null,"value":0}\n'));
-    const response = await request({ ...range, metric: 'cost_usd', groupBy: 'workflow_node', mode: 'external' });
+    const response = await request({
+      from: '2026-12-11T01:30:00Z', to: '2026-12-12T01:30:00Z',
+      metric: 'cost_usd', groupBy: 'workflow_node', mode: 'external',
+    });
     expect(response.statusCode).toBe(200);
     expect(response.json().points).toEqual([{ key: 'classify', workflowId: null, value: 0 }]);
     const [url, init] = fetchMetrics.mock.calls[0]!;
     expect(new URL(String(url)).searchParams.get('param_mode')).toBe('');
     const sql = String(init?.body);
-    expect(sql.match(/workspace_id = \{workspace:UUID\} AND mode = \{mode:String\}/g)).toHaveLength(2);
-    expect(sql).toContain('LEFT ANY JOIN parent_steps');
-    expect(sql).toContain('isNotNull(cost_usd)');
+    expect(sql).toContain('FROM node_cost_metrics');
+    expect(sql).toContain('workspace_id = {workspace:UUID} AND mode = {mode:String}');
+    expect(sql).toContain('bucket_minutes = 60 AND bucket >= fromUnixTimestamp64Milli({hour_from:Int64}');
+    expect(sql.match(/bucket_minutes = 1/g)).toHaveLength(1);
+    expect(sql).toContain('AND bucket < fromUnixTimestamp64Milli({hour_from:Int64}');
+    expect(sql).toContain('bucket >= fromUnixTimestamp64Milli({hour_to:Int64}');
+    expect(sql).not.toContain('FROM spans');
+  });
+
+  it.each([
+    ['runs', 'day', 'run_metrics_1m', 'sum(runs)', [5, 0.8, 1, 2, 3]],
+    ['success_rate', 'day', 'run_metrics_1m', 'sum(successes)', [5, 0.8, 1, 2, 3]],
+    ['p95', 'day', 'run_metrics_1m', 'quantilesTDigestMergeState(0.5, 0.95, 0.99)(duration_quantiles)', [5, 0.8, 1, 2, 3]],
+    ['step_errors', 'workflow_node', 'step_metrics_1m', 'sum(errors)', 4],
+    ['step_p95', 'workflow_node', 'step_metrics_1m', 'quantilesTDigestMergeState(0.5, 0.95, 0.99)(duration_quantiles)', 3],
+    ['cost_usd', 'model', 'step_metrics_1m', 'sum(priced_calls)', [5, 4, 0]],
+  ] as const)('reads coarse buckets and just the two minute edge windows for %s', async (metric, groupBy, table, expression, value) => {
+    const result = groupBy === 'workflow_node'
+      ? { group_key: 'test', errors: 4, latency: 3, error_rank: '1', latency_rank: '1' }
+      : { group_key: 'test', value };
+    fetchMetrics.mockResolvedValue(new Response(JSON.stringify(result)));
+    const response = await request({ from: '2026-11-12T01:20:00Z', to: '2026-12-12T01:20:00Z', metric, groupBy });
+    expect(response.statusCode).toBe(200);
+    const [url, init] = fetchMetrics.mock.calls[0]!;
+    const parameters = new URL(String(url)).searchParams;
+    expect(parameters.get('param_hour_from')).toBe(String(Date.parse('2026-11-12T02:00:00Z')));
+    expect(parameters.get('param_hour_to')).toBe(String(Date.parse('2026-12-12T01:00:00Z')));
+    expect(parameters.get('param_day_from')).toBe(String(Date.parse('2026-11-13T00:00:00Z')));
+    expect(parameters.get('param_day_to')).toBe(String(Date.parse('2026-12-12T00:00:00Z')));
+    const sql = String(init?.body);
+    expect(sql).toContain(`FROM ${table} WHERE workspace_id = {workspace:UUID}`);
+    expect(sql).toContain('toStartOfHour(minute) >= fromUnixTimestamp64Milli({hour_from:Int64}');
+    expect(sql).toContain('toStartOfDay(minute) >= fromUnixTimestamp64Milli({day_from:Int64}');
+    expect(sql).toContain('AND minute < fromUnixTimestamp64Milli({hour_from:Int64}');
+    expect(sql).toContain('minute >= fromUnixTimestamp64Milli({hour_to:Int64}');
+    expect(sql).toContain(expression);
+    expect(sql).not.toMatch(/\bFINAL\b/);
+  });
+
+  it('honors the requested resolution for midnight-aligned long windows', async () => {
+    const aligned = { from: '2026-11-12T00:00:00Z', to: '2026-12-12T00:00:00Z' };
+    fetchMetrics.mockImplementation(async () => new Response(''));
+    expect((await request({ ...aligned, groupBy: 'day' })).statusCode).toBe(200);
+    expect((await request({ ...aligned, groupBy: 'hour' })).statusCode).toBe(200);
+    expect((await request({ ...aligned, groupBy: 'minute' })).statusCode).toBe(200);
+    const [daily, hourly, minute] = fetchMetrics.mock.calls.map(([, init]) => String(init?.body));
+    expect(daily).toContain('toStartOfDay(minute) >= fromUnixTimestamp64Milli({day_from:Int64}');
+    expect(daily).not.toContain('UNION ALL');
+    expect(hourly).toContain('toStartOfHour(minute) >= fromUnixTimestamp64Milli({hour_from:Int64}');
+    expect(hourly).not.toContain('UNION ALL');
+    expect(minute).toContain('minute >= fromUnixTimestamp64Milli({from:Int64}');
+    expect(minute).not.toContain('toStartOfHour');
+  });
+
+  it('shares concurrent long-window token and cost reads and preserves each value', async () => {
+    fetchMetrics.mockResolvedValueOnce(new Response(JSON.stringify({
+      group_key: from, value: ['9223372036854775807', '4', null],
+    })));
+    const read = createClickHouseMetricsReader({ endpoint, user: 'reader', password: 'fixture' });
+    const filters = { from: '2026-11-12T01:20:00Z', to: '2026-12-12T01:20:00Z', groupBy: 'day', mode: 'production' } as const;
+    const results = await Promise.all((['input_tokens', 'output_tokens', 'cost_usd'] as const)
+      .map((metric) => read(workspaceId, { ...filters, metric })));
+    expect(results.map(([point]) => point?.value)).toEqual(['9223372036854775807', 4, null]);
+    expect(fetchMetrics).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares the long-window step ranking read and orders each ranking independently', async () => {
+    fetchMetrics.mockResolvedValueOnce(new Response([
+      { group_key: 'slow', workflow_id: workflowId, errors: '0', latency: 400, error_rank: '2', latency_rank: '1' },
+      { group_key: 'fails', workflow_id: workflowId, errors: '12', latency: 300, error_rank: '1', latency_rank: '2' },
+    ].map((row) => JSON.stringify(row)).join('\n')));
+    const read = createClickHouseMetricsReader({ endpoint, user: 'reader', password: 'fixture' });
+    const filters = {
+      from: '2026-11-12T01:20:00Z', to: '2026-12-12T01:20:00Z', groupBy: 'workflow_node', mode: 'production',
+    } as const;
+    const [failures, latencies] = await Promise.all((['step_errors', 'step_p95'] as const)
+      .map((metric) => read(workspaceId, { ...filters, metric })));
+    expect(failures).toEqual([{ key: 'fails', workflowId, value: 12 }]);
+    expect(latencies).toEqual([{ key: 'slow', workflowId, value: 400 }, { key: 'fails', workflowId, value: 300 }]);
+    expect(fetchMetrics).toHaveBeenCalledTimes(1);
   });
 
   it('returns a generic service problem if ClickHouse fails', async () => {

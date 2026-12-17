@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { readFileSync, readdirSync } = require('node:fs');
 const { createRequire } = require('node:module');
+const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
@@ -18,27 +19,48 @@ const origin = new URL(endpoint);
 origin.searchParams.set('wait_end_of_query', '1');
 const workspace = '10000000-0000-4000-8000-000000000001';
 const workflow = '20000000-0000-4000-8000-000000000001';
-const minutes = 30 * 24 * 60;
+const minutesPerDay = 24 * 60;
+const minutes = 30 * minutesPerDay;
 const runsPerMinute = Number(process.env.TRACEAI_BENCH_RUNS_PER_MINUTE ?? 4);
 const spanCount = minutes * runsPerMinute * 9;
 const samples = 20;
+const spansPerInsert = 10_000;
+const seedPauseMs = 250;
+const readinessTimeoutMs = 240_000;
+const readinessIntervalMs = 1_000;
+const rollupTables = ['run_metrics_1m', 'step_metrics_1m', 'node_cost_metrics'];
 const cases = [
   ['runs', 'day'], ['success_rate', 'day'], ['p50', 'day'], ['p95', 'day'], ['p99', 'day'],
   ['input_tokens', 'day'], ['output_tokens', 'day'],
   ['step_errors', 'workflow_node'], ['step_p95', 'workflow_node'], ['cost_usd', 'workflow_node'],
 ].map(([metric, groupBy]) => ({ metric, groupBy }));
 
-async function execute(sql) {
+async function execute(sql, timeoutMs = 120_000) {
   const response = await fetch(origin, {
     method: 'POST',
     headers: { 'X-ClickHouse-User': user, 'X-ClickHouse-Key': password },
     body: sql,
     redirect: 'error',
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const result = await response.text();
   if (!response.ok) throw new Error(result.trim());
   return result.trim();
+}
+
+async function waitForReady(label, check) {
+  const deadline = performance.now() + readinessTimeoutMs;
+  let lastError;
+  do {
+    try {
+      return await check();
+    } catch (error) {
+      lastError = error;
+      await delay(readinessIntervalMs);
+    }
+  } while (performance.now() < deadline);
+  throw new Error(`${label} was not ready within ${readinessTimeoutMs / 1_000} seconds: ${lastError.message}`,
+    { cause: lastError });
 }
 
 async function seed(from) {
@@ -49,12 +71,15 @@ async function seed(from) {
       await execute(statement);
     }
   }
-  // Small insert blocks keep the materialized views within local Docker memory.
-  for (let day = 0; day < 30; day += 5) {
+  await execute(`SYSTEM STOP VIEW ${database}.node_cost_metrics_mv`);
+  // Keep background merges out of the burst of synthetic inserts.
+  for (const table of ['spans', ...rollupTables]) await execute(`SYSTEM STOP MERGES ${database}.${table}`);
+  for (let start = 0; start < spanCount; start += spansPerInsert) {
+    const rows = Math.min(spansPerInsert, spanCount - start);
     await execute(`INSERT INTO ${database}.spans
       (workspace_id, workflow_id, trace_id, span_id, parent_span_id, node_id, span_kind, status,
        start_time, duration_ms, gen_ai_system, gen_ai_model, input_tokens, output_tokens, cost_usd, mode)
-      WITH number + ${day * 1440 * runsPerMinute * 9} AS row_id,
+      WITH number + ${start} AS row_id,
            intDiv(row_id, 9) AS run_id, row_id % 9 AS position,
            intDiv(greatest(toInt64(position) - 1, 0), 2) AS node_number,
            position > 0 AND position % 2 = 0 AS is_llm
@@ -71,12 +96,16 @@ async function seed(from) {
         if(is_llm, 120 + (row_id % 100), NULL), if(is_llm, 45 + (row_id % 200), NULL),
         if(is_llm AND run_id % 19 != 0, toFloat64(row_id % 100) / 10000, NULL),
         if(run_id % 7 = 0, 'test', 'production')
-      FROM numbers(${5 * 1440 * runsPerMinute * 9})
-      SETTINGS max_threads = 1, max_insert_threads = 1, max_block_size = 4096,
-        min_insert_block_size_rows = 4096, min_insert_block_size_bytes = 0,
-        min_insert_block_size_rows_for_materialized_views = 4096,
-        min_insert_block_size_bytes_for_materialized_views = 0`);
-    console.log(`Loaded days ${day + 1}–${day + 5}`);
+      FROM numbers(${rows})
+      SETTINGS max_threads = 1, max_insert_threads = 1, max_block_size = 10000,
+        max_insert_block_size = 10000, max_bytes_before_external_group_by = 256000000,
+        max_bytes_before_external_sort = 256000000,
+        min_insert_block_size_rows = 10000, min_insert_block_size_bytes = 16777216,
+        min_insert_block_size_rows_for_materialized_views = 10000,
+        min_insert_block_size_bytes_for_materialized_views = 16777216`);
+    const loaded = start + rows;
+    if (loaded % 250_000 === 0 || loaded === spanCount) console.log(`Loaded ${loaded} of ${spanCount} spans`);
+    if (loaded < spanCount) await delay(seedPauseMs);
   }
 }
 
@@ -93,16 +122,31 @@ async function main() {
   // A private database keeps all fixture writes and cleanup away from app data.
   assert.match(database, /^traceai_dashboard_bench_[a-f0-9]{32}$/);
   assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname), 'Use a local ClickHouse instance.');
-  const version = await execute('SELECT version()');
+  const [version, memoryLimit] = (await waitForReady('ClickHouse', () => execute(
+    "SELECT version(), formatReadableSize(getServerSetting('max_server_memory_usage'))", 5_000,
+  ))).split('\t');
   // Leave time to seed the fixture before the 30-day TTL can expire its oldest rows.
   const to = (Math.floor(Date.now() / 60_000) + 60) * 60_000;
   const from = to - minutes * 60_000;
   const app = Fastify();
   await execute(`CREATE DATABASE ${database}`);
   try {
-    console.log(`Loading the 30-day fixture into ClickHouse ${version}`);
+    console.log(`Loading the 30-day fixture into ClickHouse ${version} with a ${memoryLimit} server budget`);
     await seed(from);
     assert.equal(Number(await execute(`SELECT count() FROM ${database}.spans`)), spanCount);
+    // Let the historical fixture behave like data that has had time to merge.
+    console.log('Compacting benchmark spans');
+    await execute(`SYSTEM START MERGES ${database}.spans`);
+    await execute(`OPTIMIZE TABLE ${database}.spans FINAL`, 600_000);
+    console.log('Refreshing pre-aggregated node costs');
+    await execute(`SYSTEM START VIEW ${database}.node_cost_metrics_mv`);
+    await execute(`SYSTEM REFRESH VIEW ${database}.node_cost_metrics_mv`);
+    await execute(`SYSTEM WAIT VIEW ${database}.node_cost_metrics_mv`, 600_000);
+    console.log('Compacting benchmark rollups');
+    for (const table of rollupTables) {
+      await execute(`SYSTEM START MERGES ${database}.${table}`);
+      await execute(`OPTIMIZE TABLE ${database}.${table} FINAL`, 600_000);
+    }
     console.log(`ClickHouse ${version}, ${spanCount} spans across 30 days, ${samples} Dashboard loads per view`);
     app.register(fastifyJwt, { secret: randomUUID() });
     app.register(workspaceMetricsRoutes, {
@@ -112,6 +156,13 @@ async function main() {
     });
     await app.ready();
     const headers = { authorization: 'Bearer ' + app.jwt.sign({ sub: 'benchmark' }) };
+    const readinessUrl = requestPath({ metric: 'p95', groupBy: 'day' }, from, to);
+    console.log('Waiting for the workspace metrics API');
+    await waitForReady('Workspace metrics API', async () => {
+      const response = await app.inject({ url: readinessUrl, headers });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.ok(response.json().points.length > 0, 'Readiness query returned no metrics.');
+    });
     const views = [
       { scope: 'All workflows', costGroup: 'day' },
       { scope: 'One workflow', costGroup: 'day', workflowId: workflow },
@@ -139,7 +190,7 @@ async function main() {
         });
       }
       // Each load requests the same eleven queries as the Dashboard in parallel.
-      await load();
+      await waitForReady(`${scope} Dashboard warm-up (cost by ${costGroup})`, load);
       const timings = [];
       for (let sample = 0; sample < samples; sample++) timings.push(await load());
       const viewResults = items.map(({ metric, groupBy }, index) => {
