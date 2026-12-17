@@ -127,6 +127,13 @@
       "when": 1796971574565,
       "tag": "0017_model_pricing",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797493525366,
+      "tag": "0018_alert_rules",
+      "breakpoints": true
     }
   ]
 }

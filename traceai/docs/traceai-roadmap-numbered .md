@@ -122,7 +122,7 @@
 - [x] **119.** Runs, success rate, latency, cost, token charts (Recharts)
 - [x] **120.** Top failing, slowest and most expensive nodes
 - [x] **121.** 30-day queries under 1s
-- [ ] **122.** alert_rules and alert_events tables + CRUD
+- [x] **122.** alert_rules and alert_events tables + CRUD
 - [ ] **123.** Evaluator every 60s (ok, firing, resolved)
 - [ ] **124.** Slack webhook with link, cooldown, resolved message
 - [ ] **125.** prom-client metrics (steps, queue, reconciler, ingest)

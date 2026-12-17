@@ -300,8 +300,8 @@ kb_chunks(id uuid pk, document_id fk, kb_id fk, content text, metadata jsonb,
 alert_rules(id uuid pk, workspace_id fk, name, workflow_id fk null,
             metric text,           -- error_rate|p95_latency_ms|cost_usd|failed_runs
             operator text, threshold numeric, window_minutes int, cooldown_minutes int,
-            channels jsonb,        -- [{type:'slack', webhook_credential_id}, {type:'email', to:[...]}]
-            state text default 'ok', enabled bool, created_at)
+            channels jsonb,        -- [{type:'slack', webhookCredentialId}, {type:'email', to:[...]}]
+            state text default 'ok', enabled bool, created_at, updated_at)
 
 alert_events(id uuid pk, rule_id fk, status text check (status in ('firing','resolved')),
              value numeric, fired_at, resolved_at, notified jsonb)
@@ -675,10 +675,18 @@ The test-run endpoint requires a signed-in owner or member. The API validates th
 GET    /api/v1/runs/:runId/trace                   (run trace and span summaries)
 GET    /api/v1/runs/:runId/trace/spans/:spanId      (one span's metadata and stored content)
 GET    /api/v1/workspaces/:ws/metrics              ?from&to&metric&groupBy&workflowId&mode
-GET    /api/v1/workspaces/:ws/alert-rules  |  POST  |  PATCH /alert-rules/:id  |  DELETE
-GET    /api/v1/workspaces/:ws/alert-events
+GET    /api/v1/workspaces/:workspaceId/alert-rules
+POST   /api/v1/workspaces/:workspaceId/alert-rules
+GET    /api/v1/alert-rules/:ruleId
+PATCH  /api/v1/alert-rules/:ruleId
+DELETE /api/v1/alert-rules/:ruleId
+GET    /api/v1/workspaces/:workspaceId/alert-events  ?ruleId&limit&offset
 POST   /v1/traces                                   (ingest service — OTLP)
 ```
+
+Workspace owners can create, edit, and delete alert rules. Owners and members can read rules and event history. A rule applies to the whole workspace with a null `workflowId`, or to one workflow in the same workspace. The API accepts the operators `>`, `>=`, `<`, `<=`, and `=`, and windows from 1 to 43,200 minutes. Use a fraction for an error rate threshold, for example `0.10` for 10%. Responses return `threshold` and event `value` as decimal strings.
+
+New rules default to enabled with state `ok`, zero cooldown, and an empty channel list. A channel can specify email recipients or a Slack or webhook credential ID of the matching type in the workspace. Rules store credential IDs. The credential store holds the encrypted secret. The scheduler owns rule state and event writes. Deleting a rule also deletes its events. The event list returns newest first with up to 50 events by default. Use `ruleId` to filter by rule and `limit` and `offset` to page through the history.
 
 The runs list requires a signed-in workspace owner or member. It returns up to 50 matching runs newest first, plus `nextCursor`, `hasMore`, and `costsAvailable`. Start without a cursor. Pass the returned `nextCursor` as `cursor` with the same workspace and filters to load the next page. A null cursor marks the end. Invalid cursors and cursors from other filters or workspaces return `400` to authorized callers.
 

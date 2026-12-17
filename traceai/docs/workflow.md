@@ -488,6 +488,22 @@ Select `gen_ai.chat` to check that the mock call shows input and output token co
 
 ### B13. Alert Evaluation Flow
 
+In Task 122, workspace owners can save rules through the alert rules API. Members can read the saved rules and event history. A saved rule starts in the `ok` state and can be disabled without deleting it. See the [alert routes and settings](./architecture.md#9-api-design).
+
+For example, send this JSON to `POST /api/v1/workspaces/:workspaceId/alert-rules` to save a workspace-wide rule for an error rate above 10% over 15 minutes.
+
+```json
+{
+  "name": "High error rate",
+  "metric": "error_rate",
+  "operator": ">",
+  "threshold": 0.1,
+  "windowMinutes": 15
+}
+```
+
+Task 123 adds the scheduled evaluation below. Task 124 adds Slack delivery.
+
 ```
 Scheduler runs the alert evaluator every 60 s
   for each enabled alert_rule:

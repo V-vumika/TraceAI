@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   char,
   pgTable,
   text,
@@ -8,6 +9,7 @@ import {
   jsonb,
   integer,
   check,
+  foreignKey,
   date,
   numeric,
   primaryKey,
@@ -109,7 +111,76 @@ export const credentials = pgTable("credentials", {
   draftGraph: jsonb("draft_graph"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  });
+  }, (table) => [
+    uniqueIndex("workflows_workspace_id_id_uidx").on(table.workspaceId, table.id),
+  ]);
+
+export const alertMetrics = ["error_rate", "p95_latency_ms", "cost_usd", "failed_runs"] as const;
+export const alertOperators = [">", ">=", "<", "<=", "="] as const;
+
+type AlertChannel =
+  | { type: "slack"; webhookCredentialId: string }
+  | { type: "email"; to: string[] }
+  | { type: "webhook"; webhookCredentialId: string };
+
+export const alertRules = pgTable(
+  "alert_rules",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    workflowId: uuid("workflow_id"),
+    metric: text("metric", { enum: alertMetrics }).notNull(),
+    operator: text("operator", { enum: alertOperators }).notNull(),
+    threshold: numeric("threshold").notNull(),
+    windowMinutes: integer("window_minutes").notNull(),
+    cooldownMinutes: integer("cooldown_minutes").default(0).notNull(),
+    channels: jsonb("channels").$type<AlertChannel[]>().default([]).notNull(),
+    state: text("state", { enum: ["ok", "firing", "resolved"] }).default("ok").notNull(),
+    enabled: boolean("enabled").default(true).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.workflowId],
+      foreignColumns: [workflows.workspaceId, workflows.id],
+      name: "alert_rules_workspace_workflow_fk",
+    }),
+    index("alert_rules_workspace_created_idx").on(table.workspaceId, table.createdAt, table.id),
+    check("alert_rules_metric_check", sql`${table.metric} IN ('error_rate', 'p95_latency_ms', 'cost_usd', 'failed_runs')`),
+    check("alert_rules_operator_check", sql`${table.operator} IN ('>', '>=', '<', '<=', '=')`),
+    check("alert_rules_threshold_check", sql`
+      ${table.threshold} >= 0 AND ${table.threshold} < 'Infinity'::numeric
+      AND (${table.metric} <> 'error_rate' OR ${table.threshold} <= 1)
+    `),
+    check("alert_rules_window_check", sql`${table.windowMinutes} BETWEEN 1 AND 43200 AND ${table.cooldownMinutes} >= 0`),
+    check("alert_rules_channels_check", sql`jsonb_typeof(${table.channels}) = 'array'`),
+    check("alert_rules_state_check", sql`${table.state} IN ('ok', 'firing', 'resolved')`),
+  ],
+);
+
+export const alertEvents = pgTable(
+  "alert_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ruleId: uuid("rule_id").notNull().references(() => alertRules.id, { onDelete: "cascade" }),
+    status: text("status", { enum: ["firing", "resolved"] }).notNull(),
+    value: numeric("value").notNull(),
+    firedAt: timestamp("fired_at", { withTimezone: true }).defaultNow().notNull(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    notified: jsonb("notified").$type<unknown[]>().default([]).notNull(),
+  },
+  (table) => [
+    index("alert_events_rule_fired_idx").on(table.ruleId, table.firedAt, table.id),
+    check("alert_events_status_check", sql`
+      (${table.status} = 'firing' AND ${table.resolvedAt} IS NULL)
+      OR (${table.status} = 'resolved' AND ${table.resolvedAt} IS NOT NULL AND ${table.resolvedAt} >= ${table.firedAt})
+    `),
+    check("alert_events_value_check", sql`${table.value} >= 0 AND ${table.value} < 'Infinity'::numeric`),
+    check("alert_events_notified_check", sql`jsonb_typeof(${table.notified}) = 'array'`),
+  ],
+);
   
   export const workflowVersions = pgTable("workflow_versions", {
   id: uuid("id").defaultRandom().primaryKey(),
