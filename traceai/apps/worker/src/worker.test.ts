@@ -77,7 +77,7 @@ describe('step job processor', () => {
     vi.mocked(tryAcquireWorkspaceSlot).mockResolvedValue(permit);
     vi.mocked(renewWorkspaceSlot).mockResolvedValue(true);
     vi.mocked(releaseWorkspaceSlot).mockResolvedValue(undefined);
-    vi.mocked(lockRun).mockResolvedValue({ status: 'queued', maxDurationMs: null });
+    vi.mocked(lockRun).mockResolvedValue({ status: 'queued', maxDurationMs: null, isReplay: false });
   });
 
   afterEach(() => {
@@ -256,7 +256,7 @@ describe('step job processor', () => {
   it.each(['succeeded', 'failed', 'cancelled', 'timed_out'])(
     'does not claim jobs from a %s run',
     async (status) => {
-      vi.mocked(lockRun).mockResolvedValue({ status, maxDurationMs: null });
+      vi.mocked(lockRun).mockResolvedValue({ status, maxDurationMs: null, isReplay: false });
       const handler = vi.fn();
       await processStepJob(job, redis, handler, dispatcher);
       expect(claimStep).not.toHaveBeenCalled();
@@ -266,7 +266,7 @@ describe('step job processor', () => {
 
   it('persists a run timeout when the executor returns without a result after abort', async () => {
     vi.useFakeTimers();
-    vi.mocked(lockRun).mockResolvedValue({ status: 'running', maxDurationMs: 100 });
+    vi.mocked(lockRun).mockResolvedValue({ status: 'running', maxDurationMs: 100, isReplay: false });
     vi.mocked(claimStep).mockResolvedValue(claimed);
     vi.mocked(remainingRunDurationMs).mockResolvedValue(50);
     vi.mocked(timeOutRun).mockResolvedValueOnce(false).mockResolvedValueOnce(true);

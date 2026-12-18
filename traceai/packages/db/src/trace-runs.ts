@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, isNotNull } from 'drizzle-orm';
 import { db } from './client';
 import { workflowRuns, workflows, workflowVersions } from './schema';
 
@@ -9,6 +9,7 @@ export function readTraceRuns(runIds: string[]) {
     workflowId: workflowRuns.workflowId,
     versionId: workflowRuns.workflowVersionId,
     version: workflowVersions.version,
+    isReplay: isNotNull(workflowRuns.replay),
   }).from(workflowRuns)
     .innerJoin(workflows, eq(workflowRuns.workflowId, workflows.id))
     .leftJoin(workflowVersions, eq(workflowRuns.workflowVersionId, workflowVersions.id))

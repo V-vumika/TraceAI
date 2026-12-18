@@ -751,6 +751,10 @@ GET    /api/v1/evals/compare?a=&b=
 PUT    /api/v1/workflows/:id/publish-gate
 ```
 
+Step replay requires a signed-in workspace owner or member. The request body and both fields are optional. `configOverrides` replaces top-level fields of the saved node config. `safeMode` defaults to `true` and requires an explicit `false` to enable the real executor. A succeeded or failed step must belong to a run with a saved workflow version. The endpoint returns `202 { runId }` after saving a new run and one queued step. Use `GET /api/v1/runs/:runId` to read its status and step output. It reports `mode: "replay"`.
+
+PostgreSQL stores the replay options and the source step ID in `workflow_runs.replay`. The new step row stores the original step input, and the run stays pinned to the original workflow version. Queue recovery uses the usual step job fields because the worker reads the replay options from PostgreSQL. Replays have their own trace and metrics mode.
+
 **Knowledge bases**
 ```
 POST   /api/v1/workspaces/:ws/knowledge-bases

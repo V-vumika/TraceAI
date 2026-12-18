@@ -131,7 +131,7 @@
 - [x] **128.** Auto-focus failed step with error, input, config, prompt
 - [x] **129.** Plain-language error hints (invalid JSON, 401, 429, timeout)
 - [x] **130.** POST /runs/:id/rerun
-- [ ] **131.** POST /steps/:id/replay with configOverrides + safeMode
+- [x] **131.** POST /steps/:id/replay with configOverrides + safeMode
 - [ ] **132.** Replay run with original input snapshot
 - [ ] **133.** Safe mode uses mock() for side-effect nodes
 - [ ] **134.** Test: no real email/POST in safe mode

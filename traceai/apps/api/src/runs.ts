@@ -199,6 +199,7 @@ export async function readRun(runId: string, access: RunAccess) {
           finishedAt: workflowRuns.finishedAt,
           definition: workflowVersions.definition,
           versionNumber: workflowVersions.version,
+          isReplay: isNotNull(workflowRuns.replay),
         })
         .from(workflowRuns)
         .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
@@ -211,8 +212,8 @@ export async function readRun(runId: string, access: RunAccess) {
         )
         .where(and(eq(workflowRuns.id, runId), runWorkspaceScope(access)));
       if (!row) return;
-      const { definition, versionNumber, ...run } = row;
-      const mode = definition !== null && versionNumber === null ? "test" : "production";
+      const { definition, versionNumber, isReplay, ...run } = row;
+      const mode = isReplay ? "replay" : definition !== null && versionNumber === null ? "test" : "production";
       const graph = runGraphSchema.safeParse(definition);
 
       const steps = await tx
@@ -264,6 +265,65 @@ export async function readRerunSource(runId: string, userId: string, versionId?:
     )
     .where(and(eq(workflowRuns.id, runId), runWorkspaceScope({ userId })));
   return source;
+}
+
+export async function persistStepReplay(
+  stepId: string,
+  userId: string,
+  { configOverrides, safeMode }: { configOverrides: Record<string, unknown>; safeMode: boolean },
+  publish: PublishRunEvents,
+) {
+  return withRunEvents(db, publish, async (tx) => {
+    const [source] = await tx
+      .select({
+        runId: stepRuns.runId,
+        nodeId: stepRuns.nodeId,
+        status: stepRuns.status,
+        iteration: stepRuns.iteration,
+        input: stepRuns.input,
+        trigger: workflowRuns.input,
+        workflowId: workflowRuns.workflowId,
+        versionId: workflowVersions.id,
+        definition: workflowVersions.definition,
+        maxDurationMs: workflowRuns.maxDurationMs,
+        replay: workflowRuns.replay,
+      })
+      .from(stepRuns)
+      .innerJoin(workflowRuns, eq(workflowRuns.id, stepRuns.runId))
+      .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+      .leftJoin(
+        workflowVersions,
+        and(
+          eq(workflowVersions.id, workflowRuns.workflowVersionId),
+          eq(workflowVersions.workflowId, workflowRuns.workflowId),
+        ),
+      )
+      .where(and(eq(stepRuns.id, stepId), runWorkspaceScope({ userId })));
+    if (!source) return { status: "missing" } as const;
+    if (
+      !source.versionId ||
+      (source.status !== "succeeded" && source.status !== "failed") ||
+      !savedRunNodes(source.definition).some(({ id }) => id === source.nodeId)
+    ) {
+      return { status: "unavailable" } as const;
+    }
+
+    const run = await insertRun(tx, {
+      workflowId: source.workflowId,
+      versionId: source.versionId,
+      input: source.trigger,
+      maxDurationMs: source.maxDurationMs ?? undefined,
+      replay: {
+        sourceStepId: stepId,
+        contextRunId: source.replay?.contextRunId ?? source.runId,
+        contextIteration: source.replay?.contextIteration ?? source.iteration,
+        configOverrides: { ...source.replay?.configOverrides, ...configOverrides },
+        safeMode,
+      },
+      steps: [{ nodeId: source.nodeId, status: "queued", input: source.input }],
+    });
+    return { status: "queued", run } as const;
+  });
 }
 
 export async function persistRun(

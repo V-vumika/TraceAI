@@ -540,17 +540,19 @@ sequenceDiagram
     participant Q as BullMQ
     participant W as Worker
 
-    U->>API: POST /steps/:stepId/replay {configOverrides, safeMode=true}
-    API->>PG: Load original step input snapshot + node config
-    API->>PG: INSERT run (mode=replay, parent_run_id, replay_of_step_id)
-    API->>PG: INSERT single step_run (input = original snapshot, config = merged overrides)
-    API->>Q: Enqueue step
-    Q->>W: Execute (safeMode: side-effect nodes return mocked outputs)
-    W->>PG: Save output
-    W-->>U: Live event → side-by-side diff (original vs replay)
+    U->>API: POST /api/v1/steps/:stepId/replay with optional configOverrides and safeMode
+    API->>PG: Check workspace access and load the saved step and version
+    API->>PG: Save the replay run and one queued step with the original input
+    API->>Q: Enqueue the step after the commit
+    API-->>U: 202 with the new run ID
+    Q->>W: Execute the saved node with the stored overrides and safety setting
+    W->>PG: Save step output and finish the replay run
+    U->>API: GET /api/v1/runs/:runId for status and output
 ```
 
-**Replay from here:** creates a `mode = replay` run in which all steps upstream of the chosen node are copied as `succeeded` with their original outputs, and the chosen node plus everything downstream starts as `pending`. Execution then proceeds normally (side effects mocked when safe mode is on).
+Safe mode defaults to on. HTTP returns a local response and LLM uses the mock provider. The worker reads the saved options on every attempt. If queue dispatch fails, the scheduler can recover the queued step.
+
+The replay panel and side-by-side comparison are planned. The planned **Replay from here** flow copies upstream steps as `succeeded` with their original outputs, then runs the chosen node and its downstream steps.
 
 ### B15. Eval Run Flow
 

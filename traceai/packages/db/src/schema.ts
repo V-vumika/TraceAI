@@ -248,6 +248,14 @@ export const scheduleTriggers = pgTable(
   (table) => [index("schedule_triggers_next_fire_at_idx").on(table.nextFireAt)],
 );
 
+export type StepReplay = {
+  sourceStepId: string;
+  contextRunId: string;
+  contextIteration: number;
+  configOverrides: Record<string, unknown>;
+  safeMode: boolean;
+};
+
   export const workflowRuns = pgTable("workflow_runs", {
   id: uuid("id").defaultRandom().primaryKey(),
   workflowId: uuid("workflow_id")
@@ -257,6 +265,7 @@ export const scheduleTriggers = pgTable(
   .references(() => workflowVersions.id),
   status: text("status").notNull(),
   input: jsonb("input"),
+  replay: jsonb("replay").$type<StepReplay>(),
   traceId: char("trace_id", { length: 32 })
     .generatedAlwaysAs(sql`replace("id"::text, '-', '')`)
     .notNull(),

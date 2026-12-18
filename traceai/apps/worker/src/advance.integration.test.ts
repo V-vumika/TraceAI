@@ -12,6 +12,7 @@ import {
   cancelRemainingSteps,
   credentials,
   db,
+  insertRun,
   stepRuns,
   users,
   workflowRuns,
@@ -226,6 +227,67 @@ it('executes a published workflow and persists inputs, the selected branch, and 
   expect(
     await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }),
   ).toMatchObject({ status: 'succeeded' });
+}, 60000);
+
+it('executes a safe replay from the saved input and overrides, with no downstream steps', async () => {
+  const originalId = randomUUID();
+  const replayVersionId = randomUUID();
+  const sourceStepId = randomUUID();
+  const input = { example: 'saved' };
+  const trigger = { name: 'original' };
+  const iteration = 2;
+  const replay = await db.transaction(async (tx) => {
+    await tx.insert(workflowVersions).values({
+      id: replayVersionId,
+      workflowId,
+      version: 5,
+      definition: {
+        nodes: [
+          { id: 'start', data: { nodeType: 'manual-trigger' } },
+          {
+            id: 'chat',
+            data: { nodeType: 'llm', config: { provider: 'openai', model: 'example', prompt: 'Old prompt' } },
+          },
+          { id: 'later', data: { nodeType: 'delay' } },
+        ],
+        edges: [
+          { id: 'start-chat', source: 'start', target: 'chat' },
+          { id: 'chat-later', source: 'chat', target: 'later' },
+        ],
+      },
+    });
+    await tx.insert(workflowRuns).values({
+      id: originalId, workflowId, workflowVersionId: replayVersionId, status: 'failed', input: trigger,
+    });
+    await tx.insert(stepRuns).values([
+      { runId: originalId, nodeId: 'start', iteration, status: 'succeeded', output: { example: 'parent' } },
+      { id: sourceStepId, runId: originalId, nodeId: 'chat', iteration, status: 'failed', input },
+    ]);
+    return insertRun(tx, {
+      workflowId,
+      versionId: replayVersionId,
+      input: trigger,
+      replay: {
+        sourceStepId,
+        contextRunId: originalId,
+        contextIteration: iteration,
+        configOverrides: { prompt: '{{ input.example }} {{ trigger.name }} {{ nodes.start.output.example }}' },
+        safeMode: true,
+      },
+      steps: [{ nodeId: 'chat', status: 'queued', input }],
+    });
+  });
+  runIds.push(originalId, replay.runId);
+
+  const enqueue = vi.fn().mockResolvedValue(undefined);
+  await processStepJob(job(replay.runId, 'chat'), redis, executeClaimedStep, { enqueue });
+
+  expect(await readSteps(replay.runId)).toMatchObject([
+    { nodeId: 'chat', status: 'succeeded', input, output: 'Mock response: saved original parent' },
+  ]);
+  expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, replay.runId) }))
+    .toMatchObject({ status: 'succeeded' });
+  expect(enqueue).not.toHaveBeenCalled();
 }, 60000);
 
 afterAll(async () => {

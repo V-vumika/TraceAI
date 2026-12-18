@@ -32,12 +32,14 @@ const runnableStepStatuses = new Set(['queued', 'running', 'retrying']);
 export async function advance(
   tx: RunTransaction,
   job: StepJob,
-  graph: CompiledGraph | undefined,
+  workflowGraph: CompiledGraph | undefined,
   result: StepCompletion,
   leaseId?: string,
 ): Promise<StepDispatch[]> {
   const run = await lockRun(tx, job.runId);
   if (!run || run.status === 'timed_out') return [];
+  // A replay completes independently of the rest of its pinned workflow.
+  const graph = run.isReplay ? undefined : workflowGraph;
   if (run.status === 'running' && run.maxDurationMs !== null && (await timeOutRun(tx, job.runId))) {
     return [];
   }

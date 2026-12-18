@@ -29,6 +29,7 @@ import {
 import {
   cancelRun,
   persistRun,
+  persistStepReplay,
   persistTestRun,
   readRerunSource,
   readRun,
@@ -163,6 +164,10 @@ const createRunSchema = z.object({
   maxDurationMs: z.number().int().positive().max(2_147_483_647).optional(),
 });
 const rerunSchema = z.strictObject({ versionId: uuidSchema.optional() });
+const stepReplaySchema = z.strictObject({
+  configOverrides: z.record(z.string(), z.json()).default({}),
+  safeMode: z.boolean().default(true),
+});
 const createWebhookSchema = z.strictObject({ type: z.literal("webhook") });
 const webhookInputSchema = z.json();
 
@@ -657,6 +662,28 @@ app.post<{ Params: { runId: string } }>(
       source.input,
       { maxDurationMs: source.maxDurationMs ?? undefined },
     );
+  },
+);
+
+app.post<{ Params: { stepId: string } }>(
+  "/api/v1/steps/:stepId/replay",
+  { preHandler: (request, reply) => app.authenticate(request, reply) },
+  async (request, reply) => {
+    const { stepId } = request.params;
+    const parsed = stepReplaySchema.safeParse(request.body === undefined ? {} : request.body);
+    if (!uuidSchema.safeParse(stepId).success || !parsed.success) {
+      return sendProblem(
+        reply, 400, "A valid step ID, optional configOverrides object and optional safeMode boolean are required.",
+        request.url,
+      );
+    }
+
+    const result = await persistStepReplay(stepId, request.user.sub, parsed.data, runEvents.publish);
+    if (result.status === "missing") return sendProblem(reply, 404, "Step not found.", request.url);
+    if (result.status === "unavailable") {
+      return sendProblem(reply, 422, "Only succeeded or failed steps with a saved workflow version can be replayed.", request.url);
+    }
+    return dispatchRun(request, reply, result.run);
   },
 );
 

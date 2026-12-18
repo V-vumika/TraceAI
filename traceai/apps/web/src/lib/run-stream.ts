@@ -30,7 +30,7 @@ export type RunSnapshot = {
   run: {
     id: string;
     workflowId: string;
-    mode?: 'test' | 'production';
+    mode?: 'test' | 'production' | 'replay';
     status: string;
     finishedAt: string | null;
   };

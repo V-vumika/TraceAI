@@ -4,7 +4,7 @@ import {
   runEventColumns,
   stepEventColumns,
 } from './run-events';
-import { stepRuns, workflowRuns } from './schema';
+import { stepRuns, workflowRuns, type StepReplay } from './schema';
 import type { RunTransaction } from './state-machine';
 
 type NewRun = {
@@ -12,15 +12,20 @@ type NewRun = {
   versionId: string;
   input: unknown;
   maxDurationMs?: number | undefined;
-  steps: readonly { nodeId: string; status: 'succeeded' | 'pending' | 'queued' | 'skipped' }[];
+  replay?: StepReplay;
+  steps: readonly {
+    nodeId: string;
+    status: 'succeeded' | 'pending' | 'queued' | 'skipped';
+    input?: unknown;
+  }[];
 };
 
 export async function insertRun(
   tx: RunTransaction,
-  { workflowId, versionId, input, maxDurationMs, steps }: NewRun,
+  { workflowId, versionId, input, maxDurationMs, replay, steps }: NewRun,
 ) {
   const now = new Date();
-  const triggerOnly = steps.length === 1;
+  const triggerOnly = steps.length === 1 && !replay;
   const [run] = await tx
     .insert(workflowRuns)
     .values({
@@ -28,6 +33,7 @@ export async function insertRun(
       workflowVersionId: versionId,
       status: triggerOnly ? 'succeeded' : 'queued',
       input,
+      replay,
       maxDurationMs,
       startedAt: triggerOnly ? now : undefined,
       finishedAt: triggerOnly ? now : undefined,
@@ -35,13 +41,13 @@ export async function insertRun(
     .returning(runEventColumns);
   if (!run) throw new Error('Failed to create workflow run.');
 
-  const rows = steps.map(({ nodeId, status }) => {
+  const rows = steps.map(({ nodeId, status, input: stepInput }) => {
     const step = { runId: run.id, nodeId, iteration: 0, status };
     if (status === 'succeeded') {
       return { ...step, input, output: input, startedAt: now, finishedAt: now };
     }
     if (status === 'queued') {
-      return { ...step, queuedAt: now };
+      return { ...step, input: stepInput, queuedAt: now };
     }
     return step;
   });

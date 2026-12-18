@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   apiKeys,
   db,
@@ -641,6 +641,74 @@ describe("Workflow routes", () => {
     expect((await rerun(run.id, owner, { input: {} })).statusCode).toBe(400);
     for (const versionId of [foreignId, draft.id, randomUUID()]) {
       expect((await rerun(run.id, owner, { versionId })).statusCode).toBe(404);
+    }
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  function replay(id: string, headers?: AuthHeaders, payload?: object) {
+    return app.inject({ method: "POST", url: `/api/v1/steps/${id}/replay`, headers, payload });
+  }
+
+  it("queues only the selected step with its snapshot and defaults to safe mode", async () => {
+    const versionId = await storeVersion(95, fullGraph);
+    const input = { resolved: [null, false, 0] };
+    const trigger = { original: true };
+    const original = await persistRun(workflowId, versionId, fullGraph, trigger, { maxDurationMs: 8000 });
+    const [source] = await db.update(stepRuns).set({ status: "failed", input, attempt: 2, iteration: 1 })
+      .where(and(eq(stepRuns.runId, original.runId), eq(stepRuns.nodeId, llmNode.id)))
+      .returning();
+    if (!source) throw new Error("Expected a source step.");
+    const enqueue = vi.spyOn(StepDispatcher.prototype, "enqueue").mockImplementationOnce(async ([job]) => {
+      if (!job) throw new Error("Expected a replay job.");
+      expect(await db.query.stepRuns.findMany({ where: eq(stepRuns.runId, job.runId) })).toMatchObject([
+        { nodeId: source.nodeId, status: "queued", input, attempt: 1 },
+      ]);
+    });
+
+    const response = await replay(source.id, owner);
+    expect(response.statusCode).toBe(202);
+    const { runId } = response.json<{ runId: string }>();
+    expect(runId).not.toBe(original.runId);
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith([{ runId, nodeId: source.nodeId, attempt: 1, iteration: 0 }]);
+    await expect(enqueue.mock.results[0]?.value).resolves.toBeUndefined();
+    expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) })).toMatchObject({
+      status: "queued", workflowVersionId: versionId, input: trigger, maxDurationMs: 8000,
+      traceId: runId.replaceAll("-", ""),
+      replay: { sourceStepId: source.id, contextRunId: original.runId, contextIteration: 1, configOverrides: {}, safeMode: true },
+    });
+    const snapshot = await app.inject({ method: "GET", url: `/api/v1/runs/${runId}`, headers: owner });
+    expect(snapshot.json()).toMatchObject({ run: { mode: "replay" }, steps: [{ nodeId: source.nodeId }] });
+    expect(await db.query.stepRuns.findFirst({ where: eq(stepRuns.id, source.id) })).toEqual(source);
+
+    enqueue.mockRejectedValueOnce(new Error("Redis unavailable"));
+    const configOverrides = { prompt: "Updated {{ input.resolved }}", temperature: 0 };
+    const optedIn = await replay(source.id, owner, { configOverrides, safeMode: false });
+    expect(optedIn.statusCode).toBe(202);
+    const optedInId = optedIn.json<{ runId: string }>().runId;
+    expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, optedInId) })).toMatchObject({
+      status: "queued", replay: { configOverrides, safeMode: false },
+    });
+    expect(await db.query.stepRuns.findMany({ where: eq(stepRuns.runId, optedInId) })).toMatchObject([
+      { nodeId: source.nodeId, status: "queued", input },
+    ]);
+  });
+
+  it("checks replay access, body types and source step eligibility", async () => {
+    const versionId = await storeVersion(96, fullGraph);
+    const { runId } = await persistRun(workflowId, versionId, fullGraph, null);
+    const steps = await db.query.stepRuns.findMany({ where: eq(stepRuns.runId, runId), orderBy: stepRuns.nodeId });
+    const [finished, queued] = steps;
+    if (!finished || !queued) throw new Error("Expected both source steps.");
+    const enqueue = vi.spyOn(StepDispatcher.prototype, "enqueue").mockResolvedValue(undefined);
+    expect((await replay(finished.id)).statusCode).toBe(401);
+    expect((await replay(finished.id, stranger)).statusCode).toBe(404);
+    expect((await replay(randomUUID(), owner)).statusCode).toBe(404);
+    expect((await replay(queued.id, owner)).statusCode).toBe(422);
+    expect((await replay("invalid", owner)).statusCode).toBe(400);
+    for (const body of [{ safeMode: "false" }, { configOverrides: [] }, { input: {} }]) {
+      const invalid = await replay(finished.id, owner, body);
+      expect(invalid.statusCode).toBe(400);
+      expect(invalid.headers["content-type"]).toContain("application/problem+json");
     }
     expect(enqueue).not.toHaveBeenCalled();
   });

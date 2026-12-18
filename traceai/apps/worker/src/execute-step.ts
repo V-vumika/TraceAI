@@ -17,7 +17,7 @@ import {
   type ExpressionContext,
   type StepJob,
 } from '@traceai/engine';
-import { commonSettingsSchema, type Graph } from '@traceai/nodes';
+import { commonSettingsSchema, getNodeDefinition, type Graph } from '@traceai/nodes';
 import { and, eq } from 'drizzle-orm';
 import type { StepCompletion } from './advance';
 import type { ClaimedStep } from './claim';
@@ -42,6 +42,7 @@ export async function executeClaimedStep(
       workflowId: workflowRuns.workflowId,
       workspaceId: workflows.workspaceId,
       trigger: workflowRuns.input,
+      replay: workflowRuns.replay,
       definition: workflowVersions.definition,
     })
     .from(workflowRuns)
@@ -60,6 +61,10 @@ export async function executeClaimedStep(
     return invalidStep(job.nodeId, 'The node is missing from the pinned workflow version.');
   const settings = commonSettingsSchema.safeParse(node.data.settings ?? {});
   if (!settings.success) return invalidStep(job.nodeId, 'The node settings are invalid.');
+  const { replay } = run;
+  if (replay && getNodeDefinition(nodeType)?.category === 'Triggers') {
+    return { status: 'success', output: step.input, logs: [], durationMs: 0, nodeType };
+  }
 
   const steps = await db
     .select({
@@ -70,7 +75,12 @@ export async function executeClaimedStep(
       finishedAt: stepRuns.finishedAt,
     })
     .from(stepRuns)
-    .where(and(eq(stepRuns.runId, job.runId), eq(stepRuns.iteration, job.iteration)));
+    .where(
+      and(
+        eq(stepRuns.runId, replay?.contextRunId ?? job.runId),
+        eq(stepRuns.iteration, replay?.contextIteration ?? job.iteration),
+      ),
+    );
   const available = new Map(
     steps
       .filter(
@@ -84,12 +94,9 @@ export async function executeClaimedStep(
     const parent = available.get(source);
     if (parent && isSelectedEdge(sourceHandle, parent)) parents.set(source, parent);
   }
-  const input = selectInput(
-    [...parents.values()],
-    nodeType,
-    graph.mergeAny.has(job.nodeId),
-    run.trigger,
-  );
+  const input = replay
+    ? step.input
+    : selectInput([...parents.values()], nodeType, graph.mergeAny.has(job.nodeId), run.trigger);
   const nodes = Object.fromEntries([...available].map(([id, { output }]) => [id, { output }]));
 
   const [saved] = await db
@@ -113,6 +120,7 @@ export async function executeClaimedStep(
       nodeType,
       { input, trigger: run.trigger, nodes },
       job.nodeId,
+      replay?.configOverrides,
     );
   } catch (error) {
     if (!(error instanceof ExpressionResolutionError)) throw error;
@@ -146,7 +154,7 @@ export async function executeClaimedStep(
       settings: settings.data,
       input,
       trigger: run.trigger,
-      safeMode: false,
+      safeMode: replay?.safeMode ?? false,
       signal,
       log: () => undefined,
     },
@@ -179,10 +187,11 @@ function resolveConfig(
   nodeType: string,
   context: ExpressionContext,
   nodeId: string,
+  overrides?: Record<string, unknown>,
 ) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
+  const config = value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
   return Object.fromEntries(
-    Object.entries(value).map(([path, field]: [string, unknown]) => {
+    Object.entries({ ...config, ...overrides }).map(([path, field]: [string, unknown]) => {
       const template = configTemplate(nodeType, path, field);
       if (template === undefined) return [path, field];
       const resolved = resolveTemplate(template, context, { nodeId, path });
