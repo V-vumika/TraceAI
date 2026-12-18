@@ -30,6 +30,7 @@ import {
   cancelRun,
   persistRun,
   persistTestRun,
+  readRerunSource,
   readRun,
   readRunStep,
   readRunTraceScope,
@@ -161,6 +162,7 @@ const createRunSchema = z.object({
   input: z.json(),
   maxDurationMs: z.number().int().positive().max(2_147_483_647).optional(),
 });
+const rerunSchema = z.strictObject({ versionId: uuidSchema.optional() });
 const createWebhookSchema = z.strictObject({ type: z.literal("webhook") });
 const webhookInputSchema = z.json();
 
@@ -589,6 +591,7 @@ app.post("/api/v1/workflows/:workflowId/runs", async (request, reply) => {
   }
 
   return startVersionRun(request, reply, version, input, {
+    triggerType: "manual-trigger",
     maxDurationMs: parsed.data.maxDurationMs,
   });
 });
@@ -627,6 +630,35 @@ app.get<{ Params: { runId: string } }>("/api/v1/runs/:runId", async (request, re
   if (!result) return sendProblem(reply, 404, "Run not found.", request.url);
   return reply.header("Cache-Control", "no-store").send(result);
 });
+
+app.post<{ Params: { runId: string } }>(
+  "/api/v1/runs/:runId/rerun",
+  { preHandler: (request, reply) => app.authenticate(request, reply) },
+  async (request, reply) => {
+    const { runId } = request.params;
+    const parsed = rerunSchema.safeParse(request.body === undefined ? {} : request.body);
+    if (!uuidSchema.safeParse(runId).success || !parsed.success) {
+      return sendProblem(reply, 400, "A valid run ID and optional versionId are required.", request.url);
+    }
+
+    const { versionId } = parsed.data;
+    const source = await readRerunSource(runId, request.user.sub, versionId);
+    if (!source) return sendProblem(reply, 404, "Run not found.", request.url);
+    if (!source.versionId) {
+      return versionId === undefined
+        ? sendProblem(reply, 422, "The run has no saved workflow version. Supply a published versionId.", request.url)
+        : sendProblem(reply, 404, "Workflow version not found.", request.url);
+    }
+
+    return startVersionRun(
+      request,
+      reply,
+      { id: source.versionId, workflowId: source.workflowId, definition: source.definition },
+      source.input,
+      { maxDurationMs: source.maxDurationMs ?? undefined },
+    );
+  },
+);
 
 app.get<{ Params: { runId: string; stepId: string } }>(
   "/api/v1/runs/:runId/steps/:stepId",

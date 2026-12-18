@@ -664,7 +664,7 @@ GET    /api/v1/workspaces/:ws/runs                ?workflowId&status&from&to&min
 GET    /api/v1/runs/:runId                         (run status and step outputs)
 GET    /api/v1/runs/:runId/steps/:stepId           (input, output, error)
 POST   /api/v1/runs/:runId/cancel
-POST   /api/v1/runs/:runId/rerun                   { versionId? }
+POST   /api/v1/runs/:runId/rerun                   { versionId? } → 202 { runId }
 POST   /hooks/:webhookToken                       JSON body → 202 { runId }
 POST   /api/v1/approvals/:token                    { decision: 'approve'|'reject', comment }
 ```
@@ -676,6 +676,8 @@ Version history and restore use the same workspace access rule. History returns 
 Version comparison uses the same workspace access rule and requires two numbered versions of one workflow. `from` and `to` contain the version ID and number. Each of `nodes` and `edges` has `added`, `removed`, and `changed` arrays. Additions and removals return full records. Changed records return `{ id, before, after }`, including any changed configuration. Records match by ID. Top-level node and edge order and JSON object key order are ignored. Arrays inside a record still compare in order. Reversing the IDs reverses the comparison. An invalid ID returns `400`, an unavailable pair returns `404`, and an unreadable graph or duplicate entry ID returns `422`.
 
 The test-run endpoint requires a signed-in owner or member. The API validates the submitted draft and stores it as a `workflow_versions` row with a null `version`. The snapshot, run, and initial steps commit together. Ready steps go to BullMQ after commit, just as they do for published runs. The snapshot stays with the run for debugging. Version numbering, production run creation, and webhook delivery consider numbered versions only. A test run leaves trigger settings alone and uses the workflow's configured executors.
+
+The rerun endpoint requires a user access token and owner or member access to the source run's workspace. It reuses the stored input, original time limit, and pinned version, including a saved test snapshot. An explicit `versionId` must identify a published version of the same workflow. A source run without a usable saved version needs that override. The selected graph supplies the trigger. Each accepted call creates a new run, trace, and initial steps, and starts a fresh time budget. Ready steps are dispatched after PostgreSQL commits, and the scheduler can recover queued steps if dispatch fails.
 
 **Observability**
 ```

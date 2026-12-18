@@ -545,6 +545,106 @@ describe("Workflow routes", () => {
     expect(steps.map(({ nodeId, status }) => [nodeId, status])).toEqual([["a", "succeeded"], ["b", "queued"]]);
   });
 
+  function rerun(id: string, headers?: AuthHeaders, payload?: object) {
+    return app.inject({ method: "POST", url: `/api/v1/runs/${id}/rerun`, headers, payload });
+  }
+
+  it("reruns the saved version and input with fresh steps and a distinct trace", async () => {
+    const pinned = await storeVersion(92, webhookGraph);
+    await storeVersion(93, smallGraph);
+    const input = { body: { ticket: 42 }, sample: [false, null] };
+    const [original] = await db.insert(workflowRuns).values({
+      workflowId, workflowVersionId: pinned, input, status: "failed", maxDurationMs: 8000,
+    }).returning();
+    if (!original) throw new Error("Expected a source run.");
+    await db.insert(stepRuns).values({
+      runId: original.id, nodeId: llmNode.id, status: "failed", attempt: 3,
+      input: { resolved: true }, error: { message: "Original failure" },
+    });
+    const originalSteps = await db.query.stepRuns.findMany({ where: eq(stepRuns.runId, original.id) });
+
+    const enqueue = vi.spyOn(StepDispatcher.prototype, "enqueue").mockImplementationOnce(async ([job]) => {
+      const saved = job && await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, job.runId) });
+      expect(saved).toMatchObject({ status: "queued", workflowVersionId: pinned, input });
+    });
+    const response = await rerun(original.id, owner);
+    expect(response.statusCode).toBe(202);
+    const { runId } = response.json<{ runId: string }>();
+    expect(runId).not.toBe(original.id);
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith([{ runId, nodeId: llmNode.id, iteration: 0, attempt: 1 }]);
+    await expect(enqueue.mock.results[0]?.value).resolves.toBeUndefined();
+    expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }))
+      .toMatchObject({ workflowId, workflowVersionId: pinned, input, maxDurationMs: 8000, traceId: runId.replaceAll("-", "") });
+    const steps = await db.select().from(stepRuns).where(eq(stepRuns.runId, runId)).orderBy(stepRuns.nodeId);
+    expect(steps).toMatchObject([
+      { nodeId: webhookNode.id, status: "succeeded", input, output: input },
+      { nodeId: llmNode.id, status: "queued", attempt: 1, input: null, error: null },
+    ]);
+    expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, original.id) })).toEqual(original);
+    expect(await db.query.stepRuns.findMany({ where: eq(stepRuns.runId, original.id) })).toEqual(originalSteps);
+  });
+
+  it("reuses a saved draft snapshot by default and accepts a published version override", async () => {
+    const sourceWorkflow = await createTriggerWorkflow();
+    const draft = await sourceWorkflow.testRun(smallGraph, null, owner);
+    expect(draft.statusCode).toBe(202);
+    const originalId = draft.json<{ runId: string }>().runId;
+    const original = await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, originalId) });
+    expect(original?.workflowVersionId).toEqual(expect.any(String));
+    const published = await sourceWorkflow.publish(owner, { draftGraph: fullGraph });
+    expect(published.statusCode).toBe(201);
+    const { versionId } = published.json<{ versionId: string }>();
+    const defaultRun = await rerun(originalId, owner, {});
+    expect(defaultRun.statusCode).toBe(202);
+    const testId = defaultRun.json<{ runId: string }>().runId;
+    const snapshot = await app.inject({ method: "GET", url: `/api/v1/runs/${testId}`, headers: owner });
+    expect(snapshot.json().run).toMatchObject({ mode: "test", versionId: original?.workflowVersionId, status: "succeeded" });
+
+    const enqueue = vi.spyOn(StepDispatcher.prototype, "enqueue").mockRejectedValueOnce(new Error("Redis unavailable"));
+    const override = await rerun(originalId, owner, { versionId });
+    expect(override.statusCode).toBe(202);
+    const { runId } = override.json<{ runId: string }>();
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith([{ runId, nodeId: llmNode.id, iteration: 0, attempt: 1 }]);
+    expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) }))
+      .toMatchObject({ workflowVersionId: versionId, input: null, status: "queued" });
+    expect(await db.query.stepRuns.findFirst({
+      where: eq(stepRuns.runId, runId), orderBy: stepRuns.nodeId,
+    })).toMatchObject({ nodeId: triggerNode.id, status: "succeeded", input: null, output: null });
+    expect(await db.query.stepRuns.findMany({ where: eq(stepRuns.runId, runId) }))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ nodeId: llmNode.id, status: "queued" })]));
+  });
+
+  it("rejects malformed reruns, inaccessible runs, and versions outside the workflow", async () => {
+    const pinned = await storeVersion(94, smallGraph);
+    const [run] = await db.insert(workflowRuns).values({
+      workflowId, workflowVersionId: pinned, input: 42, status: "succeeded",
+    }).returning();
+    if (!run) throw new Error("Expected a source run.");
+    const other = await createTriggerWorkflow();
+    const published = await other.publish(owner, { draftGraph: smallGraph });
+    expect(published.statusCode).toBe(201);
+    const foreignId = published.json<{ versionId: string }>().versionId;
+    const [draft] = await db.insert(workflowVersions).values({ workflowId, definition: smallGraph }).returning();
+    if (!draft) throw new Error("Expected a draft version fixture.");
+    const [legacy] = await db.insert(workflowRuns).values({ workflowId, status: "failed" }).returning();
+    if (!legacy) throw new Error("Expected a run without a pinned version.");
+    const enqueue = vi.spyOn(StepDispatcher.prototype, "enqueue").mockResolvedValue(undefined);
+
+    expect((await rerun(run.id)).statusCode).toBe(401);
+    expect((await rerun(run.id, stranger, { versionId: pinned })).statusCode).toBe(404);
+    expect((await rerun(randomUUID(), owner)).statusCode).toBe(404);
+    expect((await rerun(legacy.id, owner)).statusCode).toBe(422);
+    expect((await rerun("invalid", owner)).statusCode).toBe(400);
+    const malformed = await rerun(run.id, owner, { versionId: "invalid" });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.headers["content-type"]).toContain("application/problem+json");
+    expect((await rerun(run.id, owner, { input: {} })).statusCode).toBe(400);
+    for (const versionId of [foreignId, draft.id, randomUUID()]) {
+      expect((await rerun(run.id, owner, { versionId })).statusCode).toBe(404);
+    }
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
   function cancel(id: string, headers?: AuthHeaders) {
     return app.inject({ method: "POST", url: `/api/v1/runs/${id}/cancel`, headers });
   }

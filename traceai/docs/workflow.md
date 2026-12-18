@@ -118,6 +118,8 @@ Click a span name in either view to open **Span details**. For an LLM call, the 
 
 To move from the canvas to the trace, select a node and choose **View span** in the node inspector. The trace selects that step's span and opens its parent branches in Tree view. To go back, choose **View node** in Span details. LLM and HTTP call spans link to the node that ran their parent step. **View span** appears when the step's span is available. Use **Refresh trace** if the run is still sending spans.
 
+To start a fresh execution of the whole workflow, send `POST /api/v1/runs/{runId}/rerun` with a user access token. Send an empty request or `{}` to use the original version and input. Send `{"versionId":"<published version UUID>"}` to use another published version of the same workflow with that input. The API returns `202 { runId }` with the new ID. Open `/runs/{newRunId}` to follow its progress. A rerun uses the workflow's configured executors and can repeat external calls.
+
 ```
 Alert in Slack / failed run in the explorer
   → Open run → failed step centered and inspector opened

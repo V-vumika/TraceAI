@@ -18,7 +18,7 @@ import {
   commonSettingsSchema, getNodeDefinition, httpConfig, llmConfig, nextCronFire,
   scheduleConfig, type Graph, type GraphNode,
 } from "@traceai/nodes";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 
 export type RunOptions = {
@@ -242,12 +242,36 @@ export async function readRun(runId: string, access: RunAccess) {
   );
 }
 
+export async function readRerunSource(runId: string, userId: string, versionId?: string) {
+  const [source] = await db
+    .select({
+      workflowId: workflowRuns.workflowId,
+      versionId: workflowVersions.id,
+      definition: workflowVersions.definition,
+      input: workflowRuns.input,
+      maxDurationMs: workflowRuns.maxDurationMs,
+    })
+    .from(workflowRuns)
+    .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+    .leftJoin(
+      workflowVersions,
+      and(
+        eq(workflowVersions.workflowId, workflowRuns.workflowId),
+        versionId === undefined
+          ? eq(workflowVersions.id, workflowRuns.workflowVersionId)
+          : and(eq(workflowVersions.id, versionId), isNotNull(workflowVersions.version)),
+      ),
+    )
+    .where(and(eq(workflowRuns.id, runId), runWorkspaceScope({ userId })));
+  return source;
+}
+
 export async function persistRun(
   workflowId: string,
   versionId: string,
   graph: Graph,
   input: unknown,
-  { maxDurationMs, triggerType = "manual-trigger" }: RunOptions = {},
+  { maxDurationMs, triggerType }: RunOptions = {},
   publish?: PublishRunEvents,
 ) {
   const steps = planInitialSteps(graph, triggerType);
