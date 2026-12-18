@@ -550,7 +550,7 @@ sequenceDiagram
     U->>API: GET /api/v1/runs/:runId for status and output
 ```
 
-Safe mode defaults to on. HTTP returns a local response and LLM uses the mock provider. The worker reads the saved options on every attempt. If queue dispatch fails, the scheduler can recover the queued step.
+Safe mode defaults to on. The worker calls the registered `mock()` handler for a side-effect node. HTTP validates its request config and returns a local `{ status: 200, headers: {}, body: null }` response without resolving the host or opening a connection. LLM uses the mock provider without looking up credentials. Logic and sandboxed JavaScript nodes still run normally. The worker reads the saved options on every attempt. If queue dispatch fails, the scheduler can recover the queued step.
 
 The replay step starts with a copy of the saved input, which it keeps across attempts. JSON `null` is a valid input. If a new step fails before it saves an input, the replay API returns `422` with a message explaining what is missing. Steps saved before input capture tracking was added keep their previous replay behavior.
 

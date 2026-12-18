@@ -4,6 +4,7 @@ import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
 import type { ExecContext } from '@traceai/engine';
+import * as nodes from '@traceai/nodes';
 import * as telemetry from '@traceai/telemetry/spans';
 import { afterEach, expect, it, vi } from 'vitest';
 import { executeNode } from './executors';
@@ -60,6 +61,23 @@ it('uses the mock LLM by default and returns its text and usage', async () => {
     usage: { inputTokens: 1, outputTokens: 3 },
   });
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('rejects a side-effect node without an executor in safe mode', async () => {
+  const definition = nodes.getNodeDefinition('condition');
+  if (!definition) throw new Error('Expected the condition node definition.');
+  vi.spyOn(nodes, 'getNodeDefinition').mockReturnValueOnce({ ...definition, sideEffect: true });
+  const node = context('condition', { expression: true }, { safeMode: true });
+
+  await expect(executeNode(node)).resolves.toMatchObject({
+    status: 'error',
+    error: { code: 'invalid-config', retryable: false },
+  });
+  await expect(executeNode(node)).resolves.toMatchObject({
+    status: 'success',
+    branch: 'true',
+    output: node.input,
+  });
 });
 
 function captureSpanAttributes() {
@@ -528,6 +546,7 @@ it('blocks private HTTP addresses and returns a safe-mode fixture without networ
     ),
   ).resolves.toMatchObject({ status: 'success', output: { status: 200, body: null } });
   expect(http).not.toHaveBeenCalled();
+  expect(dns).not.toHaveBeenCalled();
   await expect(executeNode(context('http', { url: 'https://example.com' }))).resolves.toMatchObject(
     { status: 'error', error: { code: 'invalid-config' } },
   );

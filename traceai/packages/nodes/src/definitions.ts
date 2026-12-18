@@ -85,6 +85,7 @@ export const nodeDefinitions: NodeDefinition[] = [
     label: 'Manual Trigger',
     description: 'Start a run by hand',
     category: 'Triggers',
+    sideEffect: false,
     configSchema: triggerConfig,
   },
   {
@@ -92,6 +93,7 @@ export const nodeDefinitions: NodeDefinition[] = [
     label: 'Webhook Trigger',
     description: 'Start a run when a webhook receives JSON',
     category: 'Triggers',
+    sideEffect: false,
     configSchema: triggerConfig,
   },
   {
@@ -99,6 +101,7 @@ export const nodeDefinitions: NodeDefinition[] = [
     label: 'Schedule Trigger',
     description: 'Start runs on a cron schedule in a chosen time zone',
     category: 'Triggers',
+    sideEffect: false,
     configSchema: scheduleConfig,
   },
   {
@@ -106,6 +109,7 @@ export const nodeDefinitions: NodeDefinition[] = [
     label: 'LLM',
     description: 'Send a prompt to a language model',
     category: 'AI',
+    sideEffect: true,
     configSchema: llmConfig,
   },
   {
@@ -113,6 +117,7 @@ export const nodeDefinitions: NodeDefinition[] = [
     label: 'Condition',
     description: 'Branch on true or false',
     category: 'Logic',
+    sideEffect: false,
     configSchema: conditionConfig,
   },
   {
@@ -120,6 +125,7 @@ export const nodeDefinitions: NodeDefinition[] = [
     label: 'Merge',
     description: 'Join branches back together',
     category: 'Logic',
+    sideEffect: false,
     configSchema: mergeConfig,
   },
   {
@@ -127,6 +133,7 @@ export const nodeDefinitions: NodeDefinition[] = [
     label: 'Delay',
     description: 'Wait before continuing',
     category: 'Logic',
+    sideEffect: false,
     configSchema: delayConfig,
   },
   {
@@ -134,6 +141,7 @@ export const nodeDefinitions: NodeDefinition[] = [
     label: 'HTTP Request',
     description: 'Call an external API',
     category: 'Actions',
+    sideEffect: true,
     configSchema: httpConfig,
   },
   {
@@ -141,6 +149,7 @@ export const nodeDefinitions: NodeDefinition[] = [
     label: 'JavaScript',
     description: 'Run a small piece of code',
     category: 'Actions',
+    sideEffect: false,
     configSchema: javascriptConfig,
   },
 ];

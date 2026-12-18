@@ -1,9 +1,9 @@
 import type { ExecContext, NodeResult } from '@traceai/engine';
-import { MockProvider, MockProviderError, OpenAIProvider, OpenAIProviderError } from '@traceai/llm';
-import { delayConfig, httpConfig, javascriptConfig, llmConfig, mergeConfig } from '@traceai/nodes';
+import { MockProvider, MockProviderError, OpenAIProvider, OpenAIProviderError, type LLMProvider } from '@traceai/llm';
+import { delayConfig, getNodeDefinition, httpConfig, javascriptConfig, llmConfig, mergeConfig } from '@traceai/nodes';
 import { SpanKind, withSpan } from '@traceai/telemetry/spans';
 import { classifyExecutionError, NodeExecutionError, traceFailureSummary } from './execution-error';
-import { executeHttp } from './http-executor';
+import { executeHttp, mockHttp } from './http-executor';
 import { executeJavaScript } from './javascript-executor';
 import type { StepCompletion } from './advance';
 
@@ -11,8 +11,28 @@ type NodeOutput =
   | Omit<Extract<NodeResult, { status: 'success' }>, 'logs' | 'durationMs'>
   | Omit<Extract<NodeResult, { status: 'waiting' }>, 'logs' | 'durationMs'>;
 type NodeExecutionContext = Omit<ExecContext, 'signal'> & { signal?: AbortSignal };
-const mock = new MockProvider();
+type SideEffectExecutor = {
+  execute(context: ExecContext, apiKey?: string): Promise<NodeOutput>;
+  mock(context: ExecContext): NodeOutput | Promise<NodeOutput>;
+};
+const mockProvider = new MockProvider();
 const openai = new OpenAIProvider();
+const sideEffectExecutors: Readonly<Partial<Record<string, SideEffectExecutor>>> = {
+  llm: {
+    execute: executeLlm,
+    mock: (context) => chat(context, parseConfig(llmConfig, context), mockProvider),
+  },
+  http: {
+    execute: async (context) => ({
+      status: 'success',
+      output: await executeHttp(parseConfig(httpConfig, context), context),
+    }),
+    mock: (context) => ({
+      status: 'success',
+      output: mockHttp(parseConfig(httpConfig, context), context.idempotencyKey),
+    }),
+  },
+};
 
 function providerError(error: unknown, token: string | undefined) {
   if (error instanceof OpenAIProviderError) {
@@ -93,105 +113,118 @@ export async function executeNode(
   }
 }
 
+async function executeLlm(context: ExecContext, apiKey?: string): Promise<NodeOutput> {
+  const config = parseConfig(llmConfig, context);
+  if (config.provider === 'mock') return chat(context, config, mockProvider);
+  if (config.provider !== 'openai') {
+    throw new NodeExecutionError(
+      'invalid-config',
+      'This worker supports the mock and OpenAI providers.',
+    );
+  }
+  if (!config.credentialId) return chat(context, config, openai, apiKey);
+  if (!context.useCredential) {
+    throw new NodeExecutionError(
+      'invalid-config',
+      'Stored credentials are unavailable on this worker.',
+    );
+  }
+  return context.useCredential(
+    config.credentialId,
+    'openai',
+    context.signal,
+    async (value) => {
+      const key = value.toString('utf8');
+      if (!key || /[^\x21-\x7e]/.test(key)) {
+        throw new NodeExecutionError(
+          'invalid-config',
+          'The selected OpenAI credential is invalid.',
+        );
+      }
+      return chat(context, config, openai, key);
+    },
+  );
+}
+
+async function chat(
+  context: ExecContext,
+  config: ReturnType<typeof llmConfig.parse>,
+  provider: LLMProvider,
+  key?: string,
+): Promise<NodeOutput> {
+  const token = key?.trim();
+  const captureContent = process.env.TRACE_CAPTURE_LLM_CONTENT === 'true';
+  const response = await withSpan(
+    'gen_ai.chat',
+    {
+      kind: SpanKind.CLIENT,
+      attributes: {
+        'gen_ai.operation.name': 'chat',
+        'gen_ai.provider.name': provider.id,
+        'gen_ai.request.model': token && config.model.includes(token) ? undefined : config.model,
+      },
+    },
+    async (span) => {
+      if (captureContent && !(token && config.prompt.includes(token))) {
+        span.setAttribute('gen_ai.input.messages', traceMessage('user', config.prompt));
+      }
+      try {
+        const result = await provider.chat(
+          {
+            model: config.model,
+            messages: [{ role: 'user', content: config.prompt }],
+            temperature: config.temperature,
+            maxTokens: config.maxTokens,
+          },
+          { signal: context.signal, apiKey: token },
+        );
+        if (result.model && !(token && result.model.includes(token))) {
+          span.setAttribute('gen_ai.response.model', result.model);
+        }
+        if (result.usageReported) {
+          span.setAttributes({
+            'gen_ai.usage.input_tokens': result.usage.inputTokens,
+            'gen_ai.usage.output_tokens': result.usage.outputTokens,
+          });
+        }
+        if (result.finishReason !== 'unknown') {
+          span.setAttribute('gen_ai.response.finish_reasons', [result.finishReason]);
+        }
+        if (token && result.content.includes(token)) {
+          throw new NodeExecutionError('provider-error', 'The provider response contained credential data.');
+        }
+        if (captureContent) {
+          span.setAttribute('gen_ai.output.messages', traceMessage('assistant', result.content));
+        }
+        return result;
+      } catch (error) {
+        const failure = providerError(error, token);
+        const traceError = classifyExecutionError(failure, context.signal);
+        span.setAttributes({
+          'error.type': traceError.code,
+          'error.message': traceFailureSummary(traceError),
+        });
+        throw failure;
+      }
+    },
+  );
+  return { status: 'success', output: response.content, usage: response.usage };
+}
+
 async function runNode(
   context: ExecContext,
   apiKey: string | undefined,
   deadline: number,
 ): Promise<NodeOutput> {
-  switch (context.nodeType) {
-    case 'llm': {
-      const config = parseConfig(llmConfig, context);
-      if (config.provider === 'anthropic' && !context.safeMode) {
-        throw new NodeExecutionError(
-          'invalid-config',
-          'This worker supports the mock and OpenAI providers.',
-        );
-      }
-      const provider = config.provider === 'openai' && !context.safeMode ? openai : mock;
-      const chat = async (key?: string): Promise<NodeOutput> => {
-        const token = key?.trim();
-        const captureContent = process.env.TRACE_CAPTURE_LLM_CONTENT === 'true';
-        const response = await withSpan(
-          'gen_ai.chat',
-          {
-            kind: SpanKind.CLIENT,
-            attributes: {
-              'gen_ai.operation.name': 'chat',
-              'gen_ai.provider.name': provider.id,
-              'gen_ai.request.model': token && config.model.includes(token) ? undefined : config.model,
-            },
-          },
-          async (span) => {
-            if (captureContent && !(token && config.prompt.includes(token))) {
-              span.setAttribute('gen_ai.input.messages', traceMessage('user', config.prompt));
-            }
-            try {
-              const result = await provider.chat(
-                {
-                  model: config.model,
-                  messages: [{ role: 'user', content: config.prompt }],
-                  temperature: config.temperature,
-                  maxTokens: config.maxTokens,
-                },
-                { signal: context.signal, apiKey: token },
-              );
-              if (result.model && !(token && result.model.includes(token))) {
-                span.setAttribute('gen_ai.response.model', result.model);
-              }
-              if (result.usageReported) {
-                span.setAttributes({
-                  'gen_ai.usage.input_tokens': result.usage.inputTokens,
-                  'gen_ai.usage.output_tokens': result.usage.outputTokens,
-                });
-              }
-              if (result.finishReason !== 'unknown') {
-                span.setAttribute('gen_ai.response.finish_reasons', [result.finishReason]);
-              }
-              if (token && result.content.includes(token)) {
-                throw new NodeExecutionError('provider-error', 'The provider response contained credential data.');
-              }
-              if (captureContent) {
-                span.setAttribute('gen_ai.output.messages', traceMessage('assistant', result.content));
-              }
-              return result;
-            } catch (error) {
-              const failure = providerError(error, token);
-              const traceError = classifyExecutionError(failure, context.signal);
-              span.setAttributes({
-                'error.type': traceError.code,
-                'error.message': traceFailureSummary(traceError),
-              });
-              throw failure;
-            }
-          },
-        );
-        return { status: 'success', output: response.content, usage: response.usage };
-      };
-      if (provider === openai && config.credentialId) {
-        if (!context.useCredential) {
-          throw new NodeExecutionError(
-            'invalid-config',
-            'Stored credentials are unavailable on this worker.',
-          );
-        }
-        return context.useCredential(
-          config.credentialId,
-          'openai',
-          context.signal,
-          async (value) => {
-            const key = value.toString('utf8');
-            if (!key || /[^\x21-\x7e]/.test(key)) {
-              throw new NodeExecutionError(
-                'invalid-config',
-                'The selected OpenAI credential is invalid.',
-              );
-            }
-            return chat(key);
-          },
-        );
-      }
-      return chat(provider === openai ? apiKey : undefined);
+  if (getNodeDefinition(context.nodeType)?.sideEffect) {
+    const executor = sideEffectExecutors[context.nodeType];
+    if (!executor) {
+      throw new NodeExecutionError('invalid-config', 'This node type has no side-effect executor.');
     }
+    return context.safeMode ? executor.mock(context) : executor.execute(context, apiKey);
+  }
+
+  switch (context.nodeType) {
     case 'condition': {
       const result = context.config.expression;
       if (typeof result !== 'boolean') {
@@ -216,11 +249,6 @@ async function runNode(
     case 'merge':
       parseConfig(mergeConfig, context);
       return { status: 'success', output: context.input };
-    case 'http':
-      return {
-        status: 'success',
-        output: await executeHttp(parseConfig(httpConfig, context), context),
-      };
     case 'javascript':
       return {
         status: 'success',

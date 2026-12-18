@@ -118,10 +118,9 @@ function readHeaders(value: string): Record<string, string> {
   }
 }
 
-export async function executeHttp(
-  config: ReturnType<typeof httpConfig.parse>,
-  context: ExecContext,
-) {
+type HttpConfig = ReturnType<typeof httpConfig.parse>;
+
+function prepareHttpRequest(config: HttpConfig, idempotencyKey: string) {
   const url = readUrl(config.url);
   const headers = readHeaders(config.headers);
   if (config.idempotencyKey) {
@@ -135,9 +134,18 @@ export async function executeHttp(
     }
     headers['idempotency-key'] = config.idempotencyKey;
   } else if (config.method !== 'GET') {
-    headers['idempotency-key'] ??= context.idempotencyKey;
+    headers['idempotency-key'] ??= idempotencyKey;
   }
-  if (context.safeMode) return { status: 200, headers: {}, body: null };
+  return { url, headers };
+}
+
+export function mockHttp(config: HttpConfig, idempotencyKey: string) {
+  prepareHttpRequest(config, idempotencyKey);
+  return { status: 200, headers: {}, body: null };
+}
+
+export async function executeHttp(config: HttpConfig, context: ExecContext) {
+  const { url, headers } = prepareHttpRequest(config, context.idempotencyKey);
 
   return withSpan('http.client', {
     kind: SpanKind.CLIENT,
@@ -154,7 +162,7 @@ export async function executeHttp(
 }
 
 async function sendHttp(
-  config: ReturnType<typeof httpConfig.parse>,
+  config: HttpConfig,
   url: URL,
   headers: Record<string, string>,
   signal: AbortSignal,

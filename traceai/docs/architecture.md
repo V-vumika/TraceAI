@@ -478,6 +478,8 @@ export type NodeResult<T> =
   | { kind: 'error'; error: StepError };                          // StepError.retryable decides retry
 ```
 
+The shared node registry marks HTTP and LLM as side-effect nodes. The worker owns their paired `execute()` and `mock()` handlers. Safe mode selects `mock()` before execution. A side-effect node without a registered pair fails with a configuration error.
+
 ### 7.2 Engine Components
 
 | Component | Responsibility |

@@ -7,5 +7,6 @@ export type NodeDefinition = {
   label: string;
   description: string;
   category: NodeCategory;
+  sideEffect: boolean;
   configSchema: ZodType;
 };
