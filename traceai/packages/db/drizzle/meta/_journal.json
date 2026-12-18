@@ -155,6 +155,13 @@
       "when": 1797608549867,
       "tag": "0021_step_replays",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797609505992,
+      "tag": "0022_step_input_snapshot",
+      "breakpoints": true
     }
   ]
 }

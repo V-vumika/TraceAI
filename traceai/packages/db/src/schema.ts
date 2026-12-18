@@ -296,6 +296,8 @@ export type StepReplay = {
   status: text("status").notNull(),
   branch: text("branch"),
   input: jsonb("input"),
+  // A null flag means the row predates input capture tracking.
+  inputCaptured: boolean("input_captured"),
   output: jsonb("output"),
   error: jsonb("error"),
   logs: jsonb("logs").$type<string[]>(),

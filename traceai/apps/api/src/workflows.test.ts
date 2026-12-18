@@ -713,6 +713,36 @@ describe("Workflow routes", () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
+  it("distinguishes a captured null input from a missing snapshot and supports older rows", async () => {
+    const versionId = await storeVersion(97, fullGraph);
+    const { runId } = await persistRun(workflowId, versionId, fullGraph, null);
+    const [captured] = await db.query.stepRuns.findMany({
+      where: and(eq(stepRuns.runId, runId), eq(stepRuns.nodeId, triggerNode.id)),
+    });
+    const [missing] = await db.update(stepRuns).set({ status: "failed" })
+      .where(and(eq(stepRuns.runId, runId), eq(stepRuns.nodeId, llmNode.id))).returning();
+    if (!captured || !missing) throw new Error("Expected two source steps.");
+    expect(captured).toMatchObject({ input: null, inputCaptured: true });
+    expect(missing).toMatchObject({ input: null, inputCaptured: false });
+
+    const enqueue = vi.spyOn(StepDispatcher.prototype, "enqueue").mockResolvedValue(undefined);
+    const rejected = await replay(missing.id, owner);
+    expect(rejected.statusCode).toBe(422);
+    expect(rejected.json().detail).toBe("The step has no saved input snapshot.");
+    expect(enqueue).not.toHaveBeenCalled();
+
+    // A pre-migration row has no capture flag, so keep its previous replay behavior.
+    await db.update(stepRuns).set({ inputCaptured: null }).where(eq(stepRuns.id, missing.id));
+    for (const source of [captured, missing]) {
+      const response = await replay(source.id, owner);
+      expect(response.statusCode).toBe(202);
+      const replayRunId = response.json<{ runId: string }>().runId;
+      expect(await db.query.stepRuns.findMany({ where: eq(stepRuns.runId, replayRunId) })).toMatchObject([
+        { nodeId: source.nodeId, input: null, inputCaptured: true, status: "queued" },
+      ]);
+    }
+  });
+
   function cancel(id: string, headers?: AuthHeaders) {
     return app.inject({ method: "POST", url: `/api/v1/runs/${id}/cancel`, headers });
   }

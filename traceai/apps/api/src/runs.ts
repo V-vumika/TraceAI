@@ -281,6 +281,7 @@ export async function persistStepReplay(
         status: stepRuns.status,
         iteration: stepRuns.iteration,
         input: stepRuns.input,
+        inputCaptured: stepRuns.inputCaptured,
         trigger: workflowRuns.input,
         workflowId: workflowRuns.workflowId,
         versionId: workflowVersions.id,
@@ -306,6 +307,9 @@ export async function persistStepReplay(
       !savedRunNodes(source.definition).some(({ id }) => id === source.nodeId)
     ) {
       return { status: "unavailable" } as const;
+    }
+    if (source.inputCaptured === false && source.input === null) {
+      return { status: "snapshot-missing" } as const;
     }
 
     const run = await insertRun(tx, {

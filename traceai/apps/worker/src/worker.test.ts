@@ -58,6 +58,7 @@ const claimed: ClaimedStep = {
   createdAt: new Date(),
   finishedAt: null,
   input: null,
+  inputCaptured: false,
   output: null,
   error: null,
   logs: null,

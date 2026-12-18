@@ -680,6 +680,9 @@ app.post<{ Params: { stepId: string } }>(
 
     const result = await persistStepReplay(stepId, request.user.sub, parsed.data, runEvents.publish);
     if (result.status === "missing") return sendProblem(reply, 404, "Step not found.", request.url);
+    if (result.status === "snapshot-missing") {
+      return sendProblem(reply, 422, "The step has no saved input snapshot.", request.url);
+    }
     if (result.status === "unavailable") {
       return sendProblem(reply, 422, "Only succeeded or failed steps with a saved workflow version can be replayed.", request.url);
     }

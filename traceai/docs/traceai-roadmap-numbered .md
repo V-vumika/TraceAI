@@ -132,7 +132,7 @@
 - [x] **129.** Plain-language error hints (invalid JSON, 401, 429, timeout)
 - [x] **130.** POST /runs/:id/rerun
 - [x] **131.** POST /steps/:id/replay with configOverrides + safeMode
-- [ ] **132.** Replay run with original input snapshot
+- [x] **132.** Replay run with original input snapshot
 - [ ] **133.** Safe mode uses mock() for side-effect nodes
 - [ ] **134.** Test: no real email/POST in safe mode
 - [ ] **135.** Replay panel: edit prompt/config, safe-mode toggle

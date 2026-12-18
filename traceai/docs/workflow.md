@@ -552,6 +552,8 @@ sequenceDiagram
 
 Safe mode defaults to on. HTTP returns a local response and LLM uses the mock provider. The worker reads the saved options on every attempt. If queue dispatch fails, the scheduler can recover the queued step.
 
+The replay step starts with a copy of the saved input, which it keeps across attempts. JSON `null` is a valid input. If a new step fails before it saves an input, the replay API returns `422` with a message explaining what is missing. Steps saved before input capture tracking was added keep their previous replay behavior.
+
 The replay panel and side-by-side comparison are planned. The planned **Replay from here** flow copies upstream steps as `succeeded` with their original outputs, then runs the chosen node and its downstream steps.
 
 ### B15. Eval Run Flow

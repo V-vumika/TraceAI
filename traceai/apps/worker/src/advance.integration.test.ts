@@ -215,6 +215,7 @@ it('executes a published workflow and persists inputs, the selected branch, and 
       expect.objectContaining({
         nodeId: 'llm',
         input: { answer: 8 },
+        inputCaptured: true,
         output: 'Mock response: Answer 8',
       }),
       expect.objectContaining({
@@ -229,18 +230,20 @@ it('executes a published workflow and persists inputs, the selected branch, and 
   ).toMatchObject({ status: 'succeeded' });
 }, 60000);
 
-it('executes a safe replay from the saved input and overrides, with no downstream steps', async () => {
+it.each([
+  { version: 5, input: { example: 'saved' }, expression: 'input.example', text: 'saved' },
+  { version: 6, input: null, expression: 'input', text: 'null' },
+])('executes a safe replay with saved input $text and no downstream steps', async ({ version, input, expression, text }) => {
   const originalId = randomUUID();
   const replayVersionId = randomUUID();
   const sourceStepId = randomUUID();
-  const input = { example: 'saved' };
   const trigger = { name: 'original' };
   const iteration = 2;
   const replay = await db.transaction(async (tx) => {
     await tx.insert(workflowVersions).values({
       id: replayVersionId,
       workflowId,
-      version: 5,
+      version,
       definition: {
         nodes: [
           { id: 'start', data: { nodeType: 'manual-trigger' } },
@@ -261,7 +264,7 @@ it('executes a safe replay from the saved input and overrides, with no downstrea
     });
     await tx.insert(stepRuns).values([
       { runId: originalId, nodeId: 'start', iteration, status: 'succeeded', output: { example: 'parent' } },
-      { id: sourceStepId, runId: originalId, nodeId: 'chat', iteration, status: 'failed', input },
+      { id: sourceStepId, runId: originalId, nodeId: 'chat', iteration, status: 'failed', input, inputCaptured: true },
     ]);
     return insertRun(tx, {
       workflowId,
@@ -271,7 +274,7 @@ it('executes a safe replay from the saved input and overrides, with no downstrea
         sourceStepId,
         contextRunId: originalId,
         contextIteration: iteration,
-        configOverrides: { prompt: '{{ input.example }} {{ trigger.name }} {{ nodes.start.output.example }}' },
+        configOverrides: { prompt: `{{ ${expression} }} {{ trigger.name }} {{ nodes.start.output.example }}` },
         safeMode: true,
       },
       steps: [{ nodeId: 'chat', status: 'queued', input }],
@@ -283,7 +286,7 @@ it('executes a safe replay from the saved input and overrides, with no downstrea
   await processStepJob(job(replay.runId, 'chat'), redis, executeClaimedStep, { enqueue });
 
   expect(await readSteps(replay.runId)).toMatchObject([
-    { nodeId: 'chat', status: 'succeeded', input, output: 'Mock response: saved original parent' },
+    { nodeId: 'chat', status: 'succeeded', input, inputCaptured: true, output: `Mock response: ${text} original parent` },
   ]);
   expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, replay.runId) }))
     .toMatchObject({ status: 'succeeded' });

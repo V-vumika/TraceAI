@@ -44,12 +44,12 @@ export async function insertRun(
   const rows = steps.map(({ nodeId, status, input: stepInput }) => {
     const step = { runId: run.id, nodeId, iteration: 0, status };
     if (status === 'succeeded') {
-      return { ...step, input, output: input, startedAt: now, finishedAt: now };
+      return { ...step, input, inputCaptured: true, output: input, startedAt: now, finishedAt: now };
     }
     if (status === 'queued') {
-      return { ...step, input: stepInput, queuedAt: now };
+      return { ...step, input: stepInput, inputCaptured: stepInput !== undefined, queuedAt: now };
     }
-    return step;
+    return { ...step, inputCaptured: false };
   });
   const inserted = await tx.insert(stepRuns).values(rows).returning(stepEventColumns);
   recordRunUpdate(tx, run);

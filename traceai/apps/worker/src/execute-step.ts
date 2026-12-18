@@ -101,7 +101,7 @@ export async function executeClaimedStep(
 
   const [saved] = await db
     .update(stepRuns)
-    .set({ input })
+    .set({ input: replay ? undefined : input, inputCaptured: true })
     .where(
       and(
         eq(stepRuns.id, step.id),
