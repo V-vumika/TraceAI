@@ -134,7 +134,7 @@
 - [x] **131.** POST /steps/:id/replay with configOverrides + safeMode
 - [x] **132.** Replay run with original input snapshot
 - [x] **133.** Safe mode uses mock() for side-effect nodes
-- [ ] **134.** Test: no real email/POST in safe mode
+- [x] **134.** Test: no real email/POST in safe mode
 - [ ] **135.** Replay panel: edit prompt/config, safe-mode toggle
 - [ ] **136.** Original vs replay output side by side
 - [ ] **137.** Apply change to draft

@@ -448,6 +448,8 @@ Common problems:
 
    Task 133 routes side-effect nodes through their registered `mock()` handlers in safe mode. HTTP returns a local fixture and LLM uses the mock provider. The worker rejects a side-effect node that has no handler pair. Unit tests covered mock selection and normal execution. Worker integration tests verified that replay still uses the saved input and mocked output.
 
+   Task 134 added an integration test from the replay API through the worker. A plain HTTP POST and an email-provider HTTPS POST complete in default safe mode with zero transport calls. Turning safe mode off reaches the HTTPS stub once with the saved email payload. The email scenario uses an HTTP workflow node. See [Step Replay Flow](./workflow.md#b14-step-replay-flow).
+
    Task 130 added the rerun endpoint. It starts a new run with the original saved workflow input and time limit, using the original version or a published version of the same workflow. API tests verified the saved snapshot, version restrictions, and that queued steps survive a dispatch failure. See [Debug a failed run](./workflow.md#a7-debug-a-failed-run-the-core-loop).
 
    Task 128 centers the failed node and opens the exact attempt with its error, input, saved configuration, and recorded prompt when available. The inspector also works for older runs with a step list. Task 129 adds plain-language hints for invalid JSON, HTTP 401, HTTP 429, and timeouts in the inspector and trace details. The saved error remains visible.

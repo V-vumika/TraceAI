@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createLocalCredentialKeyring, encryptCredential } from '@traceai/crypto';
 import { EventEmitter } from 'node:events';
-import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
+import { request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
 import { Queue, QueueEvents, Worker } from 'bullmq';
@@ -13,6 +13,7 @@ import {
   credentials,
   db,
   insertRun,
+  memberships,
   stepRuns,
   users,
   workflowRuns,
@@ -35,6 +36,7 @@ import { workspaceCredentials } from './credentials';
 import { createGraphRedis } from './graph-cache';
 import { createStepWorker, processStepJob } from './worker';
 
+vi.mock('node:http', { spy: true });
 vi.mock('node:https', { spy: true });
 
 const workspaceId = randomUUID();
@@ -291,6 +293,143 @@ it.each([
   expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, replay.runId) }))
     .toMatchObject({ status: 'succeeded' });
   expect(enqueue).not.toHaveBeenCalled();
+}, 60000);
+
+it('sends no HTTP or email-provider POST during safe replay', async () => {
+  vi.stubEnv('NODE_ENV', 'test');
+  vi.stubEnv('JWT_ACCESS_SECRET', 'local-replay-test-access-signing-secret');
+  vi.stubEnv('JWT_REFRESH_SECRET', 'local-replay-test-refresh-signing-secret');
+  const { app } = await import('../../api/src/server');
+  const userId = randomUUID();
+  const email = `replay-${userId}@example.test`;
+  const httpVersion = randomUUID();
+  const nodeId = 'send';
+  const mail = {
+    id: randomUUID(),
+    runId: randomUUID(),
+    input: {
+      url: 'https://mail.example.test/send',
+      body: { to: 'recipient@example.test', subject: 'Replay test' },
+    },
+  };
+  const sources = [
+    {
+      id: randomUUID(),
+      runId: randomUUID(),
+      input: { url: 'http://hooks.example.test/events', body: { event: 'sample' } },
+    },
+    mail,
+  ];
+  const plainHttp = vi.mocked(httpRequest).mockImplementation(() => {
+    throw new Error('Unexpected outbound HTTP request in the safe replay test.');
+  });
+  const sentBodies: unknown[] = [];
+  const https = vi.mocked(httpsRequest).mockImplementation(((
+    _url: URL,
+    _options: RequestOptions,
+    respond: (message: IncomingMessage) => void,
+  ) => {
+    const request = new EventEmitter() as ClientRequest;
+    request.end = ((body: string) => {
+      sentBodies.push(JSON.parse(body));
+      respond(Object.assign(Readable.from(['{"accepted":true}']), {
+        statusCode: 202,
+        headers: { 'content-type': 'application/json' },
+      }) as unknown as IncomingMessage);
+      return request;
+    }) as ClientRequest['end'];
+    return request;
+  }) as typeof httpsRequest);
+  const enqueue = vi.spyOn(StepDispatcher.prototype, 'enqueue').mockResolvedValue(undefined);
+
+  try {
+    await app.ready();
+    await db.transaction(async (tx) => {
+      await tx.insert(users).values({ id: userId, email, name: 'Replay test', passwordHash: 'unused' });
+      await tx.insert(memberships).values({ workspaceId, userId, role: 'owner' });
+      await tx.insert(workflowVersions).values({
+        id: httpVersion,
+        workflowId,
+        version: 7,
+        definition: {
+          nodes: [
+            { id: 'start', data: { nodeType: 'manual-trigger' } },
+            {
+              id: nodeId,
+              data: {
+                nodeType: 'http',
+                config: {
+                  method: 'POST',
+                  url: '{{ input.url }}',
+                  headers: '{"content-type":"application/json"}',
+                  body: '{{ input.body }}',
+                },
+              },
+            },
+          ],
+          edges: [{ id: 'start-send', source: 'start', target: nodeId }],
+        },
+      });
+      await tx.insert(workflowRuns).values(sources.map(({ runId }) => ({
+        id: runId, workflowId, workflowVersionId: httpVersion, status: 'failed',
+      })));
+      await tx.insert(stepRuns).values(sources.map((source) => ({
+        ...source, nodeId, status: 'failed', inputCaptured: true,
+      })));
+    });
+    runIds.push(...sources.map(({ runId }) => runId));
+
+    const headers = { authorization: `Bearer ${app.jwt.sign({ sub: userId, email })}` };
+    async function runReplay(stepId: string, output: unknown, safeMode?: boolean) {
+      enqueue.mockClear();
+      const response = await app.inject({
+        method: 'POST',
+        url: `/api/v1/steps/${stepId}/replay`,
+        headers,
+        payload: safeMode === undefined ? undefined : { safeMode },
+      });
+      expect(response.statusCode).toBe(202);
+      const { runId } = response.json<{ runId: string }>();
+      runIds.push(runId);
+      expect(enqueue).toHaveBeenCalledExactlyOnceWith([job(runId, nodeId)]);
+      const dispatch = enqueue.mock.calls[0]?.[0][0];
+      if (!dispatch) throw new Error('Expected a queued replay step.');
+      await processStepJob(dispatch, redis, executeClaimedStep, { enqueue: vi.fn() });
+      const snapshot = await app.inject({ method: 'GET', url: `/api/v1/runs/${runId}`, headers });
+      expect(snapshot.statusCode).toBe(200);
+      expect(snapshot.json()).toMatchObject({
+        run: { status: 'succeeded', mode: 'replay' },
+        steps: [{ nodeId, status: 'succeeded', output }],
+      });
+    }
+
+    for (const source of sources) {
+      await runReplay(source.id, { status: 200, headers: {}, body: null });
+      expect(plainHttp).not.toHaveBeenCalled();
+      expect(https).not.toHaveBeenCalled();
+    }
+
+    await runReplay(mail.id, {
+      status: 202,
+      headers: { 'content-type': 'application/json' },
+      body: { accepted: true },
+    }, false);
+    expect(https).toHaveBeenCalledExactlyOnceWith(
+      new URL(mail.input.url),
+      expect.objectContaining({ method: 'POST' }),
+      expect.any(Function),
+    );
+    expect(sentBodies).toEqual([mail.input.body]);
+  } finally {
+    plainHttp.mockRestore();
+    https.mockRestore();
+    enqueue.mockRestore();
+    vi.unstubAllEnvs();
+    await app.close();
+    await db.delete(memberships).where(eq(memberships.userId, userId));
+    await db.delete(users).where(eq(users.id, userId));
+    await redis.del(`graph:${httpVersion}`).catch(() => undefined);
+  }
 }, 60000);
 
 afterAll(async () => {

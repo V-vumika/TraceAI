@@ -552,6 +552,8 @@ sequenceDiagram
 
 Safe mode defaults to on. The worker calls the registered `mock()` handler for a side-effect node. HTTP validates its request config and returns a local `{ status: 200, headers: {}, body: null }` response without resolving the host or opening a connection. LLM uses the mock provider without looking up credentials. Logic and sandboxed JavaScript nodes still run normally. The worker reads the saved options on every attempt. If queue dispatch fails, the scheduler can recover the queued step.
 
+The worker integration test calls the replay API and passes the queued job to the worker. A plain HTTP POST and an HTTPS POST containing an email payload both complete in safe mode with zero outbound transport calls. An explicit `safeMode: false` replay reaches the test HTTPS transport with the expected email payload.
+
 The replay step starts with a copy of the saved input, which it keeps across attempts. JSON `null` is a valid input. If a new step fails before it saves an input, the replay API returns `422` with a message explaining what is missing. Steps saved before input capture tracking was added keep their previous replay behavior.
 
 The replay panel and side-by-side comparison are planned. The planned **Replay from here** flow copies upstream steps as `succeeded` with their original outputs, then runs the chosen node and its downstream steps.
