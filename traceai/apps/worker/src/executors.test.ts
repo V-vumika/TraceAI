@@ -641,17 +641,23 @@ it.each([
 it.each([
   [302, false],
   [400, false],
+  [401, false],
   [403, false],
   [408, true],
   [425, true],
   [429, true],
   [503, true],
 ])('classifies HTTP %i and preserves Retry-After', async (status, retryable) => {
+  const { setAttributes } = captureSpanAttributes();
   mockHttp(status, '{}', '8.8.8.8', '2');
   const node = context('http', { url: 'https://example.com' });
   await expect(executeNode(node)).resolves.toMatchObject({
     status: 'error',
     error: { code: 'http-error', retryable, details: { status, retryAfter: '2' } },
+  });
+  expect(setAttributes).toHaveBeenCalledWith({
+    'error.type': 'http-error',
+    'error.message': `HTTP request failed (HTTP ${status}).`,
   });
   expect(http).toHaveBeenCalledTimes(1);
 });
@@ -682,13 +688,32 @@ it.each([
 });
 
 it('treats malformed HTTP response JSON as non-retryable', async () => {
+  const { setAttributes } = captureSpanAttributes();
   mockHttp(200, 'not JSON', '8.8.8.8');
   await expect(executeNode(context('http', { url: 'https://example.com' }))).resolves.toMatchObject(
     {
       status: 'error',
-      error: { code: 'http-error', retryable: false },
+      error: { code: 'http-error', retryable: false, details: { reason: 'invalid-json' } },
     },
   );
+  expect(setAttributes).toHaveBeenCalledWith({
+    'error.type': 'http-error',
+    'error.message': 'The HTTP response contains invalid JSON.',
+  });
+});
+
+it('preserves invalid OpenAI JSON as a non-retryable failure with a safe trace message', async () => {
+  const { setAttributes } = captureSpanAttributes();
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('unparseable response text')));
+  await expect(executeNode(context('llm', { provider: 'openai', prompt: 'Classify' }), 'test-key'))
+    .resolves.toMatchObject({
+      status: 'error',
+      error: { code: 'provider-error', retryable: false, details: { reason: 'invalid-json' } },
+    });
+  expect(setAttributes).toHaveBeenCalledWith({
+    'error.type': 'provider-error',
+    'error.message': 'The model provider returned invalid JSON.',
+  });
 });
 
 it('runs JavaScript with JSON input and a bounded console in a separate runtime', async () => {

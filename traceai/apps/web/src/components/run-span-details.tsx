@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef } from 'react';
+import { RunErrorHint } from '@/components/run-error-hint';
 import { Button } from '@/components/ui/button';
 import { fetchRunSpan, type RunTraceSpan } from '@/lib/runs-api';
 import { formatSpanContent } from '@/lib/trace-links';
@@ -88,10 +89,13 @@ export function RunSpanDetails({ runId, span, focusDetails, linkedNode, close }:
             </dl>
           )}
           {item.status === 'error' && (
-            <div className="rounded-md border border-destructive/25 bg-destructive/5 p-3 text-sm">
-              <h4 className="font-medium text-destructive">Error</h4>
-              {item.errorType && <p className="mt-1 font-mono text-xs break-words">{item.errorType}</p>}
-              <p className="mt-1 whitespace-pre-wrap break-words">{item.errorMessage ?? 'No error message recorded.'}</p>
+            <div className="space-y-2">
+              <RunErrorHint error={{ code: item.errorType ?? (llm ? 'provider-error' : null), message: item.errorMessage }} />
+              <div className="rounded-md border border-destructive/25 bg-destructive/5 p-3 text-sm">
+                <h4 className="font-medium text-destructive">Error</h4>
+                {item.errorType && <p className="mt-1 font-mono text-xs break-words">{item.errorType}</p>}
+                <p className="mt-1 whitespace-pre-wrap break-words">{item.errorMessage ?? 'No error message recorded.'}</p>
+              </div>
             </div>
           )}
           {item.contentUnavailable ? (

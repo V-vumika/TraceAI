@@ -13,19 +13,22 @@ type ErrorOptions = {
   status?: number;
   retryable?: boolean;
   retryAfter?: string;
+  reason?: 'invalid-json';
 };
 
 export class OpenAIProviderError extends Error {
   readonly status?: number;
   readonly retryable: boolean;
   readonly retryAfter?: string;
+  readonly reason?: 'invalid-json';
 
-  constructor(message: string, { status, retryable = false, retryAfter }: ErrorOptions = {}) {
+  constructor(message: string, { status, retryable = false, retryAfter, reason }: ErrorOptions = {}) {
     super(message);
     this.name = 'OpenAIProviderError';
     this.status = status;
     this.retryable = retryable;
     this.retryAfter = retryAfter;
+    this.reason = reason;
   }
 }
 
@@ -69,9 +72,10 @@ export class OpenAIProvider implements LLMProvider {
       raw = await response.json();
     } catch (error) {
       signal.throwIfAborted();
-      throw new OpenAIProviderError('OpenAI returned an unreadable response.', {
-        retryable: !(error instanceof SyntaxError),
-      });
+      if (error instanceof SyntaxError) {
+        throw new OpenAIProviderError('OpenAI returned invalid JSON.', { reason: 'invalid-json' });
+      }
+      throw new OpenAIProviderError('OpenAI returned an unreadable response.', { retryable: true });
     }
     signal.throwIfAborted();
     return readResponse(raw);

@@ -16,10 +16,11 @@ const openai = new OpenAIProvider();
 
 function providerError(error: unknown, token: string | undefined) {
   if (error instanceof OpenAIProviderError) {
-    const { status, retryAfter } = error;
+    const { status, retryAfter, reason } = error;
     return new NodeExecutionError('provider-error', error.message, error.retryable, {
       status,
       retryAfter: token && retryAfter?.includes(token) ? undefined : retryAfter,
+      ...(reason && { reason }),
     });
   }
   if (error instanceof MockProviderError) {

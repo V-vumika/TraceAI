@@ -108,6 +108,8 @@ Owners can list key metadata with `GET /api/v1/workspaces/:workspaceId/api-keys`
 
 Open a failed run to center its failed step on the canvas and open the inspector. The inspector shows the attempt, error, saved input, and configuration from the version that ran. Use **Inspect failed step** to return to it after closing the inspector or looking at another node. Older runs without a canvas still open the failed step's details when a failed step was recorded.
 
+When the inspector or **Span details** recognizes invalid JSON, HTTP 401, HTTP 429, or a timeout, it shows a short explanation and a next step above the recorded error. You can still read the recorded error to see the details.
+
 For an LLM step, **Prompt** shows the recorded prompt from that attempt's model call. Prompts are available when content capture was enabled and the matching trace has arrived. Use **Retry prompt** if the content is late or temporarily unavailable.
 
 Scroll to **Trace** for the full run. **Waterfall** places bars on one timeline so you can see when spans started and overlapped. **Tree** groups each span under its parent and lets you fold or reopen branches. Both views show the span duration and status. If the trace is empty while spans are still arriving, select **Refresh trace**.

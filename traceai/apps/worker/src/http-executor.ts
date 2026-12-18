@@ -6,7 +6,7 @@ import type { ExecContext } from '@traceai/engine';
 import type { httpConfig } from '@traceai/nodes';
 import { SpanKind, withSpan, type Span } from '@traceai/telemetry/spans';
 import ipaddr from 'ipaddr.js';
-import { NodeExecutionError } from './execution-error';
+import { classifyExecutionError, NodeExecutionError, traceFailureSummary } from './execution-error';
 
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 const globalIpv6Prefix = ipaddr.IPv6.parse('2000::');
@@ -142,7 +142,15 @@ export async function executeHttp(
   return withSpan('http.client', {
     kind: SpanKind.CLIENT,
     attributes: { 'http.request.method': config.method },
-  }, (span) => sendHttp(config, url, headers, context.signal, span));
+  }, async (span) => {
+    try {
+      return await sendHttp(config, url, headers, context.signal, span);
+    } catch (error) {
+      const failure = classifyExecutionError(error, context.signal);
+      span.setAttributes({ 'error.type': failure.code, 'error.message': traceFailureSummary(failure) });
+      throw error;
+    }
+  });
 }
 
 async function sendHttp(
@@ -203,7 +211,9 @@ async function sendHttp(
       try {
         output = JSON.parse(text);
       } catch {
-        throw new NodeExecutionError('http-error', 'The HTTP response contains invalid JSON.');
+        throw new NodeExecutionError('http-error', 'The HTTP response contains invalid JSON.', false, {
+          reason: 'invalid-json',
+        });
       }
     }
     return { status, headers: response.headers, body: output };

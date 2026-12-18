@@ -129,7 +129,7 @@
 - [x] **126.** Basic Grafana dashboard
 - [x] **127.** Fix performance and UI rough edges
 - [x] **128.** Auto-focus failed step with error, input, config, prompt
-- [ ] **129.** Plain-language error hints (invalid JSON, 401, 429, timeout)
+- [x] **129.** Plain-language error hints (invalid JSON, 401, 429, timeout)
 - [ ] **130.** POST /runs/:id/rerun
 - [ ] **131.** POST /steps/:id/replay with configOverrides + safeMode
 - [ ] **132.** Replay run with original input snapshot

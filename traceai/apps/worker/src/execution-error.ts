@@ -13,6 +13,12 @@ const failureSummaries: Record<StepErrorCode, string> = {
 
 export function traceFailureSummary({ code, details }: Pick<StepError, 'code' | 'details'>): string {
   const summary = failureSummaries[code];
+  if ((code === 'http-error' || code === 'provider-error') && details &&
+    typeof details === 'object' && 'reason' in details && details.reason === 'invalid-json') {
+    return code === 'http-error'
+      ? 'The HTTP response contains invalid JSON.'
+      : 'The model provider returned invalid JSON.';
+  }
   // Only a known numeric HTTP status can add detail to the fixed summary.
   if ((code === 'http-error' || code === 'provider-error') && details &&
     typeof details === 'object' && 'status' in details &&

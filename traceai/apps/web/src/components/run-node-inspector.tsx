@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { RunErrorHint } from '@/components/run-error-hint';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
 import { fetchRunStep, type RunStep } from '@/lib/run-stream';
@@ -86,6 +87,7 @@ function StepData({ runId, selected, nodeType, promptSpanId, traceFetching, refr
         Iteration {data.iteration} · {data.status === 'retrying' ? 'Next attempt' : 'Attempt'}{' '}
         {data.attempt}
       </p>
+      <RunErrorHint error={data.error} />
       {data.status === 'failed' && <Detail title="Error" text={data.error == null ? 'No error recorded.' : json(data.error)} />}
       <Detail title="Input" text={json(data.input)} />
       <Detail title="Saved configuration" text={configuration ? json(configuration) : 'Saved configuration is unavailable.'} />
