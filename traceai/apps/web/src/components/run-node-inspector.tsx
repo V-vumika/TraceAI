@@ -5,21 +5,57 @@ import { useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
 import { fetchRunStep, type RunStep } from '@/lib/run-stream';
+import { fetchRunSpan } from '@/lib/runs-api';
+import { formatSpanContent } from '@/lib/trace-links';
 
 function Detail({ title, text }: { title: string; text: string }) {
   return (
     <section className="space-y-2">
       <h3 className="text-sm font-medium">{title}</h3>
-      <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">
+      <pre className="max-h-56 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-muted p-3 text-xs">
         {text}
       </pre>
     </section>
   );
 }
 
-const json = (value: unknown) => JSON.stringify(value, null, 2);
+const json = (value: unknown) => JSON.stringify(value, null, 2) ?? 'Not recorded.';
 
-function StepData({ runId, selected }: { runId: string; selected: RunStep }) {
+type PromptProps = {
+  nodeType?: string | undefined;
+  promptSpanId?: string | undefined;
+  traceFetching: boolean;
+  refreshTrace: () => void;
+};
+
+function PromptStatus({ text, retry }: { text: string; retry?: (() => void) | undefined }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-medium">Prompt</h3>
+      <p role="status" className="text-sm text-muted-foreground">{text}</p>
+      {retry && <Button type="button" variant="outline" size="sm" onClick={retry}>Retry prompt</Button>}
+    </section>
+  );
+}
+
+function RecordedPrompt({ runId, spanId }: { runId: string; spanId: string }) {
+  const query = useQuery({
+    queryKey: ['run-span', runId, spanId],
+    queryFn: ({ signal }) => fetchRunSpan(runId, spanId, signal),
+    retry: false,
+  });
+  const span = query.data?.span;
+  if (query.isPending) return <PromptStatus text="Loading recorded prompt…" />;
+  if (query.isError || span?.contentUnavailable) {
+    return <PromptStatus text="Recorded prompt is temporarily unavailable."
+      retry={query.isFetching ? undefined : () => { void query.refetch(); }} />;
+  }
+  return <Detail title="Prompt" text={span?.input == null ? 'No prompt recorded for this attempt.' : formatSpanContent(span.input)} />;
+}
+
+function StepData({ runId, selected, nodeType, promptSpanId, traceFetching, refreshTrace }: {
+  runId: string; selected: RunStep;
+} & PromptProps) {
   const { data, isPending, isError } = useQuery({
     queryKey: ['run-step', runId, selected.id, selected.attempt, selected.status],
     queryFn: ({ signal }) => fetchRunStep(runId, selected.id, signal),
@@ -42,19 +78,29 @@ function StepData({ runId, selected }: { runId: string; selected: RunStep }) {
       </p>
     );
 
+  const configuration = data.configuration;
+  const llm = configuration?.nodeType === 'llm' || nodeType === 'llm';
   return (
     <>
       <p className="text-sm text-muted-foreground">
         Iteration {data.iteration} · {data.status === 'retrying' ? 'Next attempt' : 'Attempt'}{' '}
         {data.attempt}
       </p>
+      {data.status === 'failed' && <Detail title="Error" text={data.error == null ? 'No error recorded.' : json(data.error)} />}
       <Detail title="Input" text={json(data.input)} />
+      <Detail title="Saved configuration" text={configuration ? json(configuration) : 'Saved configuration is unavailable.'} />
+      {promptSpanId ? <RecordedPrompt runId={runId} spanId={promptSpanId} /> : llm && (
+        <PromptStatus
+          text={traceFetching ? 'Checking the trace for a recorded prompt…' : 'No prompt recorded for this attempt.'}
+          retry={traceFetching ? undefined : refreshTrace}
+        />
+      )}
       <Detail title="Output" text={json(data.output)} />
       <Detail
         title={data.status === 'retrying' ? 'Previous attempt logs' : 'Logs'}
         text={data.logs?.length ? data.logs.join('\n') : 'No logs recorded.'}
       />
-      <Detail title="Error" text={data.error === null ? 'No error recorded.' : json(data.error)} />
+      {data.status !== 'failed' && <Detail title="Error" text={data.error == null ? 'No error recorded.' : json(data.error)} />}
     </>
   );
 }
@@ -65,22 +111,24 @@ export function RunNodeInspector({
   step,
   viewSpan,
   onClose,
+  ...promptProps
 }: {
   runId: string;
   label: string;
   step: RunStep | undefined;
   viewSpan?: ((trigger: HTMLButtonElement) => void) | undefined;
   onClose: () => void;
-}) {
+} & PromptProps) {
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), []);
 
   return (
     <aside aria-label="Node inspector" className="min-w-0 space-y-4 rounded-lg border p-4">
       <div className="flex items-start justify-between gap-2">
-        <h2 ref={title} tabIndex={-1} className="break-all font-semibold">
-          {label}
-        </h2>
+        <div className="min-w-0">
+          {step?.status === 'failed' && <p className="text-sm font-medium text-destructive">Failed step</p>}
+          <h2 ref={title} tabIndex={-1} className="break-words font-semibold">{label}</h2>
+        </div>
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>
           Close
         </Button>
@@ -91,7 +139,7 @@ export function RunNodeInspector({
         </Button>
       )}
       {step ? (
-        <StepData runId={runId} selected={step} />
+        <StepData runId={runId} selected={step} {...promptProps} />
       ) : (
         <p className="text-sm text-muted-foreground">No step record yet.</p>
       )}

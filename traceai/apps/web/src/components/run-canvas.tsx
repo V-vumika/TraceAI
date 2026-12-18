@@ -16,6 +16,7 @@ import { buildRunCanvasNodes, type RunGraph, type RunSnapshot } from '@/lib/run-
 import { cn } from '@/lib/utils';
 
 export type InspectNode = (nodeId: string, trigger: HTMLButtonElement) => void;
+export type RunCanvasFocus = { nodeId: string; focusButton?: boolean };
 type RunCanvasNode = Node<
   WorkflowNodeData & { inspected: boolean; linked: boolean; onInspect: InspectNode },
   'workflow'
@@ -54,7 +55,7 @@ export function RunCanvas({
   steps: RunSnapshot['steps'];
   inspectedNodeId: string | null;
   linkedNodeId: string | null;
-  focusRequest: { nodeId: string } | null;
+  focusRequest: RunCanvasFocus | null;
   onInspect: InspectNode;
 }) {
   const canvas = useRef<HTMLDivElement>(null);
@@ -81,10 +82,12 @@ export function RunCanvas({
 
   useEffect(() => {
     if (!flow || !focusRequest) return;
-    const { nodeId } = focusRequest;
+    const { nodeId, focusButton: shouldFocusButton = true } = focusRequest;
     let active = true;
     const focusButton = () => {
-      if (active) canvas.current?.querySelector<HTMLButtonElement>(`button[data-run-node="${CSS.escape(nodeId)}"]`)?.focus();
+      if (active && shouldFocusButton) {
+        canvas.current?.querySelector<HTMLButtonElement>(`button[data-run-node="${CSS.escape(nodeId)}"]`)?.focus();
+      }
     };
     void flow.fitView({ nodes: [{ id: nodeId }], maxZoom: 1.25, padding: 0.45 }).then(focusButton, focusButton);
     return () => { active = false; };

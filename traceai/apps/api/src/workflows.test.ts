@@ -420,6 +420,58 @@ describe("Workflow routes", () => {
     expect((await app.inject({ method: "GET", url: `/api/v1/runs/${run.id}/steps/invalid`, headers: owner })).statusCode).toBe(400);
   });
 
+  it("identifies the failed step and exposes only its workspace-scoped saved configuration", async () => {
+    const httpNode = {
+      ...llmNode,
+      id: "request",
+      data: {
+        nodeType: "http", label: "Request",
+        config: {
+          method: "POST", url: "https://user:private-password@example.test/private-path?key=private-key",
+          headers: '{"Authorization":"private-header"}', body: '{"secret":"private-body"}',
+        },
+        settings: { continueOnError: true },
+      },
+    };
+    const otherNode = { ...llmNode, id: "other" };
+    const versionId = await storeVersion(91, {
+      ...fullGraph,
+      nodes: [...fullGraph.nodes, httpNode, otherNode],
+    });
+    const finishedAt = new Date("2026-12-18T08:00:00.000Z");
+    const [run] = await db.insert(workflowRuns).values({
+      workflowId, workflowVersionId: versionId, status: "failed", finishedAt,
+    }).returning();
+    if (!run) throw new Error("Expected a failed run fixture.");
+    const [tolerated, failed] = await db.insert(stepRuns).values([
+      { runId: run.id, nodeId: httpNode.id, status: "failed", finishedAt },
+      { runId: run.id, nodeId: llmNode.id, status: "failed", finishedAt, iteration: 1, attempt: 2 },
+      { runId: run.id, nodeId: otherNode.id, status: "failed", finishedAt: new Date(finishedAt.getTime() + 1000) },
+    ]).returning();
+    if (!tolerated || !failed) throw new Error("Expected failed step fixtures.");
+
+    const path = `/api/v1/runs/${run.id}`;
+    const summary = await app.inject({ method: "GET", url: path, headers: owner });
+    expect(summary.statusCode).toBe(200);
+    expect(summary.json().failedStepId).toBe(failed.id);
+    expect(summary.json().graph.nodes[1].data).toEqual({ label: "LLM", nodeType: "llm" });
+
+    const read = (stepId: string, headers: AuthHeaders) =>
+      app.inject({ method: "GET", url: `${path}/steps/${stepId}`, headers });
+    const llm = await read(failed.id, owner);
+    expect(llm.statusCode).toBe(200);
+    expect(llm.json().step.configuration).toEqual({
+      nodeType: "llm",
+      config: { provider: "mock", model: "mock-1", temperature: 0.7, maxTokens: 512 },
+      settings: llmNode.data.settings,
+    });
+    const http = await read(tolerated.id, owner);
+    expect(http.statusCode).toBe(200);
+    expect(http.json().step.configuration.config).toEqual({ method: "POST", host: "example.test" });
+    expect(http.body).not.toContain("private-");
+    expect((await read(failed.id, stranger)).statusCode).toBe(404);
+  });
+
   it("queues an any-mode merge directly from the trigger while its other parent waits", async () => {
     const versionId = await storeVersion(6, {
       nodes: [

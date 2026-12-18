@@ -23,6 +23,7 @@ export type RunStepDetails = RunStep & {
   output: unknown;
   logs: string[] | null;
   error: unknown;
+  configuration?: { nodeType: string; config?: unknown; settings?: unknown };
 };
 
 export type RunSnapshot = {
@@ -34,8 +35,15 @@ export type RunSnapshot = {
     finishedAt: string | null;
   };
   steps: RunStep[];
+  failedStepId?: string;
   graph?: RunGraph;
 };
+
+export function failedRunStep(snapshot: RunSnapshot) {
+  if (snapshot.run.status !== 'failed') return;
+  return snapshot.steps.find((step) => step.id === snapshot.failedStepId && step.status === 'failed')
+    ?? snapshot.steps.findLast((step) => step.status === 'failed');
+}
 
 export type RunConnection = 'connecting' | 'live' | 'reconnecting';
 

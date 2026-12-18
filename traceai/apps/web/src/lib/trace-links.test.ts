@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RunStep } from './run-stream';
 import type { RunTraceSpan } from './runs-api';
-import { nodeForSpan, spanAncestorIds, spanForStep } from './trace-links';
+import { formatSpanContent, llmSpanForStep, nodeForSpan, spanAncestorIds, spanForStep } from './trace-links';
 
 const sample: RunTraceSpan = {
   spanId: 'selected-step',
@@ -31,6 +31,18 @@ function index(...spans: RunTraceSpan[]) {
 }
 
 describe('Canvas and trace links', () => {
+  it('uses the model call under the exact attempt and leaves ambiguous prompts unavailable', () => {
+    const call = { ...sample, kind: 'llm' as const, spanId: 'chat', parentSpanId: sample.spanId };
+    const previous = { ...call, spanId: 'earlier-chat', parentSpanId: 'earlier-step' };
+    const duplicate = { ...call, spanId: 'another-chat' };
+    expect(llmSpanForStep(sample, index(previous, call))).toBe(call);
+    expect(llmSpanForStep(sample, index(previous))).toBeUndefined();
+    expect(llmSpanForStep(sample, index(call, duplicate))).toBeUndefined();
+    expect(formatSpanContent('{"a":1}')).toBe('{\n  "a": 1\n}');
+    expect(formatSpanContent('[{"role":"user","parts":[{"type":"text","content":"Recorded prompt"}]}]'))
+      .toBe('Recorded prompt');
+  });
+
   it('links the saved span even when another iteration has a span for the same node and attempt', () => {
     const earlier = { ...sample, spanId: 'earlier-step' };
     const steps = [{ ...step, id: 'older', iteration: 1, spanId: earlier.spanId }, step];

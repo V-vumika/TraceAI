@@ -14,7 +14,10 @@ import {
   type RunTransaction,
 } from "@traceai/db";
 import { GraphCompilationError, planInitialSteps, type RunTriggerType } from "@traceai/engine";
-import { nextCronFire, scheduleConfig, type Graph, type GraphNode } from "@traceai/nodes";
+import {
+  commonSettingsSchema, getNodeDefinition, httpConfig, llmConfig, nextCronFire,
+  scheduleConfig, type Graph, type GraphNode,
+} from "@traceai/nodes";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 
@@ -43,6 +46,69 @@ const runGraphSchema = z.object({
     }),
   ),
 });
+
+const savedGraph = z.object({ nodes: z.array(z.unknown()) });
+const savedNode = z.object({
+  id: z.string(),
+  data: z.object({ nodeType: z.string(), config: z.unknown().optional(), settings: z.unknown().optional() }),
+});
+const failureSettings = commonSettingsSchema.pick({ continueOnError: true });
+const llmDetails = llmConfig.omit({ prompt: true, credentialId: true });
+const httpDetails = httpConfig.pick({ method: true, url: true });
+
+function savedRunNodes(definition: unknown) {
+  const graph = savedGraph.safeParse(definition);
+  return (graph.data?.nodes ?? []).flatMap((node) => {
+    const parsed = savedNode.safeParse(node);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+
+function httpHost(address: string): string | undefined {
+  try {
+    const url = new URL(address);
+    if (url.protocol === "http:" || url.protocol === "https:") return url.host;
+  } catch {
+    // Unresolved templates and invalid addresses have no displayable host.
+  }
+  return undefined;
+}
+
+function stepConfiguration(definition: unknown, nodeId: string) {
+  const node = savedRunNodes(definition).find(({ id }) => id === nodeId);
+  if (!node) return;
+  const { nodeType, config, settings } = node.data;
+  const parsedSettings = commonSettingsSchema.safeParse(settings ?? {});
+  const result = {
+    nodeType,
+    ...(parsedSettings.success && { settings: parsedSettings.data }),
+  };
+  if (nodeType === "http") {
+    const request = httpDetails.safeParse(config);
+    if (!request.success) return result;
+    const host = httpHost(request.data.url);
+    return { ...result, config: { method: request.data.method, ...(host && { host }) } };
+  }
+  const schema = nodeType === "llm" ? llmDetails : getNodeDefinition(nodeType)?.configSchema;
+  const parsedConfig = schema?.safeParse(config ?? {});
+  return { ...result, ...(parsedConfig?.success && { config: parsedConfig.data }) };
+}
+
+function failedStepId(
+  steps: { id: string; nodeId: string; status: string; finishedAt: Date | null }[],
+  definition: unknown,
+  runFinishedAt: Date | null,
+) {
+  const tolerated = new Set(savedRunNodes(definition)
+    .filter(({ data }) => failureSettings.safeParse(data.settings ?? {}).data?.continueOnError)
+    .map(({ id }) => id));
+  const failures = steps.filter(({ status }) => status === "failed")
+    .sort((a, b) => (b.finishedAt?.getTime() ?? 0) - (a.finishedAt?.getTime() ?? 0));
+  const fatal = failures.filter(({ nodeId }) => !tolerated.has(nodeId));
+  const cutoff = runFinishedAt?.getTime() ?? Infinity;
+  const cause = fatal.find(({ finishedAt }) => (finishedAt?.getTime() ?? Infinity) <= cutoff);
+  return (cause ?? fatal[0] ?? failures[0])?.id;
+}
 
 function runWorkspaceScope(access: RunAccess) {
   if ("workspaceId" in access) return eq(workflows.workspaceId, access.workspaceId);
@@ -83,12 +149,23 @@ export async function readRunStep(runId: string, stepId: string, userId: string)
       output: stepRuns.output,
       logs: stepRuns.logs,
       error: stepRuns.error,
+      definition: workflowVersions.definition,
     })
     .from(stepRuns)
     .innerJoin(workflowRuns, eq(workflowRuns.id, stepRuns.runId))
     .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+    .leftJoin(
+      workflowVersions,
+      and(
+        eq(workflowVersions.id, workflowRuns.workflowVersionId),
+        eq(workflowVersions.workflowId, workflowRuns.workflowId),
+      ),
+    )
     .where(and(eq(stepRuns.id, stepId), eq(stepRuns.runId, runId), runWorkspaceScope({ userId })));
-  return step;
+  if (!step) return;
+  const { definition, ...details } = step;
+  const configuration = stepConfiguration(definition, details.nodeId);
+  return { ...details, ...(configuration && { configuration }) };
 }
 
 export async function readRunTraceScope(runId: string, userId: string) {
@@ -146,13 +223,20 @@ export async function readRun(runId: string, access: RunAccess) {
           attempt: stepRuns.attempt,
           spanId: stepRuns.spanId,
           status: stepRuns.status,
+          finishedAt: stepRuns.finishedAt,
           output: stepRuns.output,
           error: stepRuns.error,
         })
         .from(stepRuns)
         .where(eq(stepRuns.runId, run.id))
         .orderBy(stepRuns.iteration, stepRuns.nodeId);
-      return { run: { ...run, mode }, steps, ...(graph.success && { graph: graph.data }) };
+      const failedId = run.status === "failed" ? failedStepId(steps, definition, run.finishedAt) : undefined;
+      return {
+        run: { ...run, mode },
+        steps,
+        ...(failedId && { failedStepId: failedId }),
+        ...(graph.success && { graph: graph.data }),
+      };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );

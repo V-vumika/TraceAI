@@ -1,11 +1,22 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from './api';
-import { buildRunCanvasNodes, watchRun, type fetchRun, type RunSnapshot } from './run-stream';
+import { buildRunCanvasNodes, failedRunStep, watchRun, type fetchRun, type RunSnapshot } from './run-stream';
 
 const runId = '4f6272e1-758a-4cac-983c-62988feaebcd';
 const snapshot = (status: string): RunSnapshot => ({
   run: { id: runId, workflowId: 'workflow', status, finishedAt: null },
   steps: [],
+});
+
+it('prefers the API-selected failed attempt and falls back to a recorded failure for older snapshots', () => {
+  const selected = { id: 'selected', nodeId: 'llm', iteration: 1, status: 'failed', attempt: 2 };
+  const later = { id: 'later', nodeId: 'http', iteration: 2, status: 'failed', attempt: 1 };
+  const retrying = { ...later, id: 'retrying', status: 'retrying' };
+  const failed = { ...snapshot('failed'), steps: [selected, later, retrying] };
+  expect(failedRunStep({ ...failed, failedStepId: selected.id })).toBe(selected);
+  expect(failedRunStep({ ...failed, failedStepId: retrying.id })).toBe(later);
+  expect(failedRunStep({ ...snapshot('succeeded'), steps: [selected] })).toBeUndefined();
+  expect(failedRunStep({ ...snapshot('failed'), steps: [retrying] })).toBeUndefined();
 });
 
 it('updates canvas badges from the newest iteration and leaves missing steps idle', () => {

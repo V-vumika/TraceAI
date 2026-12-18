@@ -2,28 +2,14 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef } from 'react';
-import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { fetchRunSpan, type RunTraceSpan } from '@/lib/runs-api';
+import { formatSpanContent } from '@/lib/trace-links';
 
 const tokens = new Intl.NumberFormat();
 const currency = new Intl.NumberFormat(undefined, {
   style: 'currency', currency: 'USD', maximumFractionDigits: 6,
 });
-const textMessage = z.tuple([
-  z.object({ role: z.enum(['user', 'assistant']), parts: z.tuple([z.object({ type: z.literal('text'), content: z.string() })]) }),
-]);
-
-function displayContent(value: string) {
-  try {
-    const json: unknown = JSON.parse(value);
-    const text = textMessage.safeParse(json);
-    return text.success ? text.data[0].parts[0].content : JSON.stringify(json, null, 2);
-  } catch {
-    return value;
-  }
-}
-
 function Payload({ label, text }: { label: string; text: string | null }) {
   return (
     <section className="min-w-0 space-y-2">
@@ -31,7 +17,7 @@ function Payload({ label, text }: { label: string; text: string | null }) {
       {text === null
         ? <p className="text-sm text-muted-foreground">Not recorded</p>
         : <pre className="max-h-60 overflow-auto rounded-md border bg-background p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
-            {displayContent(text)}
+            {formatSpanContent(text)}
           </pre>}
     </section>
   );

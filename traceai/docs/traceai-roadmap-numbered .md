@@ -128,7 +128,7 @@
 - [x] **125.** prom-client metrics (steps, queue, reconciler, ingest)
 - [x] **126.** Basic Grafana dashboard
 - [x] **127.** Fix performance and UI rough edges
-- [ ] **128.** Auto-focus failed step with error, input, config, prompt
+- [x] **128.** Auto-focus failed step with error, input, config, prompt
 - [ ] **129.** Plain-language error hints (invalid JSON, 401, 429, timeout)
 - [ ] **130.** POST /runs/:id/rerun
 - [ ] **131.** POST /steps/:id/replay with configOverrides + safeMode

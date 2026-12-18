@@ -1,5 +1,23 @@
+import { z } from 'zod';
 import type { RunStep } from './run-stream';
 import type { RunTraceSpan } from './runs-api';
+
+const textMessage = z.tuple([
+  z.object({
+    role: z.enum(['user', 'assistant']),
+    parts: z.tuple([z.object({ type: z.literal('text'), content: z.string() })]),
+  }),
+]);
+
+export function formatSpanContent(value: string) {
+  try {
+    const json: unknown = JSON.parse(value);
+    const text = textMessage.safeParse(json);
+    return text.success ? text.data[0].parts[0].content : JSON.stringify(json, null, 2);
+  } catch {
+    return value;
+  }
+}
 
 export function* spanAncestorIds(span: RunTraceSpan, spans: ReadonlyMap<string, RunTraceSpan>) {
   const visited = new Set([span.spanId]);
@@ -43,6 +61,16 @@ export function spanForStep(
   for (const span of spans.values()) {
     if (span.kind !== 'step' || span.nodeId !== step.nodeId || span.attempt !== step.attempt) continue;
     if (match) return undefined;
+    match = span;
+  }
+  return match;
+}
+
+export function llmSpanForStep(stepSpan: RunTraceSpan, spans: ReadonlyMap<string, RunTraceSpan>) {
+  let match: RunTraceSpan | undefined;
+  for (const span of spans.values()) {
+    if (span.kind !== 'llm' || span.parentSpanId !== stepSpan.spanId) continue;
+    if (match) return;
     match = span;
   }
   return match;

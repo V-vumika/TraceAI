@@ -4,12 +4,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApiError } from '@/lib/api';
-import { fetchRun, latestRunSteps, watchRun, type RunConnection } from '@/lib/run-stream';
-import { RunCanvas } from '@/components/run-canvas';
+import { failedRunStep, fetchRun, latestRunSteps, watchRun, type RunConnection, type RunStep } from '@/lib/run-stream';
+import { RunCanvas, type RunCanvasFocus } from '@/components/run-canvas';
 import { RunNodeInspector } from '@/components/run-node-inspector';
 import { RunTrace, type TraceSelection } from '@/components/run-trace';
+import { Button } from '@/components/ui/button';
 import { fetchRunTrace } from '@/lib/runs-api';
-import { nodeForSpan, spanAncestorIds, spanForStep } from '@/lib/trace-links';
+import { llmSpanForStep, nodeForSpan, spanAncestorIds, spanForStep } from '@/lib/trace-links';
 import { cn } from '@/lib/utils';
 
 const connectionLabel = {
@@ -26,8 +27,10 @@ export function RunStatus({ runId }: { runId: string }) {
   const [inspected, setInspected] = useState<{ nodeId: string; stepId?: string } | null>(null);
   const [selection, setSelection] = useState<TraceSelection | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const [canvasFocus, setCanvasFocus] = useState<{ nodeId: string } | null>(null);
+  const [canvasFocus, setCanvasFocus] = useState<RunCanvasFocus | null>(null);
+  const hasInspected = useRef(false);
   const inspectorTrigger = useRef<HTMLButtonElement>(null);
+  const failureTrigger = useRef<HTMLButtonElement>(null);
   const spanTrigger = useRef<HTMLButtonElement>(null);
   const { data } = useQuery({
     queryKey: ['run', runId],
@@ -51,15 +54,25 @@ export function RunStatus({ runId }: { runId: string }) {
     return nodes;
   }, [data?.steps]);
   const latestSteps = useMemo(() => latestRunSteps(data?.steps ?? []), [data?.steps]);
+  const failure = data && failedRunStep(data);
   const inspect = useCallback((nodeId: string, trigger: HTMLButtonElement, stepId?: string) => {
+    hasInspected.current = true;
     inspectorTrigger.current = trigger;
+    setCanvasFocus(null);
     setInspected({ nodeId, stepId });
+  }, []);
+  const inspectFailure = useCallback((step: RunStep, trigger?: HTMLButtonElement) => {
+    hasInspected.current = true;
+    inspectorTrigger.current = trigger ?? null;
+    setInspected({ nodeId: step.nodeId, stepId: step.id });
+    setCanvasFocus({ nodeId: step.nodeId, focusButton: false });
   }, []);
   const inspectedNode = data?.graph?.nodes.find((node) => node.id === inspected?.nodeId);
   const inspectedStep = inspected?.stepId
     ? data?.steps.find((step) => step.id === inspected.stepId)
     : inspected && latestSteps.get(inspected.nodeId);
   const inspectedSpan = inspectedStep && !trace.isError && spanForStep(inspectedStep, data?.steps ?? [], spansById);
+  const promptSpan = inspectedSpan && llmSpanForStep(inspectedSpan, spansById);
   const selectedSpan = selection && !trace.isError ? spansById.get(selection.spanId) : undefined;
   const linkedNodeId = selectedSpan ? nodeForSpan(selectedSpan, spansById, stepNodes) : null;
   const linkedNode = data?.graph?.nodes.find((node) => node.id === linkedNodeId);
@@ -81,11 +94,15 @@ export function RunStatus({ runId }: { runId: string }) {
         snapshot: (snapshot) => {
           client.setQueryData(['run', runId], snapshot);
           setLoaded(true);
+          if (!hasInspected.current) {
+            const failed = failedRunStep(snapshot);
+            if (failed) inspectFailure(failed);
+          }
         },
         connection: setConnection,
         error: setError,
       }),
-    [client, runId],
+    [client, inspectFailure, runId],
   );
 
   return (
@@ -114,9 +131,15 @@ export function RunStatus({ runId }: { runId: string }) {
           {loaded && data && (
             <div className={cn('grid gap-4', inspected && 'lg:grid-cols-[minmax(0,1fr)_22rem]')}>
               <section aria-label="Run status" className="overflow-hidden rounded-lg border">
-                <h2 className="border-b px-4 py-3 font-medium capitalize">
-                  {data.run.status.replaceAll('_', ' ')}
-                </h2>
+                <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+                  <h2 className="font-medium capitalize">{data.run.status.replaceAll('_', ' ')}</h2>
+                  {failure && (
+                    <Button ref={failureTrigger} type="button" variant="outline" size="sm"
+                      onClick={(event) => inspectFailure(failure, event.currentTarget)}>
+                      Inspect failed step
+                    </Button>
+                  )}
+                </header>
                 {data.graph?.nodes.length ? (
                   <RunCanvas
                     graph={data.graph}
@@ -152,10 +175,16 @@ export function RunStatus({ runId }: { runId: string }) {
                   runId={runId}
                   label={inspectedNode?.data.label || inspected.nodeId}
                   step={inspectedStep ?? undefined}
+                  nodeType={inspectedNode?.data.nodeType}
+                  promptSpanId={promptSpan ? promptSpan.spanId : undefined}
+                  traceFetching={trace.isFetching}
+                  refreshTrace={() => { void trace.refetch(); }}
                   viewSpan={inspectedSpan ? viewInspectedSpan : undefined}
                   onClose={() => {
                     setInspected(null);
-                    inspectorTrigger.current?.focus();
+                    setCanvasFocus(null);
+                    if (inspectorTrigger.current?.isConnected) inspectorTrigger.current.focus();
+                    else failureTrigger.current?.focus();
                   }}
                 />
               )}

@@ -106,7 +106,11 @@ Owners can list key metadata with `GET /api/v1/workspaces/:workspaceId/api-keys`
 
 ### A7. Debug a Failed Run (the core loop)
 
-Open a run and scroll to **Trace**. **Waterfall** places bars on one timeline so you can see when spans started and overlapped. **Tree** groups each span under its parent and lets you fold or reopen branches. Both views show the span duration and status. If the trace is empty while spans are still arriving, select **Refresh trace**.
+Open a failed run to center its failed step on the canvas and open the inspector. The inspector shows the attempt, error, saved input, and configuration from the version that ran. Use **Inspect failed step** to return to it after closing the inspector or looking at another node. Older runs without a canvas still open the failed step's details when a failed step was recorded.
+
+For an LLM step, **Prompt** shows the recorded prompt from that attempt's model call. Prompts are available when content capture was enabled and the matching trace has arrived. Use **Retry prompt** if the content is late or temporarily unavailable.
+
+Scroll to **Trace** for the full run. **Waterfall** places bars on one timeline so you can see when spans started and overlapped. **Tree** groups each span under its parent and lets you fold or reopen branches. Both views show the span duration and status. If the trace is empty while spans are still arriving, select **Refresh trace**.
 
 Click a span name in either view to open **Span details**. For an LLM call, the panel shows the provider, model, token counts, estimated cost, and any recorded error. The worker stores new prompt and response text when `TRACE_CAPTURE_LLM_CONTENT=true`. Restart the worker after changing the setting, then run a workflow again. If stored text is temporarily unavailable, select **Retry content**.
 
@@ -114,8 +118,8 @@ To move from the canvas to the trace, select a node and choose **View span** in 
 
 ```
 Alert in Slack / failed run in the explorer
-  → Open run → trace waterfall + canvas overlay; failed step highlighted
-  → Click failed step → see error, input snapshot, config, prompt, raw response
+  → Open run → failed step centered and inspector opened
+  → Read the error, saved input, configuration, and recorded prompt
   → Diagnose (e.g., the LLM returned invalid JSON)
   → Click "Replay step"
        → edit prompt / config in the replay panel
