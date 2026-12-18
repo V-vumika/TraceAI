@@ -730,6 +730,8 @@ The web dashboard at `/dashboard` uses the existing workspace metrics API. Its s
 
 The Dashboard's node rankings request `groupBy=workflow_node` with `step_errors`, `step_p95`, or `cost_usd`. The API groups by workflow and node ID, returns `workflowId` alongside the node ID in `key`, and returns up to ten points per metric in descending order. Failed steps and p95 latency use the step rollups. Cost ranks sum the latest node cost snapshot. That snapshot includes recorded zero estimates and omits calls with missing prices or unresolved node IDs.
 
+The Dashboard requests eight chart metrics first when the rankings are well below the viewport. The three ranking requests start when the user approaches that section and use the current filters. Chart data tables mount when opened and use the chart's existing results.
+
 Dashboard queries use one ClickHouse processing thread each because the panels request metrics in parallel. For ranges of at least seven days, matching run summaries, matching token and cost totals, and the two step rankings can each share a read. Run latency percentiles also share a read for shorter ranges. Each shared read ends when the query finishes. Long ranges use daily projections for complete days, hourly projections for the remaining complete hours, and minute rows for at most two partial hours. Requests grouped by hour skip the daily projections. Requests grouped by minute keep minute resolution. Counters are summed and latency states are merged across buckets. Node cost rankings use separate range reads for the complete hours and partial-hour totals in the cost snapshot. The API performs these reads without `FINAL`. See the [30-day Dashboard benchmark](./workflow.md#30-day-dashboard-benchmark).
 
 **Debug & improve**

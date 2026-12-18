@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { MetricsChart } from '@/components/metrics-chart';
 import { NodeRankings } from '@/components/node-rankings';
@@ -14,6 +14,14 @@ import { fetchWorkflows, fetchWorkspaces, type WorkspaceSummary } from '@/lib/wo
 
 const selectStyle = 'min-w-0 rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const filterSelectStyle = `h-9 w-full ${selectStyle}`;
+const windowEndFormat = new Intl.DateTimeFormat('en', {
+  month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC',
+});
+
+function RefreshButton({ workspaceId, onRefresh }: { workspaceId: string; onRefresh: () => void }) {
+  const isFetching = useIsFetching({ queryKey: ['dashboard-metric', workspaceId] }) > 0;
+  return <Button type="button" variant="outline" size="lg" disabled={isFetching} onClick={onRefresh}>Refresh</Button>;
+}
 
 function WorkspaceDashboard({ workspaceId, workspaceControl }: { workspaceId: string; workspaceControl: React.ReactNode }) {
   const client = useQueryClient();
@@ -50,14 +58,20 @@ function WorkspaceDashboard({ workspaceId, workspaceControl }: { workspaceId: st
             Workflow
             <select className={filterSelectStyle} value={mode === 'external' ? '' : workflowId}
               disabled={workflows.isPending || workflows.isError || mode === 'external'}
-              onChange={(event) => setWorkflowId(event.target.value)}>
+              onChange={(event) => {
+                setWorkflowId(event.target.value);
+                setNow(Date.now());
+              }}>
               <option value="">All workflows</option>
               {workflows.data?.workflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
             </select>
           </label>
           <label className="grid min-w-0 gap-1.5 text-sm font-medium">
             Run mode
-            <select className={filterSelectStyle} value={mode} onChange={(event) => setMode(event.target.value as MetricsMode)}>
+            <select className={filterSelectStyle} value={mode} onChange={(event) => {
+              setMode(event.target.value as MetricsMode);
+              setNow(Date.now());
+            }}>
               <option value="production">Production</option>
               <option value="test">Test</option>
               <option value="external">External</option>
@@ -74,12 +88,18 @@ function WorkspaceDashboard({ workspaceId, workspaceControl }: { workspaceId: st
               <option value="30d">Last 30 days</option>
             </select>
           </label>
-          <Button type="button" variant="outline" size="lg" onClick={refresh}>Refresh</Button>
+          <RefreshButton workspaceId={workspaceId} onRefresh={refresh} />
         </div>
-        {workflows.isError && <p role="alert" className="mt-3 text-sm text-destructive">Could not load workflow names.</p>}
+        {workflows.isError && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            <p role="alert" className="text-destructive">Could not load workflows.</p>
+            <Button type="button" variant="outline" size="sm" disabled={workflows.isFetching}
+              onClick={() => void workflows.refetch()}>Retry workflows</Button>
+          </div>
+        )}
       </section>
       <div className="flex flex-wrap justify-between gap-2 px-0.5 text-xs text-muted-foreground">
-        <p>{window.groupBy === 'hour' ? 'Hourly' : 'Daily'} buckets · UTC</p>
+        <p>{window.groupBy === 'hour' ? 'Hourly' : 'Daily'} buckets · Window ends <time dateTime={window.to}>{windowEndFormat.format(new Date(window.to))} UTC</time></p>
         <p>Cost in USD</p>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">

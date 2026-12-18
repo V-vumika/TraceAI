@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useId } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
@@ -84,12 +84,32 @@ function NodeRanking({ workspaceId, workflowId, mode, window, workflowNames, met
 }
 
 export function NodeRankings(props: RankingProps) {
+  const heading = useId();
+  const [nearViewport, setNearViewport] = useState(false);
+  const observe = useCallback((section: HTMLElement | null) => {
+    if (!section) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) {
+        observer.disconnect();
+        setNearViewport(true);
+      }
+    }, { rootMargin: '160px 0px' });
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <div className="space-y-3 pt-2">
-      <h2 className="text-xl font-semibold tracking-tight">Node rankings</h2>
-      <div className="grid items-start gap-4 lg:grid-cols-3">
-        {rankings.map((ranking) => <NodeRanking key={ranking.metric} {...props} {...ranking} />)}
-      </div>
-    </div>
+    <section ref={observe} aria-labelledby={heading} className="min-h-36 space-y-3 pt-2">
+      <h2 id={heading} className="text-xl font-semibold tracking-tight">Node rankings</h2>
+      {nearViewport && (
+        <div className="grid items-start gap-4 lg:grid-cols-3">
+          {rankings.map((ranking) => <NodeRanking key={ranking.metric} {...props} {...ranking} />)}
+        </div>
+      )}
+    </section>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useId, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Button } from '@/components/ui/button';
@@ -100,6 +100,42 @@ type MetricsChartProps = {
   className?: string;
 };
 
+function MetricData({ rows, metrics, costGroup, title }: {
+  rows: MetricRow[];
+  metrics: MetricsChartProps['metrics'];
+  costGroup: NonNullable<MetricsChartProps['costGroup']>;
+  title: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="border-t pt-2 text-xs" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="w-fit cursor-pointer text-muted-foreground">
+        View data<span className="sr-only"> for {title}</span>
+      </summary>
+      {open && (
+        <div className="mt-2 max-h-56 overflow-auto">
+          <table className="w-full text-left tabular-nums">
+            <thead>
+              <tr className="border-b">
+                <th scope="col" className="py-2">{costGroup === 'time' ? 'Time (UTC)' : costGroup === 'workflow' ? 'Workflow' : 'Model'}</th>
+                {metrics.map((metric) => <th key={metric} scope="col" className="py-2 pl-2 text-right">{seriesStyle[metric].label}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.key} className="border-b last:border-0">
+                  <th scope="row" className="py-2 font-normal [overflow-wrap:anywhere]">{row.label}</th>
+                  {metrics.map((metric) => <td key={metric} className="py-2 pl-2 text-right">{formatMetricValue(metric, row.values[metric])}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </details>
+  );
+}
+
 export function MetricsChart({
   workspaceId, workflowId, mode, window, title, metrics, costGroup = 'time', workflowNames, controls, className,
 }: MetricsChartProps) {
@@ -153,27 +189,7 @@ export function MetricsChart({
       ) : (
         <>
           <MetricPlot rows={rows} metrics={metrics} title={title} vertical={costGroup !== 'time'} />
-          <details className="border-t pt-2 text-xs">
-            <summary className="w-fit cursor-pointer text-muted-foreground">View data</summary>
-            <div className="mt-2 max-h-56 overflow-auto">
-              <table className="w-full text-left tabular-nums">
-                <thead>
-                  <tr className="border-b">
-                    <th scope="col" className="py-2">{costGroup === 'time' ? 'Time (UTC)' : costGroup === 'workflow' ? 'Workflow' : 'Model'}</th>
-                    {metrics.map((metric) => <th key={metric} scope="col" className="py-2 pl-2 text-right">{seriesStyle[metric].label}</th>)}
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.key} className="border-b last:border-0">
-                      <th scope="row" className="py-2 font-normal break-all">{row.label}</th>
-                      {metrics.map((metric) => <td key={metric} className="py-2 pl-2 text-right">{formatMetricValue(metric, row.values[metric])}</td>)}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
+          <MetricData rows={rows} metrics={metrics} costGroup={costGroup} title={title} />
         </>
       )}
     </section>
