@@ -36,7 +36,7 @@ export async function executeClaimedStep(
 ): Promise<StepCompletion | undefined> {
   if (!step.leaseId || signal.aborted) return;
   if (!graph) return invalidStep(job.nodeId, 'The run has no pinned workflow version.');
-  if (job.resume) return { status: 'success', output: step.input, logs: [], durationMs: 0 };
+  if (job.resume) return { status: 'success', output: step.input, logs: [], durationMs: 0, nodeType: 'delay' };
   const [run] = await db
     .select({
       workflowId: workflowRuns.workflowId,
@@ -118,6 +118,7 @@ export async function executeClaimedStep(
     if (!(error instanceof ExpressionResolutionError)) throw error;
     return {
       status: 'error',
+      nodeType,
       error: {
         code: error.code,
         message: error.message,
@@ -151,7 +152,7 @@ export async function executeClaimedStep(
     },
     apiKey,
   );
-  return result.status === 'error' ? { ...result, maxRetries: settings.data.maxRetries } : result;
+  return result.status === 'error' ? { ...result, nodeType, maxRetries: settings.data.maxRetries } : { ...result, nodeType };
 }
 
 function selectInput(

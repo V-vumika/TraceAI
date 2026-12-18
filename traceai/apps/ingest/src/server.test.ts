@@ -1,4 +1,5 @@
 import { gzipSync } from 'node:zlib';
+import { createIngestMetrics } from '@traceai/telemetry/metrics';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { exportRequest, jsonType, protobufType, type TraceBatch } from './otlp';
 import { createIngestServer } from './server';
@@ -31,12 +32,14 @@ function batch(spans: unknown[]) {
 }
 
 let app: ReturnType<typeof createIngestServer>;
+let metrics: ReturnType<typeof createIngestMetrics>;
 
 beforeEach(() => {
   resolveWorkspaceKey.mockClear();
   onBatch.mockClear();
   loadModelPricing.mockClear();
-  app = createIngestServer({ internalToken, resolveWorkspaceKey, loadModelPricing, onBatch, bodyLimit: 1024 });
+  metrics = createIngestMetrics(async () => 0);
+  app = createIngestServer({ internalToken, resolveWorkspaceKey, loadModelPricing, onBatch, bodyLimit: 1024, metrics });
 });
 
 afterEach(async () => app.close());
@@ -140,6 +143,9 @@ it('returns a retryable 429 with Retry-After when the stream is full', async () 
   expect(response.statusCode).toBe(429);
   expect(response.headers['retry-after']).toBe('5');
   expect(response.json()).toEqual({ message: 'Trace buffer is full.' });
+  const text = await metrics.registry.metrics();
+  expect(text).toContain('ingest_spans_received_total 1');
+  expect(text).toContain('ingest_spans_dropped_total{reason="buffer_full"} 1');
 });
 
 it('returns a generic 503 when buffering fails', async () => {
@@ -147,6 +153,7 @@ it('returns a generic 503 when buffering fails', async () => {
   const response = await send(JSON.stringify(batch([span])), jsonType);
   expect(response.statusCode).toBe(503);
   expect(response.json()).toEqual({ message: 'Trace buffering is temporarily unavailable.' });
+  expect(await metrics.registry.metrics()).toContain('ingest_spans_dropped_total{reason="buffer_error"} 1');
 });
 
 it.each(['', 'wrong-token'])('rejects an invalid credential before decoding the payload (%s)', async (token) => {

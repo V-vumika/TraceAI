@@ -1,6 +1,7 @@
 import { client } from '@traceai/db';
 import { createRunEventPublisher, StepDispatcher, stepRedisConnection } from '@traceai/engine';
 import { startTelemetry } from '@traceai/telemetry';
+import { createWorkerMetrics, startMetricsServer } from '@traceai/telemetry/metrics';
 import { createGraphRedis } from './graph-cache';
 import { localWorkerKeyring } from './credentials';
 import { executeClaimedStep } from './execute-step';
@@ -17,6 +18,8 @@ if (!Number.isSafeInteger(workspaceConcurrency) || workspaceConcurrency < 1) {
 }
 
 const stopTelemetry = startTelemetry('traceai-worker');
+const metrics = createWorkerMetrics();
+const metricsServer = startMetricsServer(metrics, Number(process.env.WORKER_METRICS_PORT ?? 9401), process.env.METRICS_HOST);
 const graphRedis = createGraphRedis(process.env);
 graphRedis.on('error', (error) => console.warn('Graph cache connection error', error.message));
 const connection = stepRedisConnection(process.env);
@@ -42,12 +45,15 @@ const worker = createStepWorker(
   dispatcher,
   workspaceConcurrency,
   runEvents.publish,
+  metrics,
 );
 
 worker.on('error', (error) => console.error('Worker connection error', error));
 worker.on('failed', (job, error) => console.error('Step job failed', job?.id, error));
+worker.on('stalled', () => metrics.stalled.inc());
 
 async function shutdown() {
+  metricsServer.close();
   slackShutdown.abort();
   try {
     await Promise.all([worker.close(), slackWork]);

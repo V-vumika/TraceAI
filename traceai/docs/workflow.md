@@ -696,6 +696,21 @@ An owner creates a credential by posting `{ name, type, value }` to `/api/v1/wor
 
 To use a stored key, set the LLM provider to `openai` and enter the ID of an `openai` credential from the same workspace. The API and worker use the same `MASTER_KEY`. If a selected credential is missing, belongs to another workspace, or cannot be decrypted, the step fails before calling OpenAI. Leaving the field blank uses the existing local `TRACEAI_OPENAI_API_KEY` setting. Safe-mode LLM execution uses the mock provider and skips credential lookup.
 
+#### Scraping platform metrics
+
+With the services running, scrape `GET /metrics` on these ports.
+
+| Service | Default local target | Port setting |
+|---------|----------------------|--------------|
+| Worker | `127.0.0.1:9401` | `WORKER_METRICS_PORT` |
+| Scheduler | `127.0.0.1:9402` | `SCHEDULER_METRICS_PORT` |
+| Ingest receiver | `127.0.0.1:9403` | `INGEST_METRICS_PORT` |
+| Trace writer | `127.0.0.1:9404` | `TRACE_WRITER_METRICS_PORT` |
+
+For a local check, run `(Invoke-WebRequest http://127.0.0.1:9401/metrics).Content`. The trace writer runs separately with `pnpm --filter @traceai/ingest start:writer`. Set `METRICS_HOST` to a private bind address when the scraper runs on another host. The endpoints use no credentials, so keep access on the private monitoring network.
+
+Queue depth and trace stream lag describe shared Redis state. Use the maximum across replicas for those gauges. A `NaN` reading means Redis could not supply the sample. Counters and histograms track each process's work.
+
 ### D5. Definition of Done (per feature)
 - Requirement IDs from the PRD are referenced in the PR.
 - Tests added (unit + integration where relevant).

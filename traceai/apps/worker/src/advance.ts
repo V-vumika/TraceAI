@@ -18,9 +18,10 @@ import {
   type StepJob,
 } from '@traceai/engine';
 
-export type StepCompletion =
+export type StepCompletion = (
   | Extract<NodeResult, { status: 'success' | 'waiting' }>
-  | (Extract<NodeResult, { status: 'error' }> & { maxRetries?: number });
+  | (Extract<NodeResult, { status: 'error' }> & { maxRetries?: number })
+) & { nodeType?: string };
 type StepState = Pick<
   typeof stepRuns.$inferSelect,
   'nodeId' | 'iteration' | 'status' | 'branch' | 'resumeAt'

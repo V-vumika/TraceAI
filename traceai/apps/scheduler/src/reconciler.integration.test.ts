@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { client, db, stepRuns, workflowRuns } from '@traceai/db';
+import { createSchedulerMetrics } from '@traceai/telemetry/metrics';
 import { sql } from 'drizzle-orm';
 import { afterAll, expect, it, vi } from 'vitest';
 import { reconcileOnce } from './reconciler';
@@ -97,8 +98,9 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
       },
     ]);
 
-    const recoverJob = vi.fn();
-    await reconcileOnce({ recoverJob }, new AbortController().signal, tx);
+    const recoverJob = vi.fn().mockResolvedValue(true).mockResolvedValueOnce(false);
+    const metrics = createSchedulerMetrics(async () => ({ wait: 0, active: 0 }));
+    await reconcileOnce({ recoverJob }, new AbortController().signal, tx, undefined, metrics.repairs);
     expect(recoverJob.mock.calls.map(([job]) => job)).toMatchObject(
       expect.arrayContaining([
         { runId: active, nodeId: 'lost', iteration: 0, attempt: 1 },
@@ -109,6 +111,10 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
       ]),
     );
     expect(recoverJob).toHaveBeenCalledTimes(5);
+    const text = await metrics.registry.metrics();
+    expect(text).toContain('reconciler_repairs_total{kind="re_enqueued"} 4');
+    expect(text).toContain('reconciler_repairs_total{kind="lease_expired"} 3');
+    expect(text).toContain('reconciler_repairs_total{kind="timed_out"} 3');
     expect(await tx.select().from(workflowRuns)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: active, status: 'running' }),

@@ -33,12 +33,14 @@ it('delivers each ready step attempt once across repeated Redis publishes', asyn
     await dispatcher.enqueue(steps);
     await dispatcher.enqueue(steps);
     expect(await queue.getWaitingCount()).toBe(2);
+    expect(await dispatcher.readJobCounts()).toEqual({ wait: 2, active: 0 });
     for (const expected of steps) {
       const token = randomUUID();
       const job = await worker.getNextJob(token, { block: false });
       if (!job) throw new Error('Expected a ready step job.');
       expect(job.id).toBe(stepJobId(expected));
       expect(job.data).toEqual(expected);
+      expect((await dispatcher.readJobCounts()).active).toBe(1);
       await job.moveToCompleted('verified', token, false);
     }
     await dispatcher.enqueue(steps);
@@ -46,10 +48,10 @@ it('delivers each ready step attempt once across repeated Redis publishes', asyn
     expect(await queue.getCompletedCount()).toBe(2);
     const completed = steps[0]!;
     const signal = new AbortController().signal;
-    await dispatcher.recoverJob(completed, signal);
-    await dispatcher.recoverJob(completed, signal);
+    expect(await dispatcher.recoverJob(completed, signal)).toBe(true);
+    expect(await dispatcher.recoverJob(completed, signal)).toBe(false);
     const missingResume = { ...completed, resume: true as const };
-    await dispatcher.recoverJob(missingResume, signal);
+    expect(await dispatcher.recoverJob(missingResume, signal)).toBe(true);
     expect(await queue.getWaitingCount()).toBe(2);
     expect(await queue.getJob(stepJobId(missingResume))).toMatchObject({ data: missingResume });
   } finally {

@@ -12,11 +12,14 @@ import {
   type PublishRunEvents,
 } from '@traceai/db';
 import type { StepDispatcher, StepJob } from '@traceai/engine';
+import type { createSchedulerMetrics } from '@traceai/telemetry/metrics';
 import { and, eq, gt, inArray, lte, or, sql } from 'drizzle-orm';
 
 const batchSize = 100;
 const runStatuses = ['queued', 'running', 'waiting'];
 type RecoveryDatabase = Pick<typeof db, 'select' | 'transaction'>;
+type RepairMetrics = ReturnType<typeof createSchedulerMetrics>['repairs'];
+type RepairKind = 'lease_expired' | 'timed_out';
 const clock = sql`clock_timestamp()`;
 const expiredLease = and(
   eq(stepRuns.status, 'running'),
@@ -36,6 +39,7 @@ async function timeOutRuns(
   database: RecoveryDatabase,
   signal: AbortSignal,
   publish?: PublishRunEvents,
+  repairs?: RepairMetrics,
 ) {
   let after: string | undefined;
   while (!signal.aborted) {
@@ -47,10 +51,12 @@ async function timeOutRuns(
       .limit(batchSize);
     for (const { id } of rows) {
       signal.throwIfAborted();
-      await withRunEvents(database, publish, async (tx) => {
-        await timeOutRun(tx, id);
+      const timedOut = await withRunEvents(database, publish, async (tx) => {
+        const changed = await timeOutRun(tx, id);
         signal.throwIfAborted();
+        return changed;
       });
+      if (timedOut) repairs?.inc({ kind: 'timed_out' });
     }
     if (rows.length < batchSize) return;
     after = rows.at(-1)?.id;
@@ -63,7 +69,7 @@ async function prepareJob(
   runId: string,
   signal: AbortSignal,
   publish?: PublishRunEvents,
-): Promise<StepJob | undefined> {
+): Promise<{ job?: StepJob; repair?: RepairKind } | undefined> {
   return withRunEvents(database, publish, async (tx) => {
     const run = await lockRun(tx, runId);
     signal.throwIfAborted();
@@ -81,10 +87,13 @@ async function prepareJob(
         .where(and(eq(stepRuns.id, id), expiredLease))
         .returning(stepEventColumns);
       recordStepUpdates(tx, cancelled);
-      return;
+      return cancelled.length ? { repair: 'lease_expired' } : undefined;
     }
     if (!run || !runStatuses.includes(run.status)) return;
-    if (run.maxDurationMs !== null && (await timeOutRun(tx, runId))) return;
+    if (run.maxDurationMs !== null && (await timeOutRun(tx, runId))) {
+      signal.throwIfAborted();
+      return { repair: 'timed_out' };
+    }
     const [step] = await tx
       .select({
         nodeId: stepRuns.nodeId,
@@ -116,7 +125,10 @@ async function prepareJob(
     }
 
     const { nodeId, iteration, attempt, resumeAt } = step;
-    return { runId, nodeId, iteration, attempt, ...(resumeAt && { resume: true as const }) };
+    return {
+      job: { runId, nodeId, iteration, attempt, ...(resumeAt && { resume: true as const }) },
+      ...(step.status === 'running' && { repair: 'lease_expired' as const }),
+    };
   });
 }
 
@@ -125,8 +137,9 @@ export async function reconcileOnce(
   signal: AbortSignal,
   database: RecoveryDatabase = db,
   publish?: PublishRunEvents,
+  repairs?: RepairMetrics,
 ) {
-  await timeOutRuns(database, signal, publish);
+  await timeOutRuns(database, signal, publish, repairs);
   let after: string | undefined;
   while (!signal.aborted) {
     const rows: { id: string; runId: string }[] = await database
@@ -146,11 +159,13 @@ export async function reconcileOnce(
       .limit(batchSize);
     for (const { id, runId } of rows) {
       signal.throwIfAborted();
-      const job = await prepareJob(database, id, runId, signal, publish);
+      const prepared = await prepareJob(database, id, runId, signal, publish);
+      if (prepared?.repair) repairs?.inc({ kind: prepared.repair });
+      const job = prepared?.job;
       signal.throwIfAborted();
       if (job) {
         try {
-          await dispatcher.recoverJob(job, signal);
+          if (await dispatcher.recoverJob(job, signal)) repairs?.inc({ kind: 're_enqueued' });
         } catch (error) {
           signal.throwIfAborted();
           console.warn('Scheduler could not recover step job', job, error);
@@ -166,11 +181,12 @@ export async function runReconciler(
   dispatcher: Pick<StepDispatcher, 'recoverJob'>,
   signal: AbortSignal,
   publish?: PublishRunEvents,
+  repairs?: RepairMetrics,
 ) {
   while (!signal.aborted) {
     const nextPass = performance.now() + 30_000;
     try {
-      await reconcileOnce(dispatcher, signal, db, publish);
+      await reconcileOnce(dispatcher, signal, db, publish, repairs);
     } catch (error) {
       if (!signal.aborted) console.warn('Scheduler reconciliation pass failed', error);
     }

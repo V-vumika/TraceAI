@@ -1,8 +1,9 @@
 import { createRequire } from 'node:module';
+import { createIngestMetrics, startMetricsServer } from '@traceai/telemetry/metrics';
 import { z } from 'zod';
 import { createIngestServer, defaultBodyLimit } from './server';
 import { openTraceStorage } from './storage-config';
-import { createTraceBuffer, defaultOffloadBytes, defaultStreamLimit } from './trace-buffer';
+import { createTraceBuffer, defaultOffloadBytes, defaultStreamLimit, traceStreamKey } from './trace-buffer';
 
 const require = createRequire(import.meta.url);
 const { apiKeyWorkspace, client, readModelPricing } = require('@traceai/db') as typeof import('@traceai/db');
@@ -20,8 +21,16 @@ const env = z.object({
 const { redis, storage } = openTraceStorage(process.env, () => {
   console.warn('Trace buffer Redis connection failed');
 });
+const metrics = createIngestMetrics(async () => {
+  const [oldest] = await redis.xrange(traceStreamKey, '-', '+', 'COUNT', 1);
+  if (!oldest) return 0;
+  const timestamp = Number(oldest[0].split('-')[0]);
+  return Math.max(0, (Date.now() - timestamp) / 1000);
+});
+const metricsServer = startMetricsServer(metrics, Number(process.env.INGEST_METRICS_PORT ?? 9403), process.env.METRICS_HOST);
 
 const app = createIngestServer({
+  metrics,
   internalToken: env.INGEST_INTERNAL_TOKEN,
   resolveWorkspaceKey: apiKeyWorkspace,
   bodyLimit: env.INGEST_BODY_LIMIT_BYTES,
@@ -37,6 +46,7 @@ const app = createIngestServer({
   logger: true,
 });
 app.addHook('onClose', async () => {
+  metricsServer.close();
   redis.disconnect();
   storage.close();
   await client.end();

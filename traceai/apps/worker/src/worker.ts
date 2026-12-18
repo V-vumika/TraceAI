@@ -11,6 +11,8 @@ import {
   type PublishRunEvents,
 } from '@traceai/db';
 import type { Redis } from 'ioredis';
+import { getNodeDefinition } from '@traceai/nodes';
+import type { createWorkerMetrics } from '@traceai/telemetry/metrics';
 import { SpanStatusCode, withWorkflowStepSpan, type Span } from '@traceai/telemetry/spans';
 import { loadRunGraph } from './run-graph';
 import {
@@ -40,6 +42,7 @@ type ClaimedHandler = (
 ) => void | StepCompletion | Promise<void | StepCompletion>;
 
 type Dispatcher = Pick<StepDispatcher, 'enqueue'>;
+type WorkerMetrics = ReturnType<typeof createWorkerMetrics>;
 const workspaceSlotUnavailable = new Error('Workspace slot is unavailable');
 
 export async function processStepJob(
@@ -49,9 +52,10 @@ export async function processStepJob(
   dispatcher: Dispatcher,
   workspaceConcurrency = defaultWorkspaceStepConcurrency,
   publish?: PublishRunEvents,
+  metrics?: WorkerMetrics,
 ): Promise<void | 'deferred'> {
   let permit: WorkspaceSlot | undefined;
-  let ready: StepDispatch[] | undefined;
+  let completion: { ready: StepDispatch[]; finishedAt: number } | undefined;
   try {
     const claimed = await withRunEvents(db, publish, async (tx) => {
       // Use the same lock order as advance, which may cancel queued steps.
@@ -90,8 +94,8 @@ export async function processStepJob(
       return { step, graph, deadlineAt, slot };
     });
     if (claimed) {
-      ready = await withWorkflowStepSpan(job, (span) =>
-        executeWithLease(job, redis, onClaimed, claimed, span, publish),
+      completion = await withWorkflowStepSpan(job, (span) =>
+        executeWithLease(job, redis, onClaimed, claimed, span, publish, metrics),
       );
     }
   } catch (error) {
@@ -106,7 +110,10 @@ export async function processStepJob(
       });
     }
   }
-  if (ready?.length) await dispatcher.enqueue(ready);
+  if (completion?.ready.length) {
+    await dispatcher.enqueue(completion.ready);
+    metrics?.scheduling.observe((performance.now() - completion.finishedAt) / 1000);
+  }
 }
 
 async function executeWithLease(
@@ -121,6 +128,7 @@ async function executeWithLease(
   },
   span: Span,
   publish?: PublishRunEvents,
+  metrics?: WorkerMetrics,
 ) {
   const leaseId = claimed.slot.token;
   // The no-op tracer can return the parent's context. Only save a recorded step ID.
@@ -220,11 +228,22 @@ async function executeWithLease(
       return;
     }
     const cancelled = result.status === 'error' && result.error.code === 'cancelled';
+    const finishedAt = performance.now();
+    if (metrics) {
+      const labels = {
+        status: cancelled ? 'cancelled' : result.status,
+        node_type: getNodeDefinition(result.nodeType ?? '')?.type ?? 'unknown',
+      };
+      metrics.steps.inc(labels);
+      if (Number.isFinite(result.durationMs) && result.durationMs >= 0) {
+        metrics.duration.observe(labels, result.durationMs / 1000);
+      }
+    }
     span.setAttribute('step.status', cancelled ? 'cancelled' : result.status);
     if (result.status === 'error' && !cancelled) {
       span.setStatus({ code: SpanStatusCode.ERROR, message: traceFailureSummary(result.error) });
     }
-    return await withRunEvents(
+    const ready = await withRunEvents(
       db,
       publish,
       (tx) => advance(tx, job, claimed.graph, result, leaseId),
@@ -232,6 +251,7 @@ async function executeWithLease(
         isolationLevel: 'read committed',
       },
     );
+    return { ready, finishedAt };
   } finally {
     finished = true;
     clearTimeout(deadlineTimer);
@@ -248,6 +268,7 @@ export function createStepWorker(
   dispatcher: Dispatcher,
   workspaceConcurrency = defaultWorkspaceStepConcurrency,
   publish?: PublishRunEvents,
+  metrics?: WorkerMetrics,
 ) {
   return new Worker<StepJob, void>(
     stepQueueName,
@@ -259,6 +280,7 @@ export function createStepWorker(
         dispatcher,
         workspaceConcurrency,
         publish,
+        metrics,
       );
       if (outcome !== 'deferred') return;
       await job.moveToDelayed(Date.now() + 1000 + Math.floor(Math.random() * 250), token);

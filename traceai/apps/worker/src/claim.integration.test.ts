@@ -26,6 +26,7 @@ import {
   type StepJob,
 } from '@traceai/engine';
 import * as telemetry from '@traceai/telemetry/spans';
+import { createWorkerMetrics } from '@traceai/telemetry/metrics';
 import { createGraphRedis } from './graph-cache';
 import { claimStep } from './claim';
 import { createStepWorker, processStepJob } from './worker';
@@ -292,6 +293,7 @@ describe('worker claims in PostgreSQL', () => {
         }),
       ).rejects.toThrow('Abort test transaction');
 
+      const metrics = createWorkerMetrics();
       await processStepJob(
         data,
         redis,
@@ -300,12 +302,16 @@ describe('worker claims in PostgreSQL', () => {
           expect(
             await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, run.id) }),
           ).toMatchObject({ status: 'running' });
-          return { status: 'success', output: 'private result', logs: [], durationMs: 5 };
+          return { status: 'success', output: 'private result', logs: [], durationMs: 5, nodeType: 'javascript' };
         },
         dispatcher,
         1,
         publisher.publish,
+        metrics,
       );
+      const sample = await metrics.registry.metrics();
+      expect(sample).toContain('engine_steps_total{status="success",node_type="javascript"} 1');
+      expect(sample).toContain('engine_step_duration_seconds_sum{status="success",node_type="javascript"} 0.005');
 
       const stepEvent = {
         type: 'step.updated',

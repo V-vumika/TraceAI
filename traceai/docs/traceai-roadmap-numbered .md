@@ -125,7 +125,7 @@
 - [x] **122.** alert_rules and alert_events tables + CRUD
 - [x] **123.** Evaluator every 60s (ok, firing, resolved)
 - [x] **124.** Slack webhook with link, cooldown, resolved message
-- [ ] **125.** prom-client metrics (steps, queue, reconciler, ingest)
+- [x] **125.** prom-client metrics (steps, queue, reconciler, ingest)
 - [ ] **126.** Basic Grafana dashboard
 - [ ] **127.** Fix performance and UI rough edges
 - [ ] **128.** Auto-focus failed step with error, input, config, prompt

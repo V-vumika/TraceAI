@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import type { createTraceWriterMetrics } from '@traceai/telemetry/metrics';
 import type { Redis } from 'ioredis';
 import { traceStreamKey } from './trace-buffer';
 
@@ -55,6 +56,7 @@ export function createTraceWriter({
   idleMs = 60_000,
   batchRows = 10_000,
   flushMs = 1_000,
+  metrics,
 }: {
   redis: Pick<Redis, 'xgroup' | 'xreadgroup' | 'xautoclaim' | 'hdel' | 'eval'>;
   consumer: string;
@@ -64,6 +66,7 @@ export function createTraceWriter({
   idleMs?: number;
   batchRows?: number;
   flushMs?: number;
+  metrics?: Pick<ReturnType<typeof createTraceWriterMetrics>, 'insertDuration' | 'deadLetters'>;
 }) {
   let claimCursor = '0-0';
 
@@ -96,9 +99,21 @@ export function createTraceWriter({
       recordFailure, 3, traceStreamKey, failuresKey, deadLetterKey, group, consumer, id, stage, failureLimit,
     );
     if (typeof count === 'number' && count >= failureLimit) {
+      metrics?.deadLetters.inc({ stage });
       warn(`Trace entry ${id} moved to the dead-letter stream after ${count} failures (${stage}).`);
     } else if (count) {
       warn(`Trace entry ${id} will be retried after failure ${count} (${stage}).`);
+    }
+  }
+
+  async function insertChunk(rows: string[]) {
+    const startedAt = performance.now();
+    let status = 'error';
+    try {
+      await insert(rows.join('\n'));
+      status = 'success';
+    } finally {
+      metrics?.insertDuration.observe({ status }, (performance.now() - startedAt) / 1000);
     }
   }
 
@@ -111,14 +126,14 @@ export function createTraceWriter({
       for (const row of rows) {
         const rowBytes = Buffer.byteLength(row) + 1;
         if (chunk.length && (chunk.length === batchRows || bytes + rowBytes > maxInsertBytes)) {
-          await insert(chunk.join('\n'));
+          await insertChunk(chunk);
           chunk.length = 0;
           bytes = 0;
         }
         chunk.push(row);
         bytes += rowBytes;
       }
-      if (chunk.length) await insert(chunk.join('\n'));
+      if (chunk.length) await insertChunk(chunk);
     } catch {
       for (const entry of entries) await fail(entry.id, 'insert');
       return;

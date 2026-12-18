@@ -831,12 +831,16 @@ Workspace owners can create, rename, replace, and delete credentials. Workspace 
 
 ## 12. Monitoring the Platform Itself
 
-**Metrics (prom-client, scraped by Prometheus):**
-- `engine_steps_total{status,node_type}`, `engine_step_duration_seconds` (histogram)
-- `engine_scheduling_latency_seconds` (completion → next step enqueued)
-- `queue_waiting_jobs`, `queue_active_jobs`, `queue_stalled_total`
-- `reconciler_repairs_total{kind}` (re-enqueued, lease-expired, timed-out)
-- `ingest_spans_received_total`, `ingest_spans_dropped_total`, `stream_lag`, `clickhouse_insert_duration_seconds`
+The worker, scheduler, ingest receiver, and trace writer each expose a private `GET /metrics` endpoint backed by `prom-client`.
+
+- **Worker** — `engine_steps_total{status,node_type}`, `engine_step_duration_seconds{status,node_type}`, `engine_scheduling_latency_seconds`, and `queue_stalled_total`. Step counts include retry attempts. Scheduling latency ends when the worker successfully enqueues the follow-up jobs.
+- **Scheduler** — `queue_waiting_jobs`, `queue_active_jobs`, and `reconciler_repairs_total{kind}`. The scheduler samples live BullMQ job counts and records successful repairs as `re_enqueued`, `lease_expired`, or `timed_out`.
+- **Ingest receiver** — `ingest_spans_received_total`, `ingest_spans_dropped_total{reason}`, and `stream_lag`. Received counts include decoded spans from authenticated requests. Dropped counts include spans rejected by the buffer. Stream lag measures the age of the oldest unsettled trace batch in seconds.
+- **Trace writer** — `clickhouse_insert_duration_seconds{status}` and `ingest_trace_batches_dead_lettered_total{stage}`. The writer tracks successful and failed insert attempts, plus batches moved to the dead-letter stream.
+
+See [Scraping platform metrics](./workflow.md#scraping-platform-metrics) for addresses and configuration.
+
+**Planned metrics**
 - `http_request_duration_seconds{route,status}`
 - `llm_requests_total{provider,model,status}`, `llm_tokens_total`
 

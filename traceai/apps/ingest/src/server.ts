@@ -3,6 +3,7 @@ import { STATUS_CODES } from 'node:http';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify';
+import type { createIngestMetrics } from '@traceai/telemetry/metrics';
 import { z } from 'zod';
 import { encodeOtlpError, jsonType, parseTraceBatch, protobufType, type TraceBatch } from './otlp';
 import { createPiiRedactor, redactTraceBatch } from './redaction';
@@ -23,6 +24,7 @@ type Options = {
   loadModelPricing?: LoadModelPricing;
   onBatch?: (batch: TraceBatch, source: TraceSource) => void | Promise<void>;
   getPayload?: (bucket: string, key: string) => Promise<Buffer>;
+  metrics?: Pick<ReturnType<typeof createIngestMetrics>, 'received' | 'dropped'>;
 };
 
 const payloadLocation = z.strictObject({
@@ -68,6 +70,7 @@ export function createIngestServer({
   loadModelPricing = async () => [],
   onBatch,
   getPayload,
+  metrics,
 }: Options) {
   const configuredToken = internalToken?.trim();
   const internalDigest = configuredToken ? digest(configuredToken) : undefined;
@@ -136,17 +139,22 @@ export function createIngestServer({
     }
     if (!batch) return sendError(request, reply, 400, 'Invalid OTLP trace batch.');
 
-    redactTraceBatch(batch, redact);
-    await enrichCosts(batch);
     const source = sources.get(request);
     if (!source) return sendError(request, reply, 500, 'Trace ingest request failed.');
+    const spanCount = batch.resourceSpans?.reduce((total, resource) =>
+      total + (resource.scopeSpans?.reduce((count, scope) => count + (scope.spans?.length ?? 0), 0) ?? 0), 0) ?? 0;
+    metrics?.received.inc(spanCount);
+    redactTraceBatch(batch, redact);
+    await enrichCosts(batch);
     try {
       await onBatch?.(batch, source);
     } catch (error) {
       if (error instanceof TraceBufferFullError) {
+        metrics?.dropped.inc({ reason: 'buffer_full' }, spanCount);
         reply.header('Retry-After', traceRetryAfterSeconds);
         return sendError(request, reply, 429, 'Trace buffer is full.');
       }
+      metrics?.dropped.inc({ reason: 'buffer_error' }, spanCount);
       request.log.warn('Could not buffer trace batch');
       return sendError(request, reply, 503, 'Trace buffering is temporarily unavailable.');
     }

@@ -99,27 +99,46 @@ export class StepDispatcher {
     await queue?.close();
   }
 
-  async recoverJob(step: StepJob, signal: AbortSignal): Promise<void> {
+  async readJobCounts(): Promise<{ wait: number; active: number }> {
+    const queue = this.getQueue();
+    try {
+      const counts = await queue.getJobCounts('wait', 'active');
+      return { wait: counts.wait ?? NaN, active: counts.active ?? NaN };
+    } catch (error) {
+      if (this.queue === queue) await this.close();
+      throw error;
+    }
+  }
+
+  async recoverJob(step: StepJob, signal: AbortSignal): Promise<boolean> {
     signal.throwIfAborted();
     const queue = this.getQueue();
     try {
       const job = await queue.getJob(stepJobId(step));
       const state = await job?.getState();
       signal.throwIfAborted();
-      if (!job || state === 'unknown') await this.enqueue([step]);
-      else if (state === 'failed' || state === 'completed') {
+      if (!job || state === 'unknown') {
+        await this.enqueue([step]);
+        return true;
+      }
+      if (state === 'failed' || state === 'completed') {
         try {
           await job.retry(state, { resetAttemptsMade: true, resetAttemptsStarted: true });
+          return true;
         } catch (error) {
           const current = await job.getState();
           signal.throwIfAborted();
           if (current === state) throw error;
-          if (current === 'unknown') await this.enqueue([step]);
+          if (current === 'unknown') {
+            await this.enqueue([step]);
+            return true;
+          }
         }
       }
     } catch (error) {
       if (this.queue === queue && !signal.aborted) await this.close();
       throw error;
     }
+    return false;
   }
 }

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRunEventPublisher, StepDispatcher, stepRedisConnection } from '@traceai/engine';
 import { startTelemetry } from '@traceai/telemetry';
+import { createSchedulerMetrics, startMetricsServer } from '@traceai/telemetry/metrics';
 import { Redis } from 'ioredis';
 import { createAlertMetricReader } from './alert-metrics';
 import { runLeaderElection } from './leader-election';
@@ -39,14 +40,18 @@ async function main() {
 
   const shutdown = new AbortController();
   const runEvents = createRunEventPublisher(process.env);
-  const dispatcher = new StepDispatcher({
+  const dispatcherOptions = {
     connection: {
       ...stepRedisConnection(process.env),
       ...options,
       lazyConnect: false,
       retryStrategy: () => null,
     },
-  });
+  };
+  const dispatcher = new StepDispatcher(dispatcherOptions);
+  const metricsDispatcher = new StepDispatcher(dispatcherOptions);
+  const metrics = createSchedulerMetrics(() => metricsDispatcher.readJobCounts());
+  const metricsServer = startMetricsServer(metrics, Number(process.env.SCHEDULER_METRICS_PORT ?? 9402), process.env.METRICS_HOST);
   let leadershipWork = Promise.resolve();
   const stop = () => shutdown.abort();
   process.once('SIGINT', stop);
@@ -64,7 +69,7 @@ async function main() {
         leadershipWork = leadershipWork
           .then(async () => {
             await Promise.all([
-              runReconciler(dispatcher, signal, runEvents.publish),
+              runReconciler(dispatcher, signal, runEvents.publish, metrics.repairs),
               runSchedules(dispatcher, signal, runEvents.publish),
               runAlertEvaluator(readAlertMetric, signal),
             ]);
@@ -76,10 +81,11 @@ async function main() {
       onError: () => console.warn('Scheduler could not confirm its Redis lease'),
     });
   } finally {
+    metricsServer.close();
     redis.disconnect();
     await leadershipWork;
     runEvents.close();
-    await Promise.all([dispatcher.close(), client.end(), stopTelemetry?.()]);
+    await Promise.all([dispatcher.close(), metricsDispatcher.close(), client.end(), stopTelemetry?.()]);
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { hostname } from 'node:os';
+import { createTraceWriterMetrics, startMetricsServer } from '@traceai/telemetry/metrics';
 import { z } from 'zod';
 import { createClickHouseInserter } from './clickhouse-writer';
 import { openTraceStorage } from './storage-config';
@@ -19,7 +20,10 @@ const env = z.object({
 
 const warn = (message: string) => console.warn(message);
 const { redis, storage } = openTraceStorage(process.env, () => warn('Trace writer Redis connection failed.'));
+const metrics = createTraceWriterMetrics();
+const metricsServer = startMetricsServer(metrics, Number(process.env.TRACE_WRITER_METRICS_PORT ?? 9404), process.env.METRICS_HOST);
 const writer = createTraceWriter({
+  metrics,
   redis,
   consumer: `${hostname()}-${randomUUID()}`,
   loadRows: createTraceRowLoader({ getPayload: storage.get, lookupRuns: readTraceRuns }),
@@ -37,6 +41,7 @@ process.once('SIGTERM', stop);
 try {
   await writer.run(shutdown.signal);
 } finally {
+  metricsServer.close();
   redis.disconnect();
   storage.close();
   await client.end();
