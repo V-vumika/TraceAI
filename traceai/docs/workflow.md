@@ -711,6 +711,15 @@ For a local check, run `(Invoke-WebRequest http://127.0.0.1:9401/metrics).Conten
 
 Queue depth and trace stream lag describe shared Redis state. Use the maximum across replicas for those gauges. A `NaN` reading means Redis could not supply the sample. Counters and histograms track each process's work.
 
+#### Viewing platform health in Grafana
+
+1. From the directory containing `docker-compose.yml`, run `pnpm dev` with the local data services running. Start the trace writer in a separate terminal with `pnpm --filter @traceai/ingest start:writer`.
+2. Start the optional monitoring services from the project directory with `docker compose --profile monitoring up -d prometheus grafana`.
+3. Open [TraceAI Platform Health](http://127.0.0.1:3001/d/traceai-platform/traceai-platform-health). Grafana may take a few minutes to prepare its database on the first start. Sign in as `admin`. The initial password is `admin` unless you set `GRAFANA_ADMIN_PASSWORD` before creating the Grafana volume.
+4. Check [Prometheus Targets](http://127.0.0.1:9090/targets) if an endpoint shows **Down**. The default scrape config reaches host services using Docker Desktop's `host.docker.internal`. If you use other addresses or change metrics ports, update `infra/prometheus/prometheus.yml` and restart Prometheus. Keep metrics listeners on a private address reachable by the scraper.
+
+The profile limits Prometheus to 128 MiB and Grafana to 512 MiB. Prometheus scrapes every 15 seconds and retains one day of data. Rate and latency charts need multiple scrapes and relevant activity. Run a local workflow to populate step metrics. Repairs and dead-letter series appear after the first such event. To stop only monitoring, run `docker compose --profile monitoring stop grafana prometheus`.
+
 ### D5. Definition of Done (per feature)
 - Requirement IDs from the PRD are referenced in the PR.
 - Tests added (unit + integration where relevant).

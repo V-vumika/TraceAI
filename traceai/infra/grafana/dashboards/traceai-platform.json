@@ -1,0 +1,337 @@
+{
+  "uid": "traceai-platform",
+  "title": "TraceAI Platform Health",
+  "description": "Step execution, queue recovery, and trace ingestion health.",
+  "tags": [
+    "traceai"
+  ],
+  "editable": false,
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "browser",
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Metrics endpoints",
+      "description": "Latest scrape status for each service.",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "traceai-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Down",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Up",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=~\"traceai-(worker|scheduler|ingest|trace-writer)\"}",
+          "legendFormat": "{{job}}",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Step outcomes",
+      "description": "Step attempts per second by outcome, including retries.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 4, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "traceai-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "ops", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status) (rate(engine_steps_total[$__rate_interval]))",
+          "legendFormat": "{{status}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Step duration p95",
+      "description": "95th-percentile execution time by outcome.",
+      "type": "timeseries",
+      "gridPos": { "x": 8, "y": 4, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "traceai-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, status) (rate(engine_step_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{status}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Follow-up scheduling p95",
+      "description": "95th-percentile time from step completion to successful enqueue.",
+      "type": "timeseries",
+      "gridPos": { "x": 16, "y": 4, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "traceai-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(engine_scheduling_latency_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p95",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Queue depth",
+      "description": "Waiting and active jobs in the shared Redis queue.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 11, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "traceai-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(queue_waiting_jobs)",
+          "legendFormat": "Waiting",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "max(queue_active_jobs)",
+          "legendFormat": "Active",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Stalled jobs",
+      "description": "BullMQ stalls detected by workers per second.",
+      "type": "timeseries",
+      "gridPos": { "x": 8, "y": 11, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "traceai-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "ops", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(queue_stalled_total[$__rate_interval]))",
+          "legendFormat": "Stalled",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Reconciler repairs",
+      "description": "Successful repairs per second by kind.",
+      "type": "timeseries",
+      "gridPos": { "x": 16, "y": 11, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "traceai-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "ops", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (kind) (rate(reconciler_repairs_total[$__rate_interval]))",
+          "legendFormat": "{{kind}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Trace span throughput",
+      "description": "Decoded and rejected spans per second. Received counts include spans later rejected by the buffer.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 18, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "traceai-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "ops", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(ingest_spans_received_total[$__rate_interval]))",
+          "legendFormat": "Received",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (reason) (rate(ingest_spans_dropped_total[$__rate_interval]))",
+          "legendFormat": "Dropped · {{reason}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Trace stream lag",
+      "description": "Age of the oldest unsettled trace batch in Redis.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 18, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "traceai-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(stream_lag)",
+          "legendFormat": "Oldest batch",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "ClickHouse insert p95",
+      "description": "95th-percentile span batch insert time by outcome.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 25, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "traceai-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, status) (rate(clickhouse_insert_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{status}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Dead-lettered trace batches",
+      "description": "Trace batches moved to the dead-letter stream per second by failure stage.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 25, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "traceai-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "ops", "min": 0 },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (stage) (rate(ingest_trace_batches_dead_lettered_total[$__rate_interval]))",
+          "legendFormat": "{{stage}}",
+          "range": true
+        }
+      ]
+    }
+  ]
+}

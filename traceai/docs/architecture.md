@@ -844,7 +844,7 @@ See [Scraping platform metrics](./workflow.md#scraping-platform-metrics) for add
 - `http_request_duration_seconds{route,status}`
 - `llm_requests_total{provider,model,status}`, `llm_tokens_total`
 
-**Dashboards (Grafana JSON in `infra/grafana`):** Engine health, Queue health, Ingestion pipeline, API latency.
+**Grafana dashboard** — The optional Compose monitoring profile provisions the **TraceAI Platform Health** dashboard from `infra/grafana`. Prometheus reads the four services every 15 seconds using `infra/prometheus/prometheus.yml`. The dashboard shows scrape status, step outcomes and latency, queue depth and repairs, and ingestion and ClickHouse write health. API latency charts depend on the planned HTTP metrics.
 **Logs:** structured JSON (pino) with `run_id`, `step_id`, `trace_id` for correlation.
 **Platform alerts:** queue waiting > threshold for 5 min, stream lag > 60 s, reconciler repairs spike, API 5xx rate > 1%.
 
