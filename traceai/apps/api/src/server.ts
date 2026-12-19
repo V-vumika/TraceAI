@@ -27,6 +27,7 @@ import {
   stepRedisConnection,
 } from "@traceai/engine";
 import {
+  applyReplayToDraft,
   cancelRun,
   persistRun,
   persistStepReplay,
@@ -687,6 +688,27 @@ app.post<{ Params: { stepId: string } }>(
       return sendProblem(reply, 422, "Only succeeded or failed steps with a saved workflow version can be replayed.", request.url);
     }
     return dispatchRun(request, reply, result.run);
+  },
+);
+
+app.post<{ Params: { runId: string } }>(
+  "/api/v1/runs/:runId/apply-to-draft",
+  { preHandler: (request, reply) => app.authenticate(request, reply) },
+  async (request, reply) => {
+    const { runId } = request.params;
+    if (!uuidSchema.safeParse(runId).success) {
+      return sendProblem(reply, 400, "Invalid run ID.", request.url);
+    }
+    const result = await applyReplayToDraft(runId, request.user.sub);
+    if (result.status === "missing") return sendProblem(reply, 404, "Run not found.", request.url);
+    if (result.status === "unavailable") {
+      return sendProblem(reply, 422, "Use a successful step replay with saved configuration changes.", request.url);
+    }
+    if (result.status === "conflict") {
+      return sendProblem(reply, 409, "The matching node is missing, has changed type, or has invalid draft configuration.", request.url);
+    }
+    const { workflowId, nodeId, updatedAt } = result;
+    return reply.send({ workflowId, nodeId, updatedAt });
   },
 );
 

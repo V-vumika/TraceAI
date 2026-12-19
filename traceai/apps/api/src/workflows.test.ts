@@ -722,6 +722,86 @@ describe("Workflow routes", () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
+  it("applies saved replay overrides to the current draft and preserves concurrent changes", async () => {
+    const workflow = await createTriggerWorkflow();
+    const published = await workflow.publish(owner, { draftGraph: fullGraph });
+    expect(published.statusCode).toBe(201);
+    const { versionId } = published.json<{ versionId: string }>();
+    const original = await persistRun(workflow.id, versionId, fullGraph, { id: 5 });
+    const [source] = await db.update(stepRuns).set({
+      status: "failed", input: { id: 5 }, inputCaptured: true,
+    }).where(and(eq(stepRuns.runId, original.runId), eq(stepRuns.nodeId, llmNode.id))).returning();
+    if (!source) throw new Error("Expected a source step.");
+    const sourceStepId = source.id;
+
+    vi.spyOn(StepDispatcher.prototype, "enqueue").mockResolvedValue(undefined);
+    async function startReplay(configOverrides: Record<string, unknown>) {
+      const response = await replay(sourceStepId, owner, { configOverrides });
+      expect(response.statusCode).toBe(202);
+      return response.json<{ runId: string }>().runId;
+    }
+    async function finishReplay(id: string) {
+      await db.transaction(async (tx) => {
+        await tx.update(stepRuns).set({ status: "succeeded", output: "ok" }).where(eq(stepRuns.runId, id));
+        await tx.update(workflowRuns).set({ status: "succeeded" }).where(eq(workflowRuns.id, id));
+      });
+    }
+    function applyDraft(id: string, headers?: AuthHeaders) {
+      return app.inject({ method: "POST", url: `/api/v1/runs/${id}/apply-to-draft`, headers });
+    }
+    const snapshot = (id: string) => app.inject({ method: "GET", url: `/api/v1/runs/${id}`, headers: owner });
+    const loadDraft = async () => (await app.inject({
+      method: "GET", url: `/workflows/${workflow.id}`, headers: owner,
+    })).json().workflow.draftGraph;
+
+    const prompt = "Summarize ticket {{ input.id }}";
+    const promptRun = await startReplay({ prompt });
+    const tempRun = await startReplay({ temperature: 0.2 });
+    const emptyRun = await startReplay({});
+    expect((await applyDraft(promptRun)).statusCode).toBe(401);
+    expect((await applyDraft(promptRun, stranger)).statusCode).toBe(404);
+    expect((await applyDraft(original.runId, owner)).statusCode).toBe(422);
+    expect((await applyDraft(promptRun, owner)).statusCode).toBe(422);
+    expect((await snapshot(promptRun)).json().replaySource.canApplyToDraft).toBe(false);
+    await Promise.all([promptRun, tempRun, emptyRun].map(finishReplay));
+    expect((await applyDraft(emptyRun, owner)).statusCode).toBe(422);
+    expect((await snapshot(emptyRun)).json().replaySource.canApplyToDraft).toBe(false);
+    expect((await snapshot(promptRun)).json().replaySource).toEqual({
+      runId: original.runId, stepId: source.id, nodeId: source.nodeId, canApplyToDraft: true,
+    });
+
+    const otherType = { ...llmNode, data: { nodeType: "javascript", config: { code: "return input;" } } };
+    const replacement = { ...fullGraph, nodes: [triggerNode, otherType] };
+    await workflow.saveDraft(replacement);
+    expect((await applyDraft(promptRun, owner)).statusCode).toBe(409);
+    expect(await loadDraft()).toEqual(replacement);
+
+    const editedNode = {
+      ...llmNode,
+      position: { x: 412, y: 24 },
+      data: { ...llmNode.data, label: "Edited draft", config: { ...llmNode.data.config, maxTokens: 768 } },
+    };
+    const editedDraft = { ...fullGraph, nodes: [triggerNode, editedNode] };
+    await workflow.saveDraft(editedDraft);
+    const applied = await Promise.all([applyDraft(promptRun, owner), applyDraft(tempRun, owner)]);
+    for (const response of applied) {
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ workflowId: workflow.id, nodeId: source.nodeId, updatedAt: expect.any(String) });
+    }
+    const expected = {
+      ...editedDraft,
+      nodes: [triggerNode, { ...editedNode, data: {
+        ...editedNode.data, config: { ...editedNode.data.config, prompt, temperature: 0.2 },
+      } }],
+    };
+    expect(await loadDraft()).toEqual(expected);
+    const repeated = await applyDraft(promptRun, owner);
+    expect(repeated.statusCode).toBe(200);
+    expect(await loadDraft()).toEqual(expected);
+    expect(await db.query.workflowVersions.findMany({ where: eq(workflowVersions.workflowId, workflow.id) }))
+      .toMatchObject([{ id: versionId, version: 1, definition: fullGraph }]);
+  });
+
   it("distinguishes a captured null input from a missing snapshot and supports older rows", async () => {
     const versionId = await storeVersion(97, fullGraph);
     const { runId } = await persistRun(workflowId, versionId, fullGraph, null);

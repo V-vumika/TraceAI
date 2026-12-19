@@ -132,6 +132,7 @@ export function RunStatus({ runId }: { runId: string }) {
           </p>
           {data && replaySource && (
             <RunOutputComparison
+              runId={runId}
               source={replaySource}
               replayStep={latestSteps.get(replaySource.nodeId)}
               status={data.run.status}

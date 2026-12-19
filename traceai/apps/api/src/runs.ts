@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   cancelRemainingSteps,
   db,
@@ -47,11 +48,13 @@ const runGraphSchema = z.object({
   ),
 });
 
-const savedGraph = z.object({ nodes: z.array(z.unknown()) });
-const savedNode = z.object({
+const savedGraph = z.looseObject({ nodes: z.array(z.unknown()) });
+const savedNode = z.looseObject({
   id: z.string(),
-  data: z.object({ nodeType: z.string(), config: z.unknown().optional(), settings: z.unknown().optional() }),
+  data: z.looseObject({ nodeType: z.string(), config: z.unknown().optional(), settings: z.unknown().optional() }),
 });
+const draftConfig = z.record(z.string(), z.unknown());
+const replayOverrides = sql<unknown>`${workflowRuns.replay}->'configOverrides'`;
 const failureSettings = commonSettingsSchema.pick({ continueOnError: true });
 const llmDetails = llmConfig.omit({ prompt: true, credentialId: true });
 const httpDetails = httpConfig.pick({ method: true, url: true });
@@ -183,6 +186,17 @@ export async function readRunTraceScope(runId: string, userId: string) {
   return run;
 }
 
+async function readReplaySource(tx: RunTransaction, workflowId: string, sourceStepId: unknown) {
+  const sourceId = z.uuid().safeParse(sourceStepId);
+  if (!sourceId.success) return;
+  const [source] = await tx
+    .select({ runId: stepRuns.runId, stepId: stepRuns.id, nodeId: stepRuns.nodeId })
+    .from(stepRuns)
+    .innerJoin(workflowRuns, eq(workflowRuns.id, stepRuns.runId))
+    .where(and(eq(stepRuns.id, sourceId.data), eq(workflowRuns.workflowId, workflowId)));
+  return source;
+}
+
 export async function readRun(runId: string, access: RunAccess) {
   return db.transaction(
     async (tx) => {
@@ -201,6 +215,7 @@ export async function readRun(runId: string, access: RunAccess) {
           versionNumber: workflowVersions.version,
           isReplay: isNotNull(workflowRuns.replay),
           sourceStepId: sql<string | null>`${workflowRuns.replay}->>'sourceStepId'`,
+          hasOverrides: sql<boolean>`coalesce(jsonb_typeof(${replayOverrides}) = 'object' and ${replayOverrides} <> '{}'::jsonb, false)`,
         })
         .from(workflowRuns)
         .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
@@ -213,7 +228,7 @@ export async function readRun(runId: string, access: RunAccess) {
         )
         .where(and(eq(workflowRuns.id, runId), runWorkspaceScope(access)));
       if (!row) return;
-      const { definition, versionNumber, isReplay, sourceStepId, ...run } = row;
+      const { definition, versionNumber, isReplay, sourceStepId, hasOverrides, ...run } = row;
       const mode = isReplay ? "replay" : definition !== null && versionNumber === null ? "test" : "production";
       const graph = runGraphSchema.safeParse(definition);
 
@@ -233,24 +248,75 @@ export async function readRun(runId: string, access: RunAccess) {
         .where(eq(stepRuns.runId, run.id))
         .orderBy(stepRuns.iteration, stepRuns.nodeId);
       const failedId = run.status === "failed" ? failedStepId(steps, definition, run.finishedAt) : undefined;
-      const sourceId = z.uuid().safeParse(sourceStepId);
-      const [replaySource] = sourceId.success
-        ? await tx
-          .select({ runId: stepRuns.runId, stepId: stepRuns.id, nodeId: stepRuns.nodeId })
-          .from(stepRuns)
-          .innerJoin(workflowRuns, eq(workflowRuns.id, stepRuns.runId))
-          .where(and(eq(stepRuns.id, sourceId.data), eq(workflowRuns.workflowId, run.workflowId)))
-        : [];
+      const replaySource = await readReplaySource(tx, run.workflowId, sourceStepId);
       return {
         run: { ...run, mode },
         steps,
-        ...(replaySource && { replaySource }),
+        ...(replaySource && {
+          replaySource: { ...replaySource, canApplyToDraft: run.status === "succeeded" && hasOverrides },
+        }),
         ...(failedId && { failedStepId: failedId }),
         ...(graph.success && { graph: graph.data }),
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
+}
+
+export async function applyReplayToDraft(runId: string, userId: string) {
+  return db.transaction(async (tx) => {
+    // Lock the draft while merging, so concurrent draft writes cannot land between the read and update.
+    const [run] = await tx
+      .select({
+        workflowId: workflows.id,
+        draftGraph: workflows.draftGraph,
+        updatedAt: workflows.updatedAt,
+        status: workflowRuns.status,
+        replay: workflowRuns.replay,
+        definition: workflowVersions.definition,
+      })
+      .from(workflowRuns)
+      .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+      .leftJoin(workflowVersions, and(
+        eq(workflowVersions.id, workflowRuns.workflowVersionId),
+        eq(workflowVersions.workflowId, workflows.id),
+      ))
+      .where(and(eq(workflowRuns.id, runId), runWorkspaceScope({ userId })))
+      .for("no key update", { of: workflows });
+    if (!run) return { status: "missing" } as const;
+    const overrides = draftConfig.safeParse(run.replay?.configOverrides);
+    if (run.status !== "succeeded" || !overrides.success || !Object.keys(overrides.data).length) {
+      return { status: "unavailable" } as const;
+    }
+
+    const source = await readReplaySource(tx, run.workflowId, run.replay?.sourceStepId);
+    const pinnedNode = savedRunNodes(run.definition).find(({ id }) => id === source?.nodeId);
+    if (!pinnedNode) return { status: "unavailable" } as const;
+
+    const draft = savedGraph.safeParse(run.draftGraph);
+    const targets = draft.data?.nodes.flatMap((entry, index) => {
+      const node = savedNode.safeParse(entry);
+      return node.success && node.data.id === pinnedNode.id ? [{ node: node.data, index }] : [];
+    });
+    const target = targets?.[0];
+    if (!draft.success || !target || targets?.length !== 1 || target.node.data.nodeType !== pinnedNode.data.nodeType) {
+      return { status: "conflict" } as const;
+    }
+    const current = draftConfig.safeParse(target.node.data.config ?? {});
+    if (!current.success) return { status: "conflict" } as const;
+
+    const config = { ...current.data, ...overrides.data };
+    let updatedAt = run.updatedAt;
+    if (!isDeepStrictEqual(config, current.data)) {
+      const nodes = [...draft.data.nodes];
+      nodes[target.index] = { ...target.node, data: { ...target.node.data, config } };
+      updatedAt = new Date();
+      await tx.update(workflows)
+        .set({ draftGraph: { ...draft.data, nodes }, updatedAt })
+        .where(eq(workflows.id, run.workflowId));
+    }
+    return { status: "applied", workflowId: run.workflowId, nodeId: pinnedNode.id, updatedAt } as const;
+  });
 }
 
 export async function readRerunSource(runId: string, userId: string, versionId?: string) {

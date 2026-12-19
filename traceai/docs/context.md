@@ -454,6 +454,8 @@ Common problems:
 
    Task 136 added **Compare step outputs** to the replay run page. The API identifies the exact saved source step, so the comparison still works after a refresh. The replay output updates as the run finishes. API tests checked access and source details. A Playwright check with a mock API covered waiting, live success, failure, JSON `null`, source retry, and the narrow-screen layout. See [Step Replay Flow](./workflow.md#b14-step-replay-flow).
 
+   Task 137 added **Apply change to draft** for successful replays with configuration overrides. It merges the saved fields into the matching node in the current draft. API tests checked concurrent applies, permission checks, a replaced draft node, and published version integrity. A Playwright check with a mock API covered conflict feedback, successful apply, and opening the updated draft. See [Debug a failed run](./workflow.md#a7-debug-a-failed-run-the-core-loop).
+
    Task 130 added the rerun endpoint. It starts a new run with the original saved workflow input and time limit, using the original version or a published version of the same workflow. API tests verified the saved snapshot, version restrictions, and that queued steps survive a dispatch failure. See [Debug a failed run](./workflow.md#a7-debug-a-failed-run-the-core-loop).
 
    Task 128 centers the failed node and opens the exact attempt with its error, input, saved configuration, and recorded prompt when available. The inspector also works for older runs with a step list. Task 129 adds plain-language hints for invalid JSON, HTTP 401, HTTP 429, and timeouts in the inspector and trace details. The saved error remains visible.

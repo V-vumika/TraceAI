@@ -37,7 +37,7 @@ export type RunSnapshot = {
     finishedAt: string | null;
   };
   steps: RunStep[];
-  replaySource?: { runId: string; stepId: string; nodeId: string };
+  replaySource?: { runId: string; stepId: string; nodeId: string; canApplyToDraft?: boolean };
   failedStepId?: string;
   graph?: RunGraph;
 };
