@@ -17,6 +17,8 @@ export type RunStep = {
   iteration: number;
   status: string;
   attempt: number;
+  output?: unknown;
+  error?: unknown;
 };
 export type RunStepDetails = RunStep & {
   input: unknown;
@@ -35,6 +37,7 @@ export type RunSnapshot = {
     finishedAt: string | null;
   };
   steps: RunStep[];
+  replaySource?: { runId: string; stepId: string; nodeId: string };
   failedStepId?: string;
   graph?: RunGraph;
 };

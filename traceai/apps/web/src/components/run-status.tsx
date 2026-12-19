@@ -7,6 +7,7 @@ import type { ApiError } from '@/lib/api';
 import { failedRunStep, fetchRun, latestRunSteps, watchRun, type RunConnection, type RunStep } from '@/lib/run-stream';
 import { RunCanvas, type RunCanvasFocus } from '@/components/run-canvas';
 import { RunNodeInspector } from '@/components/run-node-inspector';
+import { RunOutputComparison } from '@/components/run-output-comparison';
 import { RunTrace, type TraceSelection } from '@/components/run-trace';
 import { Button } from '@/components/ui/button';
 import { fetchRunTrace } from '@/lib/runs-api';
@@ -55,6 +56,7 @@ export function RunStatus({ runId }: { runId: string }) {
   }, [data?.steps]);
   const latestSteps = useMemo(() => latestRunSteps(data?.steps ?? []), [data?.steps]);
   const failure = data && failedRunStep(data);
+  const replaySource = data?.replaySource;
   const inspect = useCallback((nodeId: string, trigger: HTMLButtonElement, stepId?: string) => {
     hasInspected.current = true;
     inspectorTrigger.current = trigger;
@@ -94,7 +96,7 @@ export function RunStatus({ runId }: { runId: string }) {
         snapshot: (snapshot) => {
           client.setQueryData(['run', runId], snapshot);
           setLoaded(true);
-          if (!hasInspected.current) {
+          if (!hasInspected.current && !snapshot.replaySource) {
             const failed = failedRunStep(snapshot);
             if (failed) inspectFailure(failed);
           }
@@ -128,6 +130,13 @@ export function RunStatus({ runId }: { runId: string }) {
           <p role="status" className="text-sm text-muted-foreground">
             {connectionLabel[connection]}
           </p>
+          {data && replaySource && (
+            <RunOutputComparison
+              source={replaySource}
+              replayStep={latestSteps.get(replaySource.nodeId)}
+              status={data.run.status}
+            />
+          )}
           {loaded && data && (
             <div className={cn('grid gap-4', inspected && 'lg:grid-cols-[minmax(0,1fr)_22rem]')}>
               <section aria-label="Run status" className="overflow-hidden rounded-lg border">

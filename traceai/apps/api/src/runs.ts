@@ -200,6 +200,7 @@ export async function readRun(runId: string, access: RunAccess) {
           definition: workflowVersions.definition,
           versionNumber: workflowVersions.version,
           isReplay: isNotNull(workflowRuns.replay),
+          sourceStepId: sql<string | null>`${workflowRuns.replay}->>'sourceStepId'`,
         })
         .from(workflowRuns)
         .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
@@ -212,7 +213,7 @@ export async function readRun(runId: string, access: RunAccess) {
         )
         .where(and(eq(workflowRuns.id, runId), runWorkspaceScope(access)));
       if (!row) return;
-      const { definition, versionNumber, isReplay, ...run } = row;
+      const { definition, versionNumber, isReplay, sourceStepId, ...run } = row;
       const mode = isReplay ? "replay" : definition !== null && versionNumber === null ? "test" : "production";
       const graph = runGraphSchema.safeParse(definition);
 
@@ -232,9 +233,18 @@ export async function readRun(runId: string, access: RunAccess) {
         .where(eq(stepRuns.runId, run.id))
         .orderBy(stepRuns.iteration, stepRuns.nodeId);
       const failedId = run.status === "failed" ? failedStepId(steps, definition, run.finishedAt) : undefined;
+      const sourceId = z.uuid().safeParse(sourceStepId);
+      const [replaySource] = sourceId.success
+        ? await tx
+          .select({ runId: stepRuns.runId, stepId: stepRuns.id, nodeId: stepRuns.nodeId })
+          .from(stepRuns)
+          .innerJoin(workflowRuns, eq(workflowRuns.id, stepRuns.runId))
+          .where(and(eq(stepRuns.id, sourceId.data), eq(workflowRuns.workflowId, run.workflowId)))
+        : [];
       return {
         run: { ...run, mode },
         steps,
+        ...(replaySource && { replaySource }),
         ...(failedId && { failedStepId: failedId }),
         ...(graph.success && { graph: graph.data }),
       };

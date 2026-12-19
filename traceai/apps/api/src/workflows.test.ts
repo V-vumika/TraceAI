@@ -677,7 +677,16 @@ describe("Workflow routes", () => {
       replay: { sourceStepId: source.id, contextRunId: original.runId, contextIteration: 1, configOverrides: {}, safeMode: true },
     });
     const snapshot = await app.inject({ method: "GET", url: `/api/v1/runs/${runId}`, headers: owner });
-    expect(snapshot.json()).toMatchObject({ run: { mode: "replay" }, steps: [{ nodeId: source.nodeId }] });
+    expect(snapshot.statusCode).toBe(200);
+    expect(snapshot.json()).toMatchObject({
+      run: { mode: "replay" },
+      steps: [{ nodeId: source.nodeId }],
+      replaySource: { runId: original.runId, stepId: source.id, nodeId: source.nodeId },
+    });
+    expect(snapshot.json().run).not.toHaveProperty("sourceStepId");
+    expect((await app.inject({ method: "GET", url: `/api/v1/runs/${runId}`, headers: stranger })).statusCode).toBe(404);
+    const originalSnapshot = await app.inject({ method: "GET", url: `/api/v1/runs/${original.runId}`, headers: owner });
+    expect(originalSnapshot.json()).not.toHaveProperty("replaySource");
     expect(await db.query.stepRuns.findFirst({ where: eq(stepRuns.id, source.id) })).toEqual(source);
 
     enqueue.mockRejectedValueOnce(new Error("Redis unavailable"));

@@ -452,6 +452,8 @@ Common problems:
 
    Task 135 added the **Replay step** panel to the run inspector. It accepts an LLM prompt override and a JSON object of config overrides. Safe mode starts on. After the API accepts the request, the panel links to the new run. A Playwright browser check with a mock API covered copying a recorded prompt, invalid JSON, a replay error, both safe-mode settings, and opening the result. See [Debug a failed run](./workflow.md#a7-debug-a-failed-run-the-core-loop).
 
+   Task 136 added **Compare step outputs** to the replay run page. The API identifies the exact saved source step, so the comparison still works after a refresh. The replay output updates as the run finishes. API tests checked access and source details. A Playwright check with a mock API covered waiting, live success, failure, JSON `null`, source retry, and the narrow-screen layout. See [Step Replay Flow](./workflow.md#b14-step-replay-flow).
+
    Task 130 added the rerun endpoint. It starts a new run with the original saved workflow input and time limit, using the original version or a published version of the same workflow. API tests verified the saved snapshot, version restrictions, and that queued steps survive a dispatch failure. See [Debug a failed run](./workflow.md#a7-debug-a-failed-run-the-core-loop).
 
    Task 128 centers the failed node and opens the exact attempt with its error, input, saved configuration, and recorded prompt when available. The inspector also works for older runs with a step list. Task 129 adds plain-language hints for invalid JSON, HTTP 401, HTTP 429, and timeouts in the inspector and trace details. The saved error remains visible.

@@ -758,6 +758,8 @@ Step replay requires a signed-in workspace owner or member. The request body and
 
 PostgreSQL stores the replay options and the source step ID in `workflow_runs.replay`. The new step row stores the original step input, and the run stays pinned to the original workflow version. Queue recovery uses the usual step job fields because the worker reads the replay options from PostgreSQL. Replays have their own trace and metrics mode.
 
+The run API returns `replaySource` for replays with a source step in the same workflow. It gives the replay page the original run, step, and node IDs. The page reads the original output through the scoped step details API and uses live run snapshots for the replay output.
+
 The worker saves the resolved input and its capture flag together. This lets the replay API accept a saved JSON `null` and return `422` when a step has no saved input. Older rows with an unknown capture status keep their previous replay behavior.
 
 **Knowledge bases**
