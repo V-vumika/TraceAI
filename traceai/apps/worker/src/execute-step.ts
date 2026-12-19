@@ -62,9 +62,11 @@ export async function executeClaimedStep(
   const settings = commonSettingsSchema.safeParse(node.data.settings ?? {});
   if (!settings.success) return invalidStep(job.nodeId, 'The node settings are invalid.');
   const { replay } = run;
-  if (replay && getNodeDefinition(nodeType)?.category === 'Triggers') {
+  const replayingSavedInput = replay && (!replay.fromNodeId || replay.fromNodeId === job.nodeId);
+  if (replayingSavedInput && getNodeDefinition(nodeType)?.category === 'Triggers') {
     return { status: 'success', output: step.input, logs: [], durationMs: 0, nodeType };
   }
+  const sourceContext = replay?.fromNodeId ? undefined : replay;
 
   const steps = await db
     .select({
@@ -77,8 +79,8 @@ export async function executeClaimedStep(
     .from(stepRuns)
     .where(
       and(
-        eq(stepRuns.runId, replay?.contextRunId ?? job.runId),
-        eq(stepRuns.iteration, replay?.contextIteration ?? job.iteration),
+        eq(stepRuns.runId, sourceContext?.contextRunId ?? job.runId),
+        eq(stepRuns.iteration, sourceContext?.contextIteration ?? job.iteration),
       ),
     );
   const available = new Map(
@@ -94,14 +96,14 @@ export async function executeClaimedStep(
     const parent = available.get(source);
     if (parent && isSelectedEdge(sourceHandle, parent)) parents.set(source, parent);
   }
-  const input = replay
+  const input = replayingSavedInput
     ? step.input
     : selectInput([...parents.values()], nodeType, graph.mergeAny.has(job.nodeId), run.trigger);
   const nodes = Object.fromEntries([...available].map(([id, { output }]) => [id, { output }]));
 
   const [saved] = await db
     .update(stepRuns)
-    .set({ input: replay ? undefined : input, inputCaptured: true })
+    .set({ input: replayingSavedInput ? undefined : input, inputCaptured: true })
     .where(
       and(
         eq(stepRuns.id, step.id),
@@ -120,7 +122,7 @@ export async function executeClaimedStep(
       nodeType,
       { input, trigger: run.trigger, nodes },
       job.nodeId,
-      replay?.configOverrides,
+      replayingSavedInput ? replay.configOverrides : undefined,
     );
   } catch (error) {
     if (!(error instanceof ExpressionResolutionError)) throw error;

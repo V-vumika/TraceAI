@@ -63,6 +63,13 @@ export function replayStep(stepId: string, request: StepReplayRequest) {
   });
 }
 
+export function replayFromStep(runId: string, nodeId: string, stepId: string, request: StepReplayRequest) {
+  return apiFetch<{ runId: string }>(
+    `/api/v1/runs/${encodeURIComponent(runId)}/replay-from/${encodeURIComponent(nodeId)}`,
+    { method: 'POST', body: JSON.stringify({ ...request, stepId }) },
+  );
+}
+
 export function applyReplayToDraft(runId: string) {
   return apiFetch<{ workflowId: string; nodeId: string; updatedAt: string }>(
     `/api/v1/runs/${encodeURIComponent(runId)}/apply-to-draft`,

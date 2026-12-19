@@ -7,17 +7,21 @@ import {
 import { stepRuns, workflowRuns, type StepReplay } from './schema';
 import type { RunTransaction } from './state-machine';
 
+export type RunStepSeed = {
+  nodeId: string;
+  status: 'succeeded' | 'failed' | 'pending' | 'queued' | 'skipped';
+  input?: unknown;
+  snapshot?: Pick<typeof stepRuns.$inferInsert,
+    'input' | 'inputCaptured' | 'output' | 'branch' | 'error' | 'startedAt' | 'finishedAt'>;
+};
+
 type NewRun = {
   workflowId: string;
   versionId: string;
   input: unknown;
   maxDurationMs?: number | undefined;
   replay?: StepReplay;
-  steps: readonly {
-    nodeId: string;
-    status: 'succeeded' | 'pending' | 'queued' | 'skipped';
-    input?: unknown;
-  }[];
+  steps: readonly RunStepSeed[];
 };
 
 export async function insertRun(
@@ -41,8 +45,9 @@ export async function insertRun(
     .returning(runEventColumns);
   if (!run) throw new Error('Failed to create workflow run.');
 
-  const rows = steps.map(({ nodeId, status, input: stepInput }) => {
+  const rows = steps.map(({ nodeId, status, input: stepInput, snapshot }) => {
     const step = { runId: run.id, nodeId, iteration: 0, status };
+    if (snapshot) return { ...step, ...snapshot };
     if (status === 'succeeded') {
       return { ...step, input, inputCaptured: true, output: input, startedAt: now, finishedAt: now };
     }

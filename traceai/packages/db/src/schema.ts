@@ -254,6 +254,7 @@ export type StepReplay = {
   contextIteration: number;
   configOverrides: Record<string, unknown>;
   safeMode: boolean;
+  fromNodeId?: string;
 };
 
   export const workflowRuns = pgTable("workflow_runs", {

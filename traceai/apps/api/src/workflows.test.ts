@@ -722,6 +722,59 @@ describe("Workflow routes", () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
+  it("starts a scoped downstream replay only when all required prior results are available", async () => {
+    const side = { ...llmNode, id: "side" };
+    const merge = { ...llmNode, id: "merge", data: { nodeType: "merge", config: { mode: "all" } } };
+    const graph = {
+      nodes: [...fullGraph.nodes, side, merge],
+      edges: [
+        ...fullGraph.edges,
+        { id: "start-side", source: triggerNode.id, target: side.id },
+        { id: "llm-merge", source: llmNode.id, target: merge.id },
+        { id: "side-merge", source: side.id, target: merge.id },
+      ],
+    };
+    const versionId = await storeVersion(98, graph);
+    const original = await persistRun(workflowId, versionId, graph, { original: true });
+    const input = { data: "saved" };
+    const [source] = await db.update(stepRuns).set({ status: "failed", input, inputCaptured: true })
+      .where(and(eq(stepRuns.runId, original.runId), eq(stepRuns.nodeId, llmNode.id))).returning();
+    if (!source) throw new Error("Expected the source step.");
+    const enqueue = vi.spyOn(StepDispatcher.prototype, "enqueue").mockResolvedValue(undefined);
+    const replayFrom = (headers?: AuthHeaders, payload?: object) => app.inject({
+      method: "POST", url: `/api/v1/runs/${original.runId}/replay-from/${llmNode.id}`,
+      headers, payload,
+    });
+    expect((await replayFrom()).statusCode).toBe(401);
+    expect((await replayFrom(stranger)).statusCode).toBe(404);
+    expect((await replayFrom(owner, { stepId: randomUUID() })).statusCode).toBe(404);
+    expect((await replayFrom(owner, { safeMode: "false" })).statusCode).toBe(400);
+    const unavailable = await replayFrom(owner);
+    expect(unavailable.statusCode).toBe(422);
+    expect(unavailable.json().detail).toContain("no reusable result");
+    expect(enqueue).not.toHaveBeenCalled();
+
+    const output = { side: "reused" };
+    await db.update(stepRuns).set({ status: "succeeded", output })
+      .where(and(eq(stepRuns.runId, original.runId), eq(stepRuns.nodeId, side.id)));
+    const response = await replayFrom(owner, { stepId: source.id, configOverrides: { prompt: "Edited" } });
+    expect(response.statusCode).toBe(202);
+    const { runId } = response.json<{ runId: string }>();
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith([{ runId, nodeId: source.nodeId, iteration: 0, attempt: 1 }]);
+    expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) })).toMatchObject({
+      workflowVersionId: versionId,
+      replay: { fromNodeId: source.nodeId, sourceStepId: source.id, safeMode: true, configOverrides: { prompt: "Edited" } },
+    });
+    const steps = await db.query.stepRuns.findMany({ where: eq(stepRuns.runId, runId) });
+    expect(steps).toHaveLength(4);
+    expect(steps).toEqual(expect.arrayContaining([
+      expect.objectContaining({ nodeId: triggerNode.id, status: "succeeded", output: { original: true } }),
+      expect.objectContaining({ nodeId: source.nodeId, status: "queued", input }),
+      expect.objectContaining({ nodeId: side.id, status: "succeeded", output }),
+      expect.objectContaining({ nodeId: merge.id, status: "pending" }),
+    ]));
+  });
+
   it("applies saved replay overrides to the current draft and preserves concurrent changes", async () => {
     const workflow = await createTriggerWorkflow();
     const published = await workflow.publish(owner, { draftGraph: fullGraph });

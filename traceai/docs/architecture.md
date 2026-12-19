@@ -743,7 +743,7 @@ Dashboard queries use one ClickHouse processing thread each because the panels r
 ```
 POST   /api/v1/steps/:stepId/replay                { configOverrides, safeMode }
 POST   /api/v1/runs/:runId/apply-to-draft          Apply saved configuration from a successful replay
-POST   /api/v1/runs/:runId/replay-from/:nodeId     { configOverrides, safeMode }
+POST   /api/v1/runs/:runId/replay-from/:nodeId     { configOverrides, safeMode, stepId? }
 GET    /api/v1/runs/compare?a=&b=
 GET    /api/v1/workspaces/:ws/datasets  |  POST
 GET    /api/v1/datasets/:id  |  PATCH  |  DELETE
@@ -764,6 +764,8 @@ The run API returns `replaySource` for replays with a source step in the same wo
 For a successful replay with saved overrides, `replaySource.canApplyToDraft` enables the draft action. The apply endpoint requires a signed-in workspace owner or member. It locks the current workflow draft, checks the node ID and type against the replay's pinned version, and merges only the saved configuration fields. It returns the workflow ID, node ID, and draft update time. Missing or incompatible draft nodes return `409`.
 
 The worker saves the resolved input and its capture flag together. This lets the replay API accept a saved JSON `null` and return `422` when a step has no saved input. Older rows with an unknown capture status keep their previous replay behavior.
+
+Downstream replay accepts the same options as step replay. Supply `stepId` to choose the exact step record or omit it to use the latest iteration for that node in the source run. PostgreSQL stores the replay start node, safety setting, copied dependency results, and queued starting step before dispatch. Overrides apply to the starting node, and every executed node uses the saved safety setting. The scheduler runs the remaining path using its normal branch and join rules.
 
 **Knowledge bases**
 ```

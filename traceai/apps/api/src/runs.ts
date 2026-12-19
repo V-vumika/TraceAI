@@ -12,14 +12,15 @@ import {
   workflows,
   withRunEvents,
   type PublishRunEvents,
+  type RunStepSeed,
   type RunTransaction,
 } from "@traceai/db";
-import { GraphCompilationError, planInitialSteps, type RunTriggerType } from "@traceai/engine";
+import { compileGraph, GraphCompilationError, planInitialSteps, type RunTriggerType } from "@traceai/engine";
 import {
   commonSettingsSchema, getNodeDefinition, httpConfig, llmConfig, nextCronFire,
   scheduleConfig, type Graph, type GraphNode,
 } from "@traceai/nodes";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 
 export type RunOptions = {
@@ -343,15 +344,79 @@ export async function readRerunSource(runId: string, userId: string, versionId?:
   return source;
 }
 
+type ReplayFromSource = { runId: string; nodeId: string; stepId?: string | undefined };
+
+async function planReplayFrom(
+  tx: RunTransaction,
+  definition: Graph,
+  start: RunStepSeed,
+  context: { workflowId: string; runId: string; iteration: number },
+): Promise<RunStepSeed[] | undefined> {
+  const graph = compileGraph(definition);
+  const rerun = new Set([start.nodeId]);
+  for (const nodeId of graph.topologicalOrder) {
+    if (rerun.has(nodeId)) {
+      for (const child of graph.children.get(nodeId) ?? []) rerun.add(child);
+    }
+  }
+  // A downstream join can also depend on an independent branch. Copy the
+  // inputs from every required branch outside the region that will execute.
+  const required = new Set(rerun);
+  for (const nodeId of [...graph.topologicalOrder].reverse()) {
+    if (required.has(nodeId)) {
+      for (const parent of graph.parents.get(nodeId) ?? []) required.add(parent);
+    }
+  }
+
+  const saved = await tx.select({
+    nodeId: stepRuns.nodeId,
+    status: stepRuns.status,
+    input: stepRuns.input,
+    inputCaptured: stepRuns.inputCaptured,
+    output: stepRuns.output,
+    branch: stepRuns.branch,
+    error: stepRuns.error,
+    startedAt: stepRuns.startedAt,
+    finishedAt: stepRuns.finishedAt,
+  })
+    .from(stepRuns)
+    .innerJoin(workflowRuns, eq(workflowRuns.id, stepRuns.runId))
+    .where(and(
+      eq(stepRuns.runId, context.runId),
+      eq(stepRuns.iteration, context.iteration),
+      eq(workflowRuns.workflowId, context.workflowId),
+      inArray(stepRuns.nodeId, [...required].filter((nodeId) => !rerun.has(nodeId))),
+    ));
+  const originals = new Map(saved.map((step) => [step.nodeId, step]));
+  const steps: RunStepSeed[] = [];
+  for (const nodeId of graph.topologicalOrder) {
+    if (nodeId === start.nodeId) steps.push(start);
+    else if (rerun.has(nodeId)) steps.push({ nodeId, status: "pending" });
+    else if (required.has(nodeId)) {
+      const original = originals.get(nodeId);
+      if (!original) return;
+      const { nodeId: savedNodeId, status, ...snapshot } = original;
+      if (status === "succeeded" || status === "skipped" || (status === "failed" && graph.continueOnError.has(nodeId))) {
+        steps.push({ nodeId: savedNodeId, status, snapshot });
+      } else {
+        return;
+      }
+    }
+  }
+  return steps;
+}
+
 export async function persistStepReplay(
-  stepId: string,
+  target: string | ReplayFromSource,
   userId: string,
   { configOverrides, safeMode }: { configOverrides: Record<string, unknown>; safeMode: boolean },
   publish: PublishRunEvents,
 ) {
+  const fromHere = typeof target !== "string";
   return withRunEvents(db, publish, async (tx) => {
     const [source] = await tx
       .select({
+        stepId: stepRuns.id,
         runId: stepRuns.runId,
         nodeId: stepRuns.nodeId,
         status: stepRuns.status,
@@ -375,7 +440,18 @@ export async function persistStepReplay(
           eq(workflowVersions.workflowId, workflowRuns.workflowId),
         ),
       )
-      .where(and(eq(stepRuns.id, stepId), runWorkspaceScope({ userId })));
+      .where(and(
+        fromHere
+          ? and(
+            eq(stepRuns.runId, target.runId),
+            eq(stepRuns.nodeId, target.nodeId),
+            target.stepId ? eq(stepRuns.id, target.stepId) : undefined,
+          )
+          : eq(stepRuns.id, target),
+        runWorkspaceScope({ userId }),
+      ))
+      .orderBy(desc(stepRuns.iteration))
+      .limit(1);
     if (!source) return { status: "missing" } as const;
     if (
       !source.versionId ||
@@ -388,19 +464,34 @@ export async function persistStepReplay(
       return { status: "snapshot-missing" } as const;
     }
 
+    const earlierContext = source.replay?.fromNodeId ? undefined : source.replay;
+    const contextRunId = earlierContext?.contextRunId ?? source.runId;
+    const contextIteration = earlierContext?.contextIteration ?? source.iteration;
+    const start = { nodeId: source.nodeId, status: "queued" as const, input: source.input };
+    const steps = fromHere
+      ? await planReplayFrom(tx, source.definition as Graph, start, {
+        workflowId: source.workflowId, runId: contextRunId, iteration: contextIteration,
+      })
+      : [start];
+    if (!steps) return { status: "upstream-unavailable" } as const;
+    const inheritedOverrides = !source.replay?.fromNodeId || source.replay.fromNodeId === source.nodeId
+      ? source.replay?.configOverrides
+      : undefined;
+
     const run = await insertRun(tx, {
       workflowId: source.workflowId,
       versionId: source.versionId,
       input: source.trigger,
       maxDurationMs: source.maxDurationMs ?? undefined,
       replay: {
-        sourceStepId: stepId,
-        contextRunId: source.replay?.contextRunId ?? source.runId,
-        contextIteration: source.replay?.contextIteration ?? source.iteration,
-        configOverrides: { ...source.replay?.configOverrides, ...configOverrides },
+        sourceStepId: source.stepId,
+        contextRunId,
+        contextIteration,
+        configOverrides: { ...inheritedOverrides, ...configOverrides },
         safeMode,
+        ...(fromHere && { fromNodeId: source.nodeId }),
       },
-      steps: [{ nodeId: source.nodeId, status: "queued", input: source.input }],
+      steps,
     });
     return { status: "queued", run } as const;
   });

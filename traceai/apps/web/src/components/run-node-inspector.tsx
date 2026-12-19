@@ -98,7 +98,8 @@ function StepData({ runId, selected, nodeType, promptSpanId, traceFetching, refr
       <RunErrorHint error={data.error} />
       {data.status === 'failed' && <Detail title="Error" text={data.error == null ? 'No error recorded.' : json(data.error)} />}
       {canReplay && (
-        <RunStepReplay key={data.id} stepId={data.id} llm={llm} recordedPrompt={recordedPrompt} />
+        <RunStepReplay key={data.id} runId={runId} nodeId={data.nodeId} stepId={data.id}
+          llm={llm} recordedPrompt={recordedPrompt} />
       )}
       <Detail title="Input" text={json(data.input)} />
       <Detail title="Saved configuration" text={configuration ? json(configuration) : 'Saved configuration is unavailable.'} />

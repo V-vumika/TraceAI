@@ -120,6 +120,8 @@ To move from the canvas to the trace, select a node and choose **View span** in 
 
 To test a change on one step, open its inspector and choose **Replay step**. Add a prompt override for an LLM step, or choose **Use recorded prompt** to copy the captured text into the editor. In **Configuration overrides (JSON)**, enter only the fields you want to change. Leave both fields blank to keep the saved config. **Safe mode** starts on and uses mock responses for HTTP and model calls. Select **Start replay**, then **Open replay run** to compare the original and replay outputs. The replay column updates as the step finishes.
 
+Choose **Replay from here** in the same panel to run the selected step and continue downstream. The new run reuses saved inputs from earlier steps and from any independent branch that feeds a downstream join. Safe mode covers every step that executes. Open the replay run to follow the new branch choices on the canvas.
+
 When a replay with configuration changes succeeds, choose **Apply change to draft** from the comparison. This copies the saved prompt and configuration overrides onto the matching node in the current draft. Choose **Open draft** to continue editing. Publishing the draft is a separate action.
 
 To start a fresh execution of the whole workflow, send `POST /api/v1/runs/{runId}/rerun` with a user access token. Send an empty request or `{}` to use the original version and input. Send `{"versionId":"<published version UUID>"}` to use another published version of the same workflow with that input. The API returns `202 { runId }` with the new ID. Open `/runs/{newRunId}` to follow its progress. A rerun uses the workflow's configured executors and can repeat external calls.
@@ -564,7 +566,7 @@ The replay run page shows the original step's output beside the replay output. O
 
 Applying a successful replay merges its saved overrides into the current draft node. If the draft node is gone or has a different type, the replay page shows a conflict.
 
-The planned **Replay from here** flow copies upstream steps as `succeeded` with their original outputs, then runs the chosen node and its downstream steps.
+**Replay from here** pins the source workflow version and queues the selected step with its saved input. It copies the earlier step results needed by the downstream graph, including saved branch decisions, and starts downstream steps as pending. The scheduler routes those steps using the new results. If a required earlier step has no reusable result, the API returns `422` before creating the run.
 
 ### B15. Eval Run Flow
 

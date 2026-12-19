@@ -275,7 +275,7 @@ it.each(cases)('$name', async (scenario) => {
   const tx = { select } as unknown as RunTransaction;
 
   vi.mocked(lockRun).mockResolvedValue(
-    runStatus === null ? undefined : { status: runStatus, maxDurationMs: null, isReplay: false },
+    runStatus === null ? undefined : { status: runStatus, maxDurationMs: null, isSingleStepReplay: false },
   );
   const writes = vi.mocked(transitionStep).mockResolvedValue(persisted);
   if (stale) writes.mockResolvedValueOnce(undefined);
@@ -360,7 +360,7 @@ it('queues each eligible node once and completes generated DAGs', async () => {
       vi.mocked(lockRun).mockImplementation(async () => ({
         status: runStatus,
         maxDurationMs: null,
-        isReplay: false,
+        isSingleStepReplay: false,
       }));
       vi.mocked(transitionStep).mockImplementation(async (_tx, job, from, to) => {
         const row = rows.get(job.nodeId);

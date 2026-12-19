@@ -295,6 +295,87 @@ it.each([
   expect(enqueue).not.toHaveBeenCalled();
 }, 60000);
 
+it('resumes from a saved step, follows the new branch and reuses a join input safely', async () => {
+  const { persistStepReplay } = await import('../../api/src/runs');
+  const userId = randomUUID();
+  const originalId = randomUUID();
+  const replayVersionId = randomUUID();
+  const input = { replay: true };
+  const sideOutput = { team: 'support' };
+  const versionDefinition = {
+    nodes: [
+      { id: 'start', data: { nodeType: 'manual-trigger' } },
+      { id: 'choose', data: { nodeType: 'condition', config: { expression: 'false' } } },
+      { id: 'send', data: { nodeType: 'http', config: { method: 'POST', url: 'https://example.test/submit' } } },
+      { id: 'old', data: { nodeType: 'javascript', config: { code: 'return "old branch";' } } },
+      { id: 'side', data: { nodeType: 'javascript', config: { code: 'return "unused source code";' } } },
+      { id: 'join', data: { nodeType: 'merge', config: { mode: 'all' } } },
+      { id: 'unrelated', data: { nodeType: 'delay' } },
+    ],
+    edges: [
+      { id: '1', source: 'start', target: 'choose' },
+      { id: '2', source: 'start', target: 'side' },
+      { id: '3', source: 'choose', target: 'send', sourceHandle: 'true' },
+      { id: '4', source: 'choose', target: 'old', sourceHandle: 'false' },
+      { id: '5', source: 'send', target: 'join' },
+      { id: '6', source: 'old', target: 'join' },
+      { id: '7', source: 'side', target: 'join' },
+      { id: '8', source: 'start', target: 'unrelated' },
+    ],
+  };
+  const http = vi.mocked(httpsRequest).mockImplementation(() => {
+    throw new Error('A downstream replay made a live HTTP request.');
+  });
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(users).values({ id: userId, email: `${userId}@example.test`, name: 'Replay test', passwordHash: 'unused' });
+      await tx.insert(memberships).values({ workspaceId, userId, role: 'owner' });
+      await tx.insert(workflowVersions).values({ id: replayVersionId, workflowId, version: 8, definition: versionDefinition });
+      await tx.insert(workflowRuns).values({
+        id: originalId, workflowId, workflowVersionId: replayVersionId, status: 'succeeded', input: { replay: false },
+      });
+      await tx.insert(stepRuns).values([
+        { runId: originalId, nodeId: 'start', status: 'succeeded', output: { replay: false } },
+        { runId: originalId, nodeId: 'choose', status: 'succeeded', branch: 'false', input, inputCaptured: true },
+        { runId: originalId, nodeId: 'side', status: 'succeeded', output: sideOutput },
+        { runId: originalId, nodeId: 'send', status: 'skipped' },
+        { runId: originalId, nodeId: 'old', status: 'succeeded', output: 'old branch' },
+      ]);
+    });
+    runIds.push(originalId);
+    const replay = await persistStepReplay({ runId: originalId, nodeId: 'choose' }, userId, {
+      safeMode: true, configOverrides: { expression: 'input.replay' },
+    }, async () => undefined);
+    if (replay.status !== 'queued') throw new Error(`Expected a queued replay, got ${replay.status}.`);
+    const { runId, readySteps } = replay.run;
+    runIds.push(runId);
+    expect(readySteps).toEqual([job(runId, 'choose')]);
+
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+    for (const nodeId of ['choose', 'send', 'join']) {
+      await processStepJob(job(runId, nodeId), redis, executeClaimedStep, { enqueue });
+    }
+    const fixture = { status: 200, headers: {}, body: null };
+    expect(enqueue.mock.calls).toEqual([[[job(runId, 'send')]], [[job(runId, 'join')]]]);
+    expect(http).not.toHaveBeenCalled();
+    const steps = await readSteps(runId);
+    expect(steps).not.toContainEqual(expect.objectContaining({ nodeId: 'unrelated' }));
+    expect(steps).toEqual(expect.arrayContaining([
+      expect.objectContaining({ nodeId: 'choose', status: 'succeeded', input, branch: 'true' }),
+      expect.objectContaining({ nodeId: 'send', status: 'succeeded', input, output: fixture }),
+      expect.objectContaining({ nodeId: 'old', status: 'skipped' }),
+      expect.objectContaining({ nodeId: 'side', status: 'succeeded', output: sideOutput, leaseId: null }),
+      expect.objectContaining({ nodeId: 'join', status: 'succeeded', output: { send: fixture, side: sideOutput } }),
+    ]));
+    expect(await db.query.workflowRuns.findFirst({ where: eq(workflowRuns.id, runId) })).toMatchObject({ status: 'succeeded' });
+  } finally {
+    http.mockRestore();
+    await db.delete(memberships).where(eq(memberships.userId, userId));
+    await db.delete(users).where(eq(users.id, userId));
+    await redis.del(`graph:${replayVersionId}`).catch(() => undefined);
+  }
+}, 60000);
+
 it('sends no HTTP or email-provider POST during safe replay', async () => {
   vi.stubEnv('NODE_ENV', 'test');
   vi.stubEnv('JWT_ACCESS_SECRET', 'local-replay-test-access-signing-secret');

@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { db } from './client';
 import {
   recordRunUpdate,
@@ -49,7 +49,7 @@ export async function lockRun(tx: RunTransaction, runId: string) {
     .select({
       status: workflowRuns.status,
       maxDurationMs: workflowRuns.maxDurationMs,
-      isReplay: isNotNull(workflowRuns.replay),
+      isSingleStepReplay: sql<boolean>`${workflowRuns.replay} is not null and ${workflowRuns.replay}->>'fromNodeId' is null`,
     })
     .from(workflowRuns)
     .where(eq(workflowRuns.id, runId))

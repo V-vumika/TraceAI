@@ -169,6 +169,7 @@ const stepReplaySchema = z.strictObject({
   configOverrides: z.record(z.string(), z.json()).default({}),
   safeMode: z.boolean().default(true),
 });
+const replayFromSchema = stepReplaySchema.extend({ stepId: uuidSchema.optional() });
 const createWebhookSchema = z.strictObject({ type: z.literal("webhook") });
 const webhookInputSchema = z.json();
 
@@ -666,6 +667,24 @@ app.post<{ Params: { runId: string } }>(
   },
 );
 
+async function sendReplayResult(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  result: Awaited<ReturnType<typeof persistStepReplay>>,
+) {
+  if (result.status === "missing") return sendProblem(reply, 404, "Step not found.", request.url);
+  if (result.status === "snapshot-missing") {
+    return sendProblem(reply, 422, "The step has no saved input snapshot.", request.url);
+  }
+  if (result.status === "upstream-unavailable") {
+    return sendProblem(reply, 422, "A step required by the downstream path has no reusable result.", request.url);
+  }
+  if (result.status === "unavailable") {
+    return sendProblem(reply, 422, "Only succeeded or failed steps with a saved workflow version can be replayed.", request.url);
+  }
+  return dispatchRun(request, reply, result.run);
+}
+
 app.post<{ Params: { stepId: string } }>(
   "/api/v1/steps/:stepId/replay",
   { preHandler: (request, reply) => app.authenticate(request, reply) },
@@ -680,14 +699,27 @@ app.post<{ Params: { stepId: string } }>(
     }
 
     const result = await persistStepReplay(stepId, request.user.sub, parsed.data, runEvents.publish);
-    if (result.status === "missing") return sendProblem(reply, 404, "Step not found.", request.url);
-    if (result.status === "snapshot-missing") {
-      return sendProblem(reply, 422, "The step has no saved input snapshot.", request.url);
+    return sendReplayResult(request, reply, result);
+  },
+);
+
+app.post<{ Params: { runId: string; nodeId: string } }>(
+  "/api/v1/runs/:runId/replay-from/:nodeId",
+  { preHandler: (request, reply) => app.authenticate(request, reply) },
+  async (request, reply) => {
+    const { runId, nodeId } = request.params;
+    const parsed = replayFromSchema.safeParse(request.body === undefined ? {} : request.body);
+    if (!uuidSchema.safeParse(runId).success || !nodeId || !parsed.success) {
+      return sendProblem(reply, 400, "Valid run and node IDs and replay options are required.", request.url);
     }
-    if (result.status === "unavailable") {
-      return sendProblem(reply, 422, "Only succeeded or failed steps with a saved workflow version can be replayed.", request.url);
+    const { stepId, ...options } = parsed.data;
+    try {
+      const result = await persistStepReplay({ runId, nodeId, stepId }, request.user.sub, options, runEvents.publish);
+      return sendReplayResult(request, reply, result);
+    } catch (error) {
+      if (!(error instanceof GraphCompilationError)) throw error;
+      return sendGraphProblem(reply, request.url, error);
     }
-    return dispatchRun(request, reply, result.run);
   },
 );
 

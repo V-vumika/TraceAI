@@ -7,11 +7,13 @@ import { useId, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { ApiError } from '@/lib/api';
-import { replayStep, type StepReplayRequest } from '@/lib/runs-api';
+import { replayFromStep, replayStep, type StepReplayRequest } from '@/lib/runs-api';
 
 const textareaClass = 'w-full rounded-md border border-input bg-background p-2 text-sm focus-visible:outline-2 focus-visible:outline-ring';
 
-export function RunStepReplay({ stepId, llm, recordedPrompt }: {
+export function RunStepReplay({ runId, nodeId, stepId, llm, recordedPrompt }: {
+  runId: string;
+  nodeId: string;
   stepId: string;
   llm: boolean;
   recordedPrompt?: string | undefined;
@@ -24,7 +26,8 @@ export function RunStepReplay({ stepId, llm, recordedPrompt }: {
   const [safeMode, setSafeMode] = useState(true);
   const [invalidConfig, setInvalidConfig] = useState(false);
   const replay = useMutation({
-    mutationFn: (request: StepReplayRequest) => replayStep(stepId, request),
+    mutationFn: ({ fromHere, ...request }: StepReplayRequest & { fromHere: boolean }) =>
+      fromHere ? replayFromStep(runId, nodeId, stepId, request) : replayStep(stepId, request),
     retry: false,
   });
 
@@ -40,6 +43,10 @@ export function RunStepReplay({ stepId, llm, recordedPrompt }: {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    startReplay(false);
+  }
+
+  function startReplay(fromHere: boolean) {
     if (replay.isPending || replay.isSuccess) return;
 
     let configOverrides: Record<string, unknown>;
@@ -56,7 +63,7 @@ export function RunStepReplay({ stepId, llm, recordedPrompt }: {
     }
 
     if (llm && prompt.trim()) configOverrides = { ...configOverrides, prompt };
-    replay.mutate({ configOverrides, safeMode });
+    replay.mutate({ configOverrides, safeMode, fromHere });
   }
 
   return (
@@ -142,9 +149,15 @@ export function RunStepReplay({ stepId, llm, recordedPrompt }: {
                     {safeMode ? 'HTTP and model calls use mock responses.' : 'This replay can call external services.'}
                   </p>
                 </div>
-                <Button type="submit" size="sm">
-                  {replay.isPending ? 'Starting replay…' : 'Start replay'}
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="submit" size="sm">Start replay</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => startReplay(true)}>
+                    Replay from here
+                  </Button>
+                </div>
+                <p role="status" className="text-xs text-muted-foreground">
+                  {replay.isPending ? 'Starting replay…' : 'Replay from here also runs downstream steps.'}
+                </p>
               </fieldset>
               {replay.isError && (
                 <p role="alert" className="mt-2 text-sm text-destructive">
