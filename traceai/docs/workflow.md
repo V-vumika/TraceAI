@@ -118,6 +118,8 @@ Click a span name in either view to open **Span details**. For an LLM call, the 
 
 To move from the canvas to the trace, select a node and choose **View span** in the node inspector. The trace selects that step's span and opens its parent branches in Tree view. To go back, choose **View node** in Span details. LLM and HTTP call spans link to the node that ran their parent step. **View span** appears when the step's span is available. Use **Refresh trace** if the run is still sending spans.
 
+To test a change on one step, open its inspector and choose **Replay step**. Add a prompt override for an LLM step, or choose **Use recorded prompt** to copy the captured text into the editor. In **Configuration overrides (JSON)**, enter only the fields you want to change. Leave both fields blank to keep the saved config. **Safe mode** starts on and uses mock responses for HTTP and model calls. Select **Start replay**, then **Open replay run** to follow the new execution.
+
 To start a fresh execution of the whole workflow, send `POST /api/v1/runs/{runId}/rerun` with a user access token. Send an empty request or `{}` to use the original version and input. Send `{"versionId":"<published version UUID>"}` to use another published version of the same workflow with that input. The API returns `202 { runId }` with the new ID. Open `/runs/{newRunId}` to follow its progress. A rerun uses the workflow's configured executors and can repeat external calls.
 
 ```
@@ -556,7 +558,7 @@ The worker integration test calls the replay API and passes the queued job to th
 
 The replay step starts with a copy of the saved input, which it keeps across attempts. JSON `null` is a valid input. If a new step fails before it saves an input, the replay API returns `422` with a message explaining what is missing. Steps saved before input capture tracking was added keep their previous replay behavior.
 
-The replay panel and side-by-side comparison are planned. The planned **Replay from here** flow copies upstream steps as `succeeded` with their original outputs, then runs the chosen node and its downstream steps.
+Side-by-side comparison is planned. The planned **Replay from here** flow copies upstream steps as `succeeded` with their original outputs, then runs the chosen node and its downstream steps.
 
 ### B15. Eval Run Flow
 

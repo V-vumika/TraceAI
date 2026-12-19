@@ -1,8 +1,9 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { RunErrorHint } from '@/components/run-error-hint';
+import { RunStepReplay } from '@/components/run-step-replay';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
 import { fetchRunStep, type RunStep } from '@/lib/run-stream';
@@ -39,12 +40,15 @@ function PromptStatus({ text, retry }: { text: string; retry?: (() => void) | un
   );
 }
 
-function RecordedPrompt({ runId, spanId }: { runId: string; spanId: string }) {
-  const query = useQuery({
+function useRecordedPrompt(runId: string, spanId?: string) {
+  return useQuery({
     queryKey: ['run-span', runId, spanId],
-    queryFn: ({ signal }) => fetchRunSpan(runId, spanId, signal),
+    queryFn: spanId ? ({ signal }) => fetchRunSpan(runId, spanId, signal) : skipToken,
     retry: false,
   });
+}
+
+function RecordedPrompt({ query }: { query: ReturnType<typeof useRecordedPrompt> }) {
   const span = query.data?.span;
   if (query.isPending) return <PromptStatus text="Loading recorded prompt…" />;
   if (query.isError || span?.contentUnavailable) {
@@ -65,6 +69,7 @@ function StepData({ runId, selected, nodeType, promptSpanId, traceFetching, refr
     refetchInterval: ({ state }) =>
       state.data?.status === 'running' && state.data.input === null ? 2_000 : false,
   });
+  const prompt = useRecordedPrompt(runId, promptSpanId);
 
   if (isPending)
     return (
@@ -81,6 +86,9 @@ function StepData({ runId, selected, nodeType, promptSpanId, traceFetching, refr
 
   const configuration = data.configuration;
   const llm = configuration?.nodeType === 'llm' || nodeType === 'llm';
+  const span = prompt.data?.span;
+  const recordedPrompt = span?.input != null && !span.contentUnavailable ? formatSpanContent(span.input) : undefined;
+  const canReplay = configuration && (data.status === 'succeeded' || data.status === 'failed');
   return (
     <>
       <p className="text-sm text-muted-foreground">
@@ -89,9 +97,12 @@ function StepData({ runId, selected, nodeType, promptSpanId, traceFetching, refr
       </p>
       <RunErrorHint error={data.error} />
       {data.status === 'failed' && <Detail title="Error" text={data.error == null ? 'No error recorded.' : json(data.error)} />}
+      {canReplay && (
+        <RunStepReplay key={data.id} stepId={data.id} llm={llm} recordedPrompt={recordedPrompt} />
+      )}
       <Detail title="Input" text={json(data.input)} />
       <Detail title="Saved configuration" text={configuration ? json(configuration) : 'Saved configuration is unavailable.'} />
-      {promptSpanId ? <RecordedPrompt runId={runId} spanId={promptSpanId} /> : llm && (
+      {promptSpanId ? <RecordedPrompt query={prompt} /> : llm && (
         <PromptStatus
           text={traceFetching ? 'Checking the trace for a recorded prompt…' : 'No prompt recorded for this attempt.'}
           retry={traceFetching ? undefined : refreshTrace}

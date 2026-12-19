@@ -51,6 +51,18 @@ export function fetchRunTrace(runId: string, signal: AbortSignal) {
   );
 }
 
+export type StepReplayRequest = {
+  configOverrides?: Record<string, unknown>;
+  safeMode: boolean;
+};
+
+export function replayStep(stepId: string, request: StepReplayRequest) {
+  return apiFetch<{ runId: string }>(`/api/v1/steps/${encodeURIComponent(stepId)}/replay`, {
+    method: 'POST',
+    body: JSON.stringify(request),
+  });
+}
+
 export function fetchRuns(workspaceId: string, filters: string, cursor: string | undefined, signal: AbortSignal) {
   const query = new URLSearchParams(filters);
   if (cursor) query.set('cursor', cursor);
