@@ -2,6 +2,7 @@
 
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { RunAddToDataset } from '@/components/run-add-to-dataset';
 import { RunErrorHint } from '@/components/run-error-hint';
 import { RunStepReplay } from '@/components/run-step-replay';
 import { Button } from '@/components/ui/button';
@@ -58,8 +59,8 @@ function RecordedPrompt({ query }: { query: ReturnType<typeof useRecordedPrompt>
   return <Detail title="Prompt" text={span?.input == null ? 'No prompt recorded for this attempt.' : formatSpanContent(span.input)} />;
 }
 
-function StepData({ runId, selected, nodeType, promptSpanId, traceFetching, refreshTrace }: {
-  runId: string; selected: RunStep;
+function StepData({ runId, workspaceId, selected, nodeType, promptSpanId, traceFetching, refreshTrace }: {
+  runId: string; workspaceId?: string | undefined; selected: RunStep;
 } & PromptProps) {
   const { data, isPending, isError } = useQuery({
     queryKey: ['run-step', runId, selected.id, selected.attempt, selected.status],
@@ -101,6 +102,12 @@ function StepData({ runId, selected, nodeType, promptSpanId, traceFetching, refr
         <RunStepReplay key={data.id} runId={runId} nodeId={data.nodeId} stepId={data.id}
           llm={llm} recordedPrompt={recordedPrompt} />
       )}
+      {workspaceId && data.status === 'failed' && (data.inputCaptured !== false || data.input !== null) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <RunAddToDataset key={data.id} workspaceId={workspaceId} source={{ stepIds: [data.id] }}
+            canMarkExpected={data.hasRecordedOutput ?? (data.output != null)} />
+        </div>
+      )}
       <Detail title="Input" text={json(data.input)} />
       <Detail title="Saved configuration" text={configuration ? json(configuration) : 'Saved configuration is unavailable.'} />
       {promptSpanId ? <RecordedPrompt query={prompt} /> : llm && (
@@ -121,6 +128,7 @@ function StepData({ runId, selected, nodeType, promptSpanId, traceFetching, refr
 
 export function RunNodeInspector({
   runId,
+  workspaceId,
   label,
   step,
   viewSpan,
@@ -128,6 +136,7 @@ export function RunNodeInspector({
   ...promptProps
 }: {
   runId: string;
+  workspaceId?: string | undefined;
   label: string;
   step: RunStep | undefined;
   viewSpan?: ((trigger: HTMLButtonElement) => void) | undefined;
@@ -153,7 +162,7 @@ export function RunNodeInspector({
         </Button>
       )}
       {step ? (
-        <StepData runId={runId} selected={step} {...promptProps} />
+        <StepData runId={runId} workspaceId={workspaceId} selected={step} {...promptProps} />
       ) : (
         <p className="text-sm text-muted-foreground">No step record yet.</p>
       )}

@@ -2,6 +2,7 @@ import { datasetItems, datasets, db, memberships } from '@traceai/db';
 import { and, desc, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { readDatasetSources } from './dataset-sources';
 
 const workspaceRoles = ['owner', 'member'];
 const uuid = z.uuid().transform((value) => value.toLowerCase());
@@ -29,8 +30,15 @@ const itemPatch = itemBody.partial().extend({
 }).refine(
   (value) => Object.keys(value).length > 0 && !(value.clearExpectedOutput && value.expectedOutput !== undefined),
 );
+const sourceIds = z.array(uuid).min(1).max(100);
+const importOptions = { markExpected: z.boolean().default(false) };
+const importBody = z.union([
+  z.strictObject({ runIds: sourceIds, ...importOptions }),
+  z.strictObject({ stepIds: sourceIds, ...importOptions }),
+]);
 const itemFields = {
   ...getTableColumns(datasetItems),
+  hasActualOutput: isNotNull(datasetItems.actualOutput),
   hasExpectedOutput: isNotNull(datasetItems.expectedOutput),
 };
 
@@ -58,8 +66,8 @@ function itemScope(datasetId: string, userId: string, itemId?: string) {
   );
 }
 
-// Preserve JSON null as a valid input or expectation. SQL NULL means no saved expectation.
-function jsonColumn(value: z.output<ReturnType<typeof z.json>>) {
+// Preserve JSON null as a value. SQL NULL means an output is absent.
+function jsonColumn(value: unknown) {
   return value === null ? sql`'null'::jsonb` : value;
 }
 
@@ -195,6 +203,41 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
     });
     if (!item) return sendProblem(reply, 404, 'Dataset not found.', request.url);
     return reply.code(201).send({ item });
+  });
+
+  app.post(`${itemsPath}/from-runs`, async (request, reply) => {
+    const params = datasetParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, 'Invalid dataset ID.', request.url);
+    const body = importBody.safeParse(request.body);
+    if (!body.success) return sendProblem(reply, 400, 'Send up to 100 run IDs or step IDs and an optional markExpected flag.', request.url);
+    const { datasetId } = params.data;
+    const { markExpected } = body.data;
+    const result = await db.transaction(async (tx) => {
+      const [dataset] = await tx.select({ workspaceId: datasets.workspaceId }).from(datasets)
+        .where(datasetScope(datasetId, request.user.sub)).for('key share');
+      if (!dataset) return { status: 'dataset-missing' } as const;
+      const imported = await readDatasetSources(tx, dataset.workspaceId, body.data);
+      if (imported.status !== 'ready') return imported;
+      if (markExpected && imported.sources.some((source) => !source.hasOutput)) {
+        return { status: 'output-missing' } as const;
+      }
+      const items = await tx.insert(datasetItems).values(imported.sources.map((source) => ({
+        datasetId,
+        sourceRunId: source.sourceRunId,
+        sourceStepId: source.sourceStepId,
+        input: jsonColumn(source.input),
+        actualOutput: source.hasOutput ? jsonColumn(source.output) : undefined,
+        expectedOutput: markExpected ? jsonColumn(source.output) : undefined,
+      }))).returning(itemFields);
+      return { status: 'created', items } as const;
+    });
+    switch (result.status) {
+      case 'dataset-missing': return sendProblem(reply, 404, 'Dataset not found.', request.url);
+      case 'missing': return sendProblem(reply, 404, 'Run or step not found in this workspace.', request.url);
+      case 'unavailable': return sendProblem(reply, 422, 'Choose finished runs or steps with saved inputs.', request.url);
+      case 'output-missing': return sendProblem(reply, 422, 'A selected run or step has no recorded output to use as an expectation.', request.url);
+      case 'created': return reply.code(201).send({ items: result.items });
+    }
   });
 
   app.get(itemPath, async (request, reply) => {

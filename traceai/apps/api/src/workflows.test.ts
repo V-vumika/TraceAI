@@ -413,7 +413,9 @@ describe("Workflow routes", () => {
     const response = await app.inject({ method: "GET", url, headers: owner });
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("no-store");
-    expect(response.json()).toEqual({ step: { id: step.id, iteration: 0, attempt: 1, ...fields } });
+    expect(response.json()).toEqual({ step: {
+      id: step.id, iteration: 0, attempt: 1, inputCaptured: null, hasRecordedOutput: false, ...fields,
+    } });
     expect((await app.inject({ method: "GET", url, headers: stranger })).statusCode).toBe(404);
     expect((await app.inject({ method: "GET", url })).statusCode).toBe(401);
     expect((await app.inject({ method: "GET", url: `/api/v1/runs/${randomUUID()}/steps/${step.id}`, headers: owner })).statusCode).toBe(404);

@@ -272,7 +272,7 @@ approvals(id uuid pk, run_id fk, step_run_id fk, token_hash text unique,
 -- Datasets & evals ---------------------------------------------------------
 datasets(id uuid pk, workspace_id fk, name, description, target_workflow_id fk null, created_at, updated_at)
 
-dataset_items(id uuid pk, dataset_id fk, input jsonb, expected_output jsonb null,
+dataset_items(id uuid pk, dataset_id fk, input jsonb, actual_output jsonb null, expected_output jsonb null,
               source_run_id fk null, source_step_id fk null, tags text[], created_at, updated_at)
 
 eval_runs(id uuid pk, dataset_id fk, target_type text check (target_type in ('workflow_version','node')),
@@ -768,7 +768,11 @@ The worker saves the resolved input and its capture flag together. This lets the
 
 Dataset and item CRUD require a signed-in workspace owner or member. A dataset can reference a workflow in the same workspace. Its list and item list accept `limit` and `offset`, default to 50 rows, and return `nextOffset` when another page is available. Deleting a dataset also deletes its items.
 
-An item requires JSON `input` and accepts optional `expectedOutput` and `tags`. The response field `hasExpectedOutput` distinguishes a saved JSON `null` expectation from an unset one. Send `clearExpectedOutput: true` in a PATCH to clear the expectation. Copying run results and bulk import are planned.
+An item requires JSON `input` and accepts optional `expectedOutput` and `tags`. The response fields `hasActualOutput` and `hasExpectedOutput` distinguish saved JSON `null` values from missing outputs. Send `clearExpectedOutput: true` in a PATCH to clear the expectation.
+
+`POST /api/v1/datasets/:id/items/from-runs` copies up to 100 run IDs or step IDs from the dataset's workspace. Repeated IDs in a request are copied once. Runs must be finished. Steps must have succeeded or failed and have saved inputs. Older steps with an unknown capture flag follow the replay compatibility rule. The API saves the input, any actual output, and the source run ID and step ID when applicable. Set `markExpected: true` to copy each actual output into its expectation as well. The request returns `201 { items }`. If any source is inaccessible or unavailable, or an output is missing when requested as an expectation, the whole request fails.
+
+For a successful run without a saved run output, the API uses the latest results from the executed endpoints of the run's saved graph. It stores a single endpoint output directly and groups multiple endpoint outputs by node ID. With no readable graph, it uses a completed step with an output, preferring higher iterations and later finish times. A failed, cancelled, or timed-out run can be saved with just its input if it has no run output.
 
 Downstream replay accepts the same options as step replay. Supply `stepId` to choose the exact step record or omit it to use the latest iteration for that node in the source run. PostgreSQL stores the replay start node, safety setting, copied dependency results, and queued starting step before dispatch. Overrides apply to the starting node, and every executed node uses the saved safety setting. The scheduler runs the remaining path using its normal branch and join rules.
 

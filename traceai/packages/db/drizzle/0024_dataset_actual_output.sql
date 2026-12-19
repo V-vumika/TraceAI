@@ -1,0 +1,1 @@
+ALTER TABLE "dataset_items" ADD COLUMN "actual_output" jsonb;

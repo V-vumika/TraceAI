@@ -341,6 +341,7 @@ export const datasetItems = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     datasetId: uuid("dataset_id").notNull().references(() => datasets.id, { onDelete: "cascade" }),
     input: jsonb("input").notNull(),
+    actualOutput: jsonb("actual_output"),
     expectedOutput: jsonb("expected_output"),
     sourceRunId: uuid("source_run_id").references(() => workflowRuns.id, { onDelete: "set null" }),
     sourceStepId: uuid("source_step_id").references(() => stepRuns.id, { onDelete: "set null" }),

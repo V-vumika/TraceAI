@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApiError } from '@/lib/api';
 import { failedRunStep, fetchRun, latestRunSteps, watchRun, type RunConnection, type RunStep } from '@/lib/run-stream';
+import { RunAddToDataset } from '@/components/run-add-to-dataset';
 import { RunCanvas, type RunCanvasFocus } from '@/components/run-canvas';
 import { RunNodeInspector } from '@/components/run-node-inspector';
 import { RunOutputComparison } from '@/components/run-output-comparison';
@@ -19,6 +20,7 @@ const connectionLabel = {
   live: 'Live updates connected',
   reconnecting: 'Reconnecting…',
 };
+const datasetRunStatuses = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
 
 export function RunStatus({ runId }: { runId: string }) {
   const client = useQueryClient();
@@ -143,12 +145,18 @@ export function RunStatus({ runId }: { runId: string }) {
               <section aria-label="Run status" className="overflow-hidden rounded-lg border">
                 <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
                   <h2 className="font-medium capitalize">{data.run.status.replaceAll('_', ' ')}</h2>
-                  {failure && (
-                    <Button ref={failureTrigger} type="button" variant="outline" size="sm"
-                      onClick={(event) => inspectFailure(failure, event.currentTarget)}>
-                      Inspect failed step
-                    </Button>
-                  )}
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    {failure && (
+                      <Button ref={failureTrigger} type="button" variant="outline" size="sm"
+                        onClick={(event) => inspectFailure(failure, event.currentTarget)}>
+                        Inspect failed step
+                      </Button>
+                    )}
+                    {data.run.workspaceId && datasetRunStatuses.has(data.run.status) && (
+                      <RunAddToDataset workspaceId={data.run.workspaceId} source={{ runIds: [runId] }}
+                        canMarkExpected={data.run.status === 'succeeded' || data.run.hasRecordedOutput === true} />
+                    )}
+                  </div>
                 </header>
                 {data.graph?.nodes.length ? (
                   <RunCanvas
@@ -183,6 +191,7 @@ export function RunStatus({ runId }: { runId: string }) {
                 <RunNodeInspector
                   key={inspected.stepId ?? inspected.nodeId}
                   runId={runId}
+                  workspaceId={data.run.workspaceId}
                   label={inspectedNode?.data.label || inspected.nodeId}
                   step={inspectedStep ?? undefined}
                   nodeType={inspectedNode?.data.nodeType}

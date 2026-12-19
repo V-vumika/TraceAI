@@ -460,6 +460,8 @@ Common problems:
 
    Task 139 added workspace-scoped CRUD for datasets and their items (D-08). A dataset can target a workflow in its own workspace. Items store JSON inputs, optional expected outputs, and tags. Local PostgreSQL tests verified pagination, access, cascading deletion, and the distinction between JSON `null` and an unset expectation. See [Build a Dataset](./workflow.md#a8-build-a-dataset).
 
+   Task 140 added **Add to dataset** to finished runs and to failed steps with saved input (D-07). Migration `0024_dataset_actual_output` stores the recorded result separately from the optional expectation. The API copies source references and checks that every source belongs to the destination workspace. PostgreSQL tests covered permissions, output selection, and missing results. A Playwright check with a mock API covered creating the first dataset, loading more datasets, retrying a save, and saving from both run and step views. See [Build a Dataset](./workflow.md#a8-build-a-dataset).
+
    Task 130 added the rerun endpoint. It starts a new run with the original saved workflow input and time limit, using the original version or a published version of the same workflow. API tests verified the saved snapshot, version restrictions, and that queued steps survive a dispatch failure. See [Debug a failed run](./workflow.md#a7-debug-a-failed-run-the-core-loop).
 
    Task 128 centers the failed node and opens the exact attempt with its error, input, saved configuration, and recorded prompt when available. The inspector also works for older runs with a step list. Task 129 adds plain-language hints for invalid JSON, HTTP 401, HTTP 429, and timeouts in the inspector and trace details. The saved error remains visible.

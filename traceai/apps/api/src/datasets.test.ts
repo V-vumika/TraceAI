@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { datasetItems, datasets, db, memberships, users, workflows, workspaces } from '@traceai/db';
-import { eq, inArray } from 'drizzle-orm';
+import { datasetItems, datasets, db, memberships, stepRuns, users, workflowRuns, workflowVersions, workflows, workspaces } from '@traceai/db';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { app } from './server';
 
@@ -11,6 +11,16 @@ const otherWorkflowId = randomUUID();
 const ownerId = randomUUID();
 const memberId = randomUUID();
 const outsiderId = randomUUID();
+const versionId = randomUUID();
+const recordedRunId = randomUUID();
+const inferredRunId = randomUUID();
+const failedRunId = randomUUID();
+const activeRunId = randomUUID();
+const foreignRunId = randomUUID();
+const failedStepId = randomUUID();
+const uncapturedStepId = randomUUID();
+const nullOutputStepId = randomUUID();
+const runIds = [recordedRunId, inferredRunId, failedRunId, activeRunId, foreignRunId];
 const workspaceIds = [workspaceId, otherWorkspaceId];
 const userIds = [ownerId, memberId, outsiderId];
 
@@ -38,6 +48,30 @@ beforeAll(async () => {
       { id: workflowId, workspaceId, name: 'Local workflow', definition: {} },
       { id: otherWorkflowId, workspaceId: otherWorkspaceId, name: 'Other workflow', definition: {} },
     ]);
+    await tx.insert(workflowVersions).values({ id: versionId, workflowId, definition: {
+      edges: [
+        { source: 'choose', target: 'selected', sourceHandle: 'yes' },
+        { source: 'choose', target: 'skipped', sourceHandle: 'no' },
+        { source: 'selected', target: 'result' },
+      ],
+    } });
+    await tx.insert(workflowRuns).values([
+      { id: recordedRunId, workflowId, status: 'succeeded', input: { id: 1 }, output: { fromRun: true } },
+      { id: inferredRunId, workflowId, workflowVersionId: versionId, status: 'succeeded', input: [0, false] },
+      { id: failedRunId, workflowId, status: 'failed', input: { id: 2 } },
+      { id: activeRunId, workflowId, status: 'running' },
+      { id: foreignRunId, workflowId: otherWorkflowId, status: 'succeeded' },
+    ]);
+    await tx.insert(stepRuns).values([
+      { runId: inferredRunId, nodeId: 'choose', status: 'succeeded', branch: 'yes', output: 'branch metadata' },
+      { runId: inferredRunId, nodeId: 'selected', status: 'succeeded', output: 'intermediate' },
+      { runId: inferredRunId, nodeId: 'skipped', status: 'skipped' },
+      { runId: inferredRunId, nodeId: 'result', status: 'succeeded', output: 'earlier iteration' },
+      { runId: inferredRunId, nodeId: 'result', iteration: 1, status: 'succeeded', output: false },
+      { id: nullOutputStepId, runId: inferredRunId, nodeId: 'second-result', status: 'succeeded', inputCaptured: true },
+      { id: failedStepId, runId: failedRunId, nodeId: 'failed', status: 'failed', input: sql`'null'::jsonb`, inputCaptured: true },
+      { id: uncapturedStepId, runId: failedRunId, nodeId: 'uncaptured', status: 'failed', inputCaptured: false },
+    ]);
   });
 });
 
@@ -45,6 +79,9 @@ afterAll(async () => {
   await app.close();
   await db.transaction(async (tx) => {
     await tx.delete(datasets).where(inArray(datasets.workspaceId, workspaceIds));
+    await tx.delete(stepRuns).where(inArray(stepRuns.runId, runIds));
+    await tx.delete(workflowRuns).where(inArray(workflowRuns.id, runIds));
+    await tx.delete(workflowVersions).where(eq(workflowVersions.id, versionId));
     await tx.delete(memberships).where(inArray(memberships.workspaceId, workspaceIds));
     await tx.delete(workflows).where(inArray(workflows.id, [workflowId, otherWorkflowId]));
     await tx.delete(workspaces).where(inArray(workspaces.id, workspaceIds));
@@ -65,6 +102,10 @@ async function createItem(datasetId: string, payload: Record<string, unknown>) {
   const response = await app.inject({ method: 'POST', url: itemsPath(datasetId), headers: auth(memberId), payload });
   expect(response.statusCode).toBe(201);
   return response.json<{ item: { id: string } }>().item;
+}
+
+function importItems(datasetId: string, payload: Record<string, unknown>, userId = memberId) {
+  return app.inject({ method: 'POST', url: `${itemsPath(datasetId)}/from-runs`, headers: auth(userId), payload });
 }
 
 it('allows workspace members to create, find, edit and delete datasets', async () => {
@@ -170,4 +211,55 @@ it('rejects invalid payloads and cross-workspace target workflows', async () => 
   for (const payload of [{}, { expectedOutput: null, clearExpectedOutput: true }]) {
     expect((await app.inject({ method: 'PATCH', url: itemPath(dataset.id, item.id), headers: auth(), payload })).statusCode).toBe(400);
   }
+});
+
+it('copies finished runs in request order and saves their actual outputs as expectations on request', async () => {
+  const dataset = await createDataset();
+  const imported = await importItems(dataset.id, {
+    runIds: [inferredRunId, recordedRunId, inferredRunId], markExpected: true,
+  });
+  expect(imported.statusCode).toBe(201);
+  const { items } = imported.json();
+  expect(items).toMatchObject([
+    {
+      sourceRunId: inferredRunId, sourceStepId: null, input: [0, false],
+      actualOutput: { result: false, 'second-result': null },
+      expectedOutput: { result: false, 'second-result': null },
+      hasActualOutput: true, hasExpectedOutput: true,
+    },
+    {
+      sourceRunId: recordedRunId, sourceStepId: null, input: { id: 1 },
+      actualOutput: { fromRun: true }, expectedOutput: { fromRun: true },
+      hasActualOutput: true, hasExpectedOutput: true,
+    },
+  ]);
+  const read = await app.inject({ url: itemPath(dataset.id, items[0].id), headers: auth() });
+  expect(read.json().item).toEqual(items[0]);
+});
+
+it('saves the failed step input and distinguishes a recorded JSON null from a missing result', async () => {
+  const dataset = await createDataset();
+  const failed = await importItems(dataset.id, { stepIds: [failedStepId] });
+  expect(failed.statusCode).toBe(201);
+  expect(failed.json().items).toMatchObject([{
+    sourceRunId: failedRunId, sourceStepId: failedStepId, input: null,
+    actualOutput: null, expectedOutput: null, hasActualOutput: false, hasExpectedOutput: false,
+  }]);
+  const succeeded = await importItems(dataset.id, { stepIds: [nullOutputStepId], markExpected: true });
+  expect(succeeded.statusCode).toBe(201);
+  expect(succeeded.json().items).toMatchObject([{
+    sourceRunId: inferredRunId, sourceStepId: nullOutputStepId, input: null,
+    actualOutput: null, expectedOutput: null, hasActualOutput: true, hasExpectedOutput: true,
+  }]);
+});
+
+it('rejects inaccessible or unavailable sources without saving any part of the request', async () => {
+  const dataset = await createDataset();
+  expect((await importItems(dataset.id, { runIds: [recordedRunId] }, outsiderId)).statusCode).toBe(404);
+  expect((await importItems(dataset.id, { runIds: [recordedRunId, foreignRunId] })).statusCode).toBe(404);
+  expect((await importItems(dataset.id, { runIds: [activeRunId] })).statusCode).toBe(422);
+  expect((await importItems(dataset.id, { stepIds: [uncapturedStepId] })).statusCode).toBe(422);
+  expect((await importItems(dataset.id, { runIds: [recordedRunId], stepIds: [failedStepId] })).statusCode).toBe(400);
+  expect((await importItems(dataset.id, { stepIds: [nullOutputStepId, failedStepId], markExpected: true })).statusCode).toBe(422);
+  expect((await app.inject({ url: itemsPath(dataset.id), headers: auth() })).json().items).toEqual([]);
 });

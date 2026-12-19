@@ -22,7 +22,9 @@ export type RunStep = {
 };
 export type RunStepDetails = RunStep & {
   input: unknown;
+  inputCaptured?: boolean | null;
   output: unknown;
+  hasRecordedOutput?: boolean;
   logs: string[] | null;
   error: unknown;
   configuration?: { nodeType: string; config?: unknown; settings?: unknown };
@@ -32,6 +34,8 @@ export type RunSnapshot = {
   run: {
     id: string;
     workflowId: string;
+    workspaceId?: string;
+    hasRecordedOutput?: boolean;
     mode?: 'test' | 'production' | 'replay';
     status: string;
     finishedAt: string | null;
