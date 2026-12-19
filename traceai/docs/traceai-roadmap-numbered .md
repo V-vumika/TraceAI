@@ -139,7 +139,7 @@
 - [x] **136.** Original vs replay output side by side
 - [x] **137.** Apply change to draft
 - [x] **138.** Optional: replay from here
-- [ ] **139.** datasets and dataset_items tables + CRUD
+- [x] **139.** datasets and dataset_items tables + CRUD
 - [ ] **140.** Add to dataset from runs and failed steps
 - [ ] **141.** CSV/JSON import and item editor
 - [ ] **142.** eval_runs and eval_results tables

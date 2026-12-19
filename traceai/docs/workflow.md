@@ -146,7 +146,9 @@ Alert in Slack / failed run in the explorer
 
 ### A8. Build a Dataset
 
-Three ways:
+The dataset API lets workspace owners and members create a dataset and manage its items. Use `POST /api/v1/workspaces/{workspaceId}/datasets` with a name and optional description or target workflow. Add an item with `POST /api/v1/datasets/{datasetId}/items` using JSON input, an optional expected output, and optional tags. You can list, edit, or delete datasets and items through the same API. A dataset deletion removes its items too. See [API design](#9-api-design) for endpoint shapes.
+
+Planned ways to build datasets in the UI:
 
 1. **From runs:** select runs/steps in the explorer → "Add to dataset" → stores input + actual output; optionally mark the output as expected.
 2. **Import:** upload CSV/JSON; map columns to `input` and `expected_output`.

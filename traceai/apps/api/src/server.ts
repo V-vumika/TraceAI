@@ -44,6 +44,7 @@ import { credentialRoutes, validatePublishCredentials } from "./credentials";
 import { apiKeyRoutes, readWorkspaceBearer } from "./api-keys";
 import { createClickHouseMetricsReader, workspaceMetricsRoutes } from "./metrics";
 import { alertRoutes } from "./alerts";
+import { datasetRoutes } from "./datasets";
 import { createRunCostReader, createRunErrorReader, readWorkspaceRuns, workspaceRunListRoutes } from "./run-list";
 import { createRunSpanReader, createRunTraceReader, createSpanContentReader, runTraceRoutes } from "./run-trace";
 import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
@@ -316,6 +317,7 @@ app.register(credentialRoutes, {
 });
 app.register(apiKeyRoutes, { requireWorkspaceRole, sendProblem });
 app.register(alertRoutes, { requireWorkspaceRole, sendProblem });
+app.register(datasetRoutes, { requireWorkspaceRole, sendProblem });
 const clickHouse = {
   endpoint: env.CLICKHOUSE_URL || `http://${env.CLICKHOUSE_HOST}:${env.CLICKHOUSE_HTTP_PORT}`,
   user: env.CLICKHOUSE_USER,

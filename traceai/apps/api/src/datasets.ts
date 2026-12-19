@@ -1,0 +1,235 @@
+import { datasetItems, datasets, db, memberships } from '@traceai/db';
+import { and, desc, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+
+const workspaceRoles = ['owner', 'member'];
+const uuid = z.uuid().transform((value) => value.toLowerCase());
+const workspaceParams = z.object({ workspaceId: uuid });
+const datasetParams = z.object({ datasetId: uuid });
+const itemParams = datasetParams.extend({ itemId: uuid });
+const pageNumber = z.string().regex(/^\d+$/).transform(Number);
+const pageQuery = z.strictObject({
+  limit: pageNumber.pipe(z.int().min(1).max(100)).default(50),
+  offset: pageNumber.pipe(z.int().min(0).max(2_147_483_647)).default(0),
+});
+const datasetBody = z.strictObject({
+  name: z.string().trim().min(1).max(100),
+  description: z.string().trim().max(1000).nullable().optional(),
+  targetWorkflowId: uuid.nullable().optional(),
+});
+const datasetPatch = datasetBody.partial().refine((value) => Object.keys(value).length > 0);
+const itemBody = z.strictObject({
+  input: z.json(),
+  expectedOutput: z.json().optional(),
+  tags: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+});
+const itemPatch = itemBody.partial().extend({
+  clearExpectedOutput: z.literal(true).optional(),
+}).refine(
+  (value) => Object.keys(value).length > 0 && !(value.clearExpectedOutput && value.expectedOutput !== undefined),
+);
+const itemFields = {
+  ...getTableColumns(datasetItems),
+  hasExpectedOutput: isNotNull(datasetItems.expectedOutput),
+};
+
+type Options = {
+  requireWorkspaceRole: (
+    userId: string, workspaceId: string, allowedRoles: string[],
+  ) => Promise<{ role: string } | null>;
+  sendProblem: (reply: FastifyReply, status: number, detail: string, instance: string) => FastifyReply;
+};
+
+function datasetScope(datasetId: string, userId: string) {
+  return and(eq(datasets.id, datasetId), inArray(datasets.workspaceId,
+    db.select({ id: memberships.workspaceId }).from(memberships).where(and(
+      eq(memberships.userId, userId),
+      inArray(memberships.role, workspaceRoles),
+    )),
+  ));
+}
+
+function itemScope(datasetId: string, userId: string, itemId?: string) {
+  return and(
+    eq(datasetItems.datasetId, datasetId),
+    itemId ? eq(datasetItems.id, itemId) : undefined,
+    inArray(datasetItems.datasetId, db.select({ id: datasets.id }).from(datasets).where(datasetScope(datasetId, userId))),
+  );
+}
+
+// Preserve JSON null as a valid input or expectation. SQL NULL means no saved expectation.
+function jsonColumn(value: z.output<ReturnType<typeof z.json>>) {
+  return value === null ? sql`'null'::jsonb` : value;
+}
+
+export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireWorkspaceRole, sendProblem }) => {
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    try {
+      await request.jwtVerify();
+    } catch {
+      return sendProblem(reply, 401, 'Unauthorized.', request.url);
+    }
+  });
+
+  async function workspaceAccess(request: FastifyRequest, reply: FastifyReply) {
+    const params = workspaceParams.safeParse(request.params);
+    if (!params.success) {
+      sendProblem(reply, 400, 'Invalid workspace ID.', request.url);
+      return;
+    }
+    const { workspaceId } = params.data;
+    if (!await requireWorkspaceRole(request.user.sub, workspaceId, workspaceRoles)) {
+      sendProblem(reply, 404, 'Workspace not found.', request.url);
+      return;
+    }
+    return workspaceId;
+  }
+
+  async function saveDataset(
+    query: PromiseLike<(typeof datasets.$inferSelect)[]>,
+    request: FastifyRequest,
+    reply: FastifyReply,
+    status: 200 | 201,
+  ) {
+    try {
+      const [dataset] = await query;
+      if (dataset) return reply.code(status).send({ dataset });
+      if (status === 200) return sendProblem(reply, 404, 'Dataset not found.', request.url);
+      throw new Error('Dataset insert returned no row.');
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause : undefined;
+      if (cause && typeof cause === 'object' && 'constraint_name' in cause &&
+        cause.constraint_name === 'datasets_workspace_workflow_fk') {
+        return sendProblem(reply, 404, 'Workflow not found in this workspace.', request.url);
+      }
+      throw error;
+    }
+  }
+
+  const datasetsPath = '/api/v1/workspaces/:workspaceId/datasets';
+  const datasetPath = '/api/v1/datasets/:datasetId';
+  const itemsPath = `${datasetPath}/items`;
+  const itemPath = `${itemsPath}/:itemId`;
+
+  app.get(datasetsPath, async (request, reply) => {
+    const workspaceId = await workspaceAccess(request, reply);
+    if (!workspaceId) return reply;
+    const page = pageQuery.safeParse(request.query);
+    if (!page.success) return sendProblem(reply, 400, 'Invalid pagination.', request.url);
+    const { limit, offset } = page.data;
+    const rows = await db.select().from(datasets).where(eq(datasets.workspaceId, workspaceId))
+      .orderBy(desc(datasets.createdAt), desc(datasets.id)).limit(limit + 1).offset(offset);
+    return { datasets: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
+  });
+
+  app.post(datasetsPath, async (request, reply) => {
+    const workspaceId = await workspaceAccess(request, reply);
+    if (!workspaceId) return reply;
+    const body = datasetBody.safeParse(request.body);
+    if (!body.success) return sendProblem(reply, 400, 'Invalid dataset settings.', request.url);
+    return saveDataset(db.insert(datasets).values({ ...body.data, workspaceId }).returning(), request, reply, 201);
+  });
+
+  app.get(datasetPath, async (request, reply) => {
+    const params = datasetParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, 'Invalid dataset ID.', request.url);
+    const [dataset] = await db.select().from(datasets).where(datasetScope(params.data.datasetId, request.user.sub));
+    if (!dataset) return sendProblem(reply, 404, 'Dataset not found.', request.url);
+    return { dataset };
+  });
+
+  app.patch(datasetPath, async (request, reply) => {
+    const params = datasetParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, 'Invalid dataset ID.', request.url);
+    const body = datasetPatch.safeParse(request.body);
+    if (!body.success) return sendProblem(reply, 400, 'Send at least one valid dataset setting.', request.url);
+    const query = db.update(datasets).set({ ...body.data, updatedAt: new Date() })
+      .where(datasetScope(params.data.datasetId, request.user.sub)).returning();
+    return saveDataset(query, request, reply, 200);
+  });
+
+  app.delete(datasetPath, async (request, reply) => {
+    const params = datasetParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, 'Invalid dataset ID.', request.url);
+    const [deleted] = await db.delete(datasets).where(datasetScope(params.data.datasetId, request.user.sub))
+      .returning({ id: datasets.id });
+    if (!deleted) return sendProblem(reply, 404, 'Dataset not found.', request.url);
+    return reply.code(204).send();
+  });
+
+  app.get(itemsPath, async (request, reply) => {
+    const params = datasetParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, 'Invalid dataset ID.', request.url);
+    const { datasetId } = params.data;
+    const page = pageQuery.safeParse(request.query);
+    if (!page.success) return sendProblem(reply, 400, 'Invalid pagination.', request.url);
+    const [dataset] = await db.select({ id: datasets.id }).from(datasets).where(datasetScope(datasetId, request.user.sub));
+    if (!dataset) return sendProblem(reply, 404, 'Dataset not found.', request.url);
+    const { limit, offset } = page.data;
+    const rows = await db.select(itemFields).from(datasetItems).where(itemScope(datasetId, request.user.sub))
+      .orderBy(desc(datasetItems.createdAt), desc(datasetItems.id)).limit(limit + 1).offset(offset);
+    return { items: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
+  });
+
+  app.post(itemsPath, async (request, reply) => {
+    const params = datasetParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, 'Invalid dataset ID.', request.url);
+    const body = itemBody.safeParse(request.body);
+    if (!body.success) return sendProblem(reply, 400, 'A valid JSON input and optional expected output and tags are required.', request.url);
+    const { datasetId } = params.data;
+    const { input, expectedOutput, tags } = body.data;
+    const item = await db.transaction(async (tx) => {
+      const [dataset] = await tx.select({ id: datasets.id }).from(datasets)
+        .where(datasetScope(datasetId, request.user.sub)).for('key share');
+      if (!dataset) return;
+      const [created] = await tx.insert(datasetItems).values({
+        datasetId,
+        input: jsonColumn(input),
+        expectedOutput: expectedOutput === undefined ? undefined : jsonColumn(expectedOutput),
+        tags,
+      }).returning(itemFields);
+      if (!created) throw new Error('Dataset item insert returned no row.');
+      return created;
+    });
+    if (!item) return sendProblem(reply, 404, 'Dataset not found.', request.url);
+    return reply.code(201).send({ item });
+  });
+
+  app.get(itemPath, async (request, reply) => {
+    const params = itemParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, 'Invalid dataset or item ID.', request.url);
+    const { datasetId, itemId } = params.data;
+    const [item] = await db.select(itemFields).from(datasetItems).where(itemScope(datasetId, request.user.sub, itemId));
+    if (!item) return sendProblem(reply, 404, 'Dataset item not found.', request.url);
+    return { item };
+  });
+
+  app.patch(itemPath, async (request, reply) => {
+    const params = itemParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, 'Invalid dataset or item ID.', request.url);
+    const body = itemPatch.safeParse(request.body);
+    if (!body.success) return sendProblem(reply, 400, 'Send valid item changes. Set or clear the expected output in a single operation.', request.url);
+    const { datasetId, itemId } = params.data;
+    const { input, expectedOutput, clearExpectedOutput, tags } = body.data;
+    const [item] = await db.update(datasetItems).set({
+      input: input === undefined ? undefined : jsonColumn(input),
+      expectedOutput: clearExpectedOutput ? null : expectedOutput === undefined ? undefined : jsonColumn(expectedOutput),
+      tags,
+      updatedAt: new Date(),
+    }).where(itemScope(datasetId, request.user.sub, itemId)).returning(itemFields);
+    if (!item) return sendProblem(reply, 404, 'Dataset item not found.', request.url);
+    return { item };
+  });
+
+  app.delete(itemPath, async (request, reply) => {
+    const params = itemParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, 'Invalid dataset or item ID.', request.url);
+    const { datasetId, itemId } = params.data;
+    const [deleted] = await db.delete(datasetItems).where(itemScope(datasetId, request.user.sub, itemId))
+      .returning({ id: datasetItems.id });
+    if (!deleted) return sendProblem(reply, 404, 'Dataset item not found.', request.url);
+    return reply.code(204).send();
+  });
+};

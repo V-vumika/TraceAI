@@ -313,3 +313,42 @@ export type StepReplay = {
   ),
   index("step_runs_status_idx").on(table.status),
   ]);
+
+export const datasets = pgTable(
+  "datasets",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    targetWorkflowId: uuid("target_workflow_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.targetWorkflowId],
+      foreignColumns: [workflows.workspaceId, workflows.id],
+      name: "datasets_workspace_workflow_fk",
+    }),
+    index("datasets_workspace_created_idx").on(table.workspaceId, table.createdAt, table.id),
+  ],
+);
+
+export const datasetItems = pgTable(
+  "dataset_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    datasetId: uuid("dataset_id").notNull().references(() => datasets.id, { onDelete: "cascade" }),
+    input: jsonb("input").notNull(),
+    expectedOutput: jsonb("expected_output"),
+    sourceRunId: uuid("source_run_id").references(() => workflowRuns.id, { onDelete: "set null" }),
+    sourceStepId: uuid("source_step_id").references(() => stepRuns.id, { onDelete: "set null" }),
+    tags: text("tags").array().default(sql`'{}'::text[]`).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("dataset_items_dataset_created_idx").on(table.datasetId, table.createdAt, table.id),
+  ],
+);
