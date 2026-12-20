@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { datasetItems, datasets, db, evalResults, evalRuns, memberships, publishGates, scheduleTriggers,
+import { auditLogs, datasetItems, datasets, db, evalResults, evalRuns, memberships, publishGates, scheduleTriggers,
   users, workflows, workflowVersions, workspaces } from '@traceai/db';
 import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it } from 'vitest';
@@ -102,6 +102,13 @@ it('starts a single evaluation for concurrent retries and links a blocked candid
   expect(blocked.statusCode, blocked.body).toBe(422);
   expect(blocked.headers['content-type']).toContain('application/problem+json');
   expect(blocked.json()).toMatchObject({ evalRunId, reportUrl, detail: expect.stringMatching(/50%.*90%/) });
+  expect((await workflow.publish({ evalRunId })).statusCode).toBe(422);
+  const decisions = await db.select().from(auditLogs).where(eq(auditLogs.targetId, evalRunId)).orderBy(auditLogs.id);
+  expect(decisions).toHaveLength(2);
+  expect(decisions).toMatchObject([
+    { action: 'publish_gate.evaluation_started', actorId: ownerId, workspaceId, metadata: { workflowId: workflow.id } },
+    { action: 'publish_gate.evaluation_blocked', actorId: ownerId, workspaceId, metadata: { reason: 'below_minimum' } },
+  ]);
   const report = await app.inject({ url: `/api/v1${reportUrl}`, headers: auth() });
   expect(report.statusCode, report.body).toBe(200);
   expect(report.json().summary).toMatchObject({ passRate: 0.5, passedCount: 1 });
@@ -122,6 +129,12 @@ it('promotes the evaluated snapshot once at the exact threshold and updates its 
   expect(retry.json()).toMatchObject({ version: 1, versionId: published.json().versionId });
   expect(await workflow.versions()).toMatchObject([{ id: published.json().versionId, version: 1, definition: candidate }]);
   expect(await workflow.schedule()).toMatchObject({ workflowVersionId: published.json().versionId, cron: '30 * * * *' });
+  const publications = await db.select().from(auditLogs).where(eq(auditLogs.targetId, published.json().versionId));
+  expect(publications).toHaveLength(1);
+  expect(publications[0]).toMatchObject({
+    action: 'workflow.published', targetType: 'workflow_version', actorId: ownerId, workspaceId,
+    metadata: { workflowId: workflow.id, version: 1, evalRunId },
+  });
 });
 
 it('evaluates the relative baseline on matching inputs and reuses it when the rule changes', async () => {
@@ -132,6 +145,9 @@ it('evaluates the relative baseline on matching inputs and reuses it when the ru
   await db.update(publishGates).set({ enabled: false }).where(eq(publishGates.workflowId, workflow.id));
   const original = await workflow.publish();
   expect(original.statusCode, original.body).toBe(201);
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.targetId, original.json().versionId))).toMatchObject([
+    { action: 'workflow.published', metadata: { workflowId: workflow.id, version: 1 } },
+  ]);
   await db.update(publishGates).set({ enabled: true }).where(eq(publishGates.workflowId, workflow.id));
 
   const start = await workflow.publish({ draftGraph: scheduleGraph('30 * * * *') });

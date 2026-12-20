@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   apiKeys,
   db,
@@ -1431,7 +1431,7 @@ describe("Workflow routes", () => {
     const { webhookPath } = issued.json<{ webhookPath: string }>();
     await db
       .update(webhookTriggers)
-      .set({ requestCount: 59, windowStartedAt: new Date() })
+      .set({ requestCount: 59, windowStartedAt: sql`now()` })
       .where(eq(webhookTriggers.workflowId, workflow.id));
     const deliveries = await Promise.all([
       deliverWebhook(webhookPath, "first"),
@@ -1457,7 +1457,7 @@ describe("Workflow routes", () => {
     expect((await deliverWebhook(newPath, {})).statusCode).toBe(429);
     await db
       .update(webhookTriggers)
-      .set({ windowStartedAt: new Date(Date.now() - 61_000) })
+      .set({ windowStartedAt: sql`now() - interval '61 seconds'` })
       .where(eq(webhookTriggers.workflowId, workflow.id));
     expect((await deliverWebhook(newPath, null)).statusCode).toBe(202);
   });

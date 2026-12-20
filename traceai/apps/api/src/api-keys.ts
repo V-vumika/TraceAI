@@ -3,6 +3,7 @@ import { apiKeys, db, hashWorkspaceKey, memberships, workspaceKeyPrefix } from '
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { writeAuditLog } from './audit-log';
 
 const uuid = z.uuid();
 const createSchema = z.strictObject({ name: z.string().trim().min(1).max(100) });
@@ -78,16 +79,14 @@ export const apiKeyRoutes: FastifyPluginAsync<Options> = async (app, options) =>
     }
 
     const key = workspaceKeyPrefix + randomBytes(32).toString('base64url');
-    const [apiKey] = await db
-      .insert(apiKeys)
-      .values({
-        workspaceId,
-        name: body.data.name,
-        keyHash: hashWorkspaceKey(key),
-        createdBy: request.user.sub,
-      })
-      .returning(metadata);
-    if (!apiKey) throw new Error('Failed to create API key.');
+    const actorId = request.user.sub;
+    const apiKey = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(apiKeys)
+        .values({ workspaceId, name: body.data.name, keyHash: hashWorkspaceKey(key), createdBy: actorId }).returning(metadata);
+      if (!created) throw new Error('Failed to create API key.');
+      await writeAuditLog(tx, { workspaceId, actorId, action: 'api_key.created', targetType: 'api_key', targetId: created.id });
+      return created;
+    });
     return reply.header('Cache-Control', 'no-store').status(201).send({ apiKey, key });
   });
 
@@ -111,10 +110,16 @@ export const apiKeyRoutes: FastifyPluginAsync<Options> = async (app, options) =>
       .select({ workspaceId: memberships.workspaceId })
       .from(memberships)
       .where(and(eq(memberships.userId, request.user.sub), eq(memberships.role, 'owner')));
-    const [revoked] = await db
-      .delete(apiKeys)
-      .where(and(eq(apiKeys.id, keyId), inArray(apiKeys.workspaceId, ownedWorkspaces)))
-      .returning({ id: apiKeys.id });
+    const revoked = await db.transaction(async (tx) => {
+      const [row] = await tx.delete(apiKeys)
+        .where(and(eq(apiKeys.id, keyId), inArray(apiKeys.workspaceId, ownedWorkspaces)))
+        .returning({ id: apiKeys.id, workspaceId: apiKeys.workspaceId });
+      if (!row) return;
+      await writeAuditLog(tx, {
+        workspaceId: row.workspaceId, actorId: request.user.sub, action: 'api_key.revoked', targetType: 'api_key', targetId: row.id,
+      });
+      return row;
+    });
     if (!revoked) return options.sendProblem(reply, 404, 'API key not found.', request.url);
     return reply.status(204).send();
   });

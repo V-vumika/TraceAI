@@ -1,9 +1,10 @@
 import { db, memberships, publishGates, workflows } from '@traceai/db';
 import { EvalScorerConfigError, prepareEvalScorers } from '@traceai/engine';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { evalScorersSchema } from './eval-scorer-schema';
+import { writeAuditLog } from './audit-log';
 
 const uuid = z.uuid().transform((value) => value.toLowerCase());
 const workspaceRoles = ['owner', 'member'];
@@ -78,11 +79,25 @@ export const publishGateRoutes: FastifyPluginAsync<Options> = async (app, { send
     }
 
     try {
-      const [publishGate] = await db.insert(publishGates).values({ ...workflow, ...body.data }).onConflictDoUpdate({
-        target: publishGates.workflowId,
-        set: body.data,
-        setWhere: eq(publishGates.workspaceId, workflow.workspaceId),
-      }).returning();
+      const publishGate = await db.transaction(async (tx) => {
+        const [saved] = await tx.insert(publishGates).values({ ...workflow, ...body.data }).onConflictDoUpdate({
+          target: publishGates.workflowId,
+          set: body.data,
+          setWhere: and(eq(publishGates.workspaceId, workflow.workspaceId), sql`
+            (${publishGates.datasetId}, ${publishGates.scorers}, ${publishGates.rule}, ${publishGates.enabled})
+            IS DISTINCT FROM (excluded.dataset_id, excluded.scorers, excluded.rule, excluded.enabled)
+          `),
+        }).returning();
+        if (!saved) return tx.query.publishGates.findFirst({ where: and(
+          eq(publishGates.workflowId, workflow.workflowId), eq(publishGates.workspaceId, workflow.workspaceId),
+        ) });
+        await writeAuditLog(tx, {
+          workspaceId: workflow.workspaceId, actorId: request.user.sub,
+          action: 'publish_gate.saved', targetType: 'workflow', targetId: workflow.workflowId,
+          metadata: { datasetId: saved.datasetId, enabled: saved.enabled, rule: saved.rule },
+        });
+        return saved;
+      });
       if (!publishGate) return sendProblem(reply, 404, 'Workflow not found.', request.url);
       return { publishGate };
     } catch (error) {
@@ -102,9 +117,15 @@ export const publishGateRoutes: FastifyPluginAsync<Options> = async (app, { send
   app.delete<Params>(path, async (request, reply) => {
     const workflow = await access(request, reply, true);
     if (!workflow) return reply;
-    await db.delete(publishGates).where(and(
-      eq(publishGates.workflowId, workflow.workflowId), eq(publishGates.workspaceId, workflow.workspaceId),
-    ));
+    await db.transaction(async (tx) => {
+      const [removed] = await tx.delete(publishGates).where(and(
+        eq(publishGates.workflowId, workflow.workflowId), eq(publishGates.workspaceId, workflow.workspaceId),
+      )).returning({ workflowId: publishGates.workflowId });
+      if (removed) await writeAuditLog(tx, {
+        workspaceId: workflow.workspaceId, actorId: request.user.sub,
+        action: 'publish_gate.removed', targetType: 'workflow', targetId: removed.workflowId,
+      });
+    });
     return reply.code(204).send();
   });
 };

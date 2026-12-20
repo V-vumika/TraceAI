@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { datasets, db, evalRuns, memberships, publishGates, users, workflows, workspaces } from '@traceai/db';
+import { auditLogs, datasets, db, evalRuns, memberships, publishGates, users, workflows, workspaces } from '@traceai/db';
 import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { app } from './server';
@@ -85,6 +85,12 @@ it('creates a single gate on concurrent requests and replaces its config without
   expect(read.headers['cache-control']).toBe('no-store');
   expect(read.json()).toEqual(updated.json());
   expect(await db.select().from(evalRuns).where(eq(evalRuns.workflowId, workflowId))).toEqual([]);
+  const entries = await db.select().from(auditLogs).where(eq(auditLogs.targetId, workflowId)).orderBy(auditLogs.id);
+  expect(entries).toHaveLength(2);
+  expect(entries).toMatchObject([
+    { action: 'publish_gate.saved', actorId: ownerId, metadata: { datasetId, enabled: true, rule: config.rule } },
+    { action: 'publish_gate.saved', actorId: ownerId, metadata: { datasetId, enabled: false, rule: replacement.rule } },
+  ]);
 });
 
 it('rejects invalid rules, scorer counts, and scorer settings', async () => {
@@ -127,6 +133,8 @@ it('enforces workspace and owner access and protects the dataset until the gate 
   for (let attempt = 0; attempt < 2; attempt++) {
     expect((await app.inject({ method: 'DELETE', url: gatePath(), headers: auth() })).statusCode).toBe(204);
   }
+  const entries = await db.select().from(auditLogs).where(eq(auditLogs.targetId, workflowId));
+  expect(entries.filter(({ action }) => action === 'publish_gate.removed')).toHaveLength(1);
   expect((await app.inject({ url: gatePath(), headers: auth() })).json()).toEqual({ publishGate: null });
   expect((await app.inject({ method: 'DELETE', url: datasetPath, headers: auth() })).statusCode).toBe(204);
 });

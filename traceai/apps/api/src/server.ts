@@ -41,6 +41,7 @@ import {
 } from "./runs";
 import { credentialRoutes, validatePublishCredentials } from "./credentials";
 import { apiKeyRoutes, readWorkspaceBearer } from "./api-keys";
+import { auditLogRoutes, writeAuditLog } from "./audit-log";
 import { createClickHouseMetricsReader, workspaceMetricsRoutes } from "./metrics";
 import { alertRoutes } from "./alerts";
 import { datasetRoutes } from "./datasets";
@@ -320,6 +321,7 @@ app.register(credentialRoutes, {
   problem,
 });
 app.register(apiKeyRoutes, { requireWorkspaceRole, sendProblem });
+app.register(auditLogRoutes, { requireWorkspaceRole, sendProblem });
 app.register(alertRoutes, { requireWorkspaceRole, sendProblem });
 app.register(datasetRoutes, { requireWorkspaceRole, sendProblem });
 app.register(publishGateRoutes, { sendProblem });
@@ -389,10 +391,15 @@ app.post(
         throw new Error("Failed to create workspace.");
       }
 
-      await tx.insert(memberships).values({
+      const [membership] = await tx.insert(memberships).values({
         userId,
         workspaceId: workspace.id,
         role: "owner",
+      }).returning({ id: memberships.id });
+      if (!membership) throw new Error("Failed to create workspace membership.");
+      await writeAuditLog(tx, {
+        workspaceId: workspace.id, actorId: userId, action: "membership.created", targetType: "membership", targetId: membership.id,
+        metadata: { userId, role: "owner" },
       });
 
       return workspace;
@@ -800,7 +807,8 @@ app.post<{ Params: { workflowId: string } }>(
           .for("no key update");
         if (!locked) return;
         const latest = await latestPublishedVersion(tx, workflow.id);
-        if ("evalRunId" in body.data) return finishGatedPublish(tx, workflow, body.data.evalRunId, latest);
+        const publishContext = { id: workflow.id, workspaceId: workflow.workspaceId, actorId: request.user.sub };
+        if ("evalRunId" in body.data) return finishGatedPublish(tx, publishContext, body.data.evalRunId, latest);
         const graph = graphSchema.safeParse(body.data.draftGraph ?? locked.draftGraph);
         if (!graph.success) return;
         compileGraphForPublish(graph.data);
@@ -808,8 +816,8 @@ app.post<{ Params: { workflowId: string } }>(
         await validatePublishCredentials(tx, workflow.workspaceId, graph.data);
 
         const gate = await readEnabledGate(tx, workflow);
-        if (gate) return startGatedPublish(tx, gate, graph.data, latest);
-        return publishVersion(tx, workflow.id, graph.data, trigger, latest);
+        if (gate) return startGatedPublish(tx, gate, graph.data, latest, publishContext.actorId);
+        return publishVersion(tx, publishContext, graph.data, trigger, latest);
       });
       if (!outcome)
         return sendProblem(reply, 422, "The workflow draft has an invalid graph.", request.url);

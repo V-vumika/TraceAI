@@ -3,12 +3,14 @@ import { datasetItems, evalResults, evalRuns, publishGates, workflowVersions, ty
 import { compileGraphForPublish, selectRunTrigger } from '@traceai/engine';
 import type { Graph, GraphNode } from '@traceai/nodes';
 import { and, desc, eq, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
+import { writeAuditLog, type PublishGateBlockReason } from './audit-log';
 import { createEvaluation } from './create-evaluation';
 import { validatePublishCredentials } from './credentials';
 import { readEvalSummary } from './eval-report';
 import { updatePublishedSchedule } from './runs';
 
 type Workflow = { id: string; workspaceId: string };
+type PublishContext = Workflow & { actorId: string };
 type Version = { id: string; version: number | null };
 type Gate = typeof publishGates.$inferSelect;
 type Evaluation = typeof evalRuns.$inferSelect;
@@ -32,16 +34,22 @@ export async function readEnabledGate(tx: RunTransaction, workflow: Workflow) {
 }
 
 export async function publishVersion(
-  tx: RunTransaction, workflowId: string, graph: Graph, trigger: GraphNode, latest?: Version, candidateId?: string,
+  tx: RunTransaction, workflow: PublishContext, graph: Graph, trigger: GraphNode, latest?: Version,
+  candidate?: { versionId: string; evalRunId: string },
 ) {
+  const { id: workflowId, workspaceId, actorId } = workflow;
   const version = (latest?.version ?? 0) + 1;
   const fields = { id: workflowVersions.id, version: workflowVersions.version };
-  const [published] = await (candidateId
-    ? tx.update(workflowVersions).set({ version }).where(and(eq(workflowVersions.id, candidateId), isNull(workflowVersions.version)))
+  const [published] = await (candidate
+    ? tx.update(workflowVersions).set({ version }).where(and(eq(workflowVersions.id, candidate.versionId), isNull(workflowVersions.version)))
       .returning(fields)
     : tx.insert(workflowVersions).values({ workflowId, version, definition: graph }).returning(fields));
   if (!published) throw new Error('Failed to publish workflow version.');
   const nextFireAt = await updatePublishedSchedule(tx, workflowId, published.id, trigger);
+  await writeAuditLog(tx, {
+    workspaceId, actorId, action: 'workflow.published', targetType: 'workflow_version', targetId: published.id,
+    metadata: { workflowId, version, evalRunId: candidate?.evalRunId },
+  });
   return { kind: 'published', data: { versionId: published.id, version: published.version, nextFireAt } } as const;
 }
 
@@ -73,7 +81,7 @@ async function completedPassRate(tx: RunTransaction, evaluation: Pick<Evaluation
     ? summary.passRate : null;
 }
 
-export async function startGatedPublish(tx: RunTransaction, gate: Gate, graph: Graph, latest: Version | undefined) {
+export async function startGatedPublish(tx: RunTransaction, gate: Gate, graph: Graph, latest: Version | undefined, actorId: string) {
   if (gate.rule.type === 'relative' && !latest) {
     return { kind: 'blocked', detail: 'A relative publish gate needs a published version. Use an absolute gate for the first publish.' } as const;
   }
@@ -122,10 +130,14 @@ export async function startGatedPublish(tx: RunTransaction, gate: Gate, graph: G
   }
   const publishGate: GateSnapshot = { rule: gate.rule, baseVersionId: latest?.id ?? null, baselineEvalRunId, itemCount: candidate.itemCount };
   await tx.update(evalRuns).set({ publishGate }).where(eq(evalRuns.id, candidate.evalRun.id));
+  await writeAuditLog(tx, {
+    workspaceId: gate.workspaceId, actorId, action: 'publish_gate.evaluation_started', targetType: 'evaluation', targetId: candidate.evalRun.id,
+    metadata: { workflowId: gate.workflowId, datasetId: gate.datasetId, baselineEvalRunId },
+  });
   return { kind: 'pending', data: progress(candidate.evalRun.id, baselineEvalRunId) } as const;
 }
 
-export async function finishGatedPublish(tx: RunTransaction, workflow: Workflow, evalRunId: string, latest: Version | undefined) {
+export async function finishGatedPublish(tx: RunTransaction, workflow: PublishContext, evalRunId: string, latest: Version | undefined) {
   const [row] = await tx.select({ evaluation: evalRuns, candidate: workflowVersions }).from(evalRuns)
     .innerJoin(workflowVersions, eq(workflowVersions.id, evalRuns.versionId))
     .where(and(eq(evalRuns.id, evalRunId), eq(evalRuns.workflowId, workflow.id),
@@ -137,11 +149,18 @@ export async function finishGatedPublish(tx: RunTransaction, workflow: Workflow,
     return { kind: 'published', data: { versionId: candidate.id, version: candidate.version } } as const;
   }
   const data = progress(evaluation.id, saved.baselineEvalRunId);
-  const block = (detail: string, status: 409 | 422 = 422) => ({ kind: 'blocked', detail, status, data } as const);
+  async function block(reason: PublishGateBlockReason, detail: string, status: 409 | 422 = 422) {
+    await writeAuditLog(tx, {
+      workspaceId: workflow.workspaceId, actorId: workflow.actorId,
+      action: 'publish_gate.evaluation_blocked', targetType: 'evaluation', targetId: evaluation.id,
+      metadata: { workflowId: workflow.id, reason },
+    });
+    return { kind: 'blocked', detail, status, data } as const;
+  }
   const gate = await readEnabledGate(tx, workflow);
   if (!gate || gate.datasetId !== evaluation.datasetId || !isDeepStrictEqual(gate.rule, saved.rule) ||
     !isDeepStrictEqual(gate.scorers, evaluation.scorers) || (latest?.id ?? null) !== saved.baseVersionId) {
-    return block('The publish gate or current version changed. Start a new publish evaluation.', 409);
+    return block('settings_or_version_changed', 'The publish gate or current version changed. Start a new publish evaluation.', 409);
   }
   const baseline = saved.baselineEvalRunId ? await tx.query.evalRuns.findFirst({ where: eq(evalRuns.id, saved.baselineEvalRunId) }) : undefined;
   if (active.some((status) => status === evaluation.status || status === baseline?.status)) {
@@ -151,28 +170,28 @@ export async function finishGatedPublish(tx: RunTransaction, workflow: Workflow,
     SELECT ${datasetItems.id} AS id, ${datasetItems.input} AS input, ${datasetItems.expectedOutput} AS expected
     FROM ${datasetItems} WHERE ${datasetItems.datasetId} = ${evaluation.datasetId}::uuid
   `)) {
-    return block('The dataset changed during this evaluation. Start a new publish evaluation.', 409);
+    return block('dataset_changed', 'The dataset changed during this evaluation. Start a new publish evaluation.', 409);
   }
   const passRate = await completedPassRate(tx, evaluation, saved.itemCount);
-  if (passRate === null) return block('The publish evaluation did not produce a grade for every item.');
+  if (passRate === null) return block('incomplete_grades', 'The publish evaluation did not produce a grade for every item.');
 
   if (saved.rule.type === 'absolute') {
     if (passRate < saved.rule.min_pass_rate) {
-      return block(`Publish blocked. The pass rate was ${percent.format(passRate)} and the gate requires ${percent.format(saved.rule.min_pass_rate)}.`);
+      return block('below_minimum', `Publish blocked. The pass rate was ${percent.format(passRate)} and the gate requires ${percent.format(saved.rule.min_pass_rate)}.`);
     }
   } else {
     const baselineRate = baseline && await completedPassRate(tx, baseline, saved.itemCount);
     if (!baseline || baselineRate == null || !await snapshotsMatch(tx, evaluation.id, evaluationSnapshot(baseline.id))) {
-      return block('The current published version does not have complete grades for the same dataset items.');
+      return block('incomplete_baseline', 'The current published version does not have complete grades for the same dataset items.');
     }
     // Allow a floating-point rounding difference at the exact threshold.
     if (baselineRate - passRate - saved.rule.max_drop > Number.EPSILON) {
-      return block(`Publish blocked. The pass rate dropped from ${percent.format(baselineRate)} to ${percent.format(passRate)}, exceeding the allowed drop of ${percent.format(saved.rule.max_drop)}.`);
+      return block('drop_exceeded', `Publish blocked. The pass rate dropped from ${percent.format(baselineRate)} to ${percent.format(passRate)}, exceeding the allowed drop of ${percent.format(saved.rule.max_drop)}.`);
     }
   }
 
   const graph = candidate.definition as Graph;
   compileGraphForPublish(graph);
   await validatePublishCredentials(tx, workflow.workspaceId, graph);
-  return publishVersion(tx, workflow.id, graph, selectRunTrigger(graph), latest, candidate.id);
+  return publishVersion(tx, workflow, graph, selectRunTrigger(graph), latest, { versionId: candidate.id, evalRunId });
 }

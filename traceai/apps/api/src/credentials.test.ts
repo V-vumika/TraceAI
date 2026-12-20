@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createLocalCredentialKeyring, decryptCredential } from '@traceai/crypto';
-import { credentials, db, memberships, users, workspaces } from '@traceai/db';
+import { auditLogs, credentials, db, memberships, users, workspaces } from '@traceai/db';
 import { eq, inArray } from 'drizzle-orm';
 import fastifyJwt from '@fastify/jwt';
 import Fastify from 'fastify';
@@ -142,6 +142,16 @@ it('creates, reads, renames, replaces, and deletes credentials using metadata-on
   expect(
     (await app.inject({ method: 'GET', url: detailPath(id), headers: auth() })).statusCode,
   ).toBe(404);
+
+  const entries = await db.select().from(auditLogs).where(eq(auditLogs.targetId, id)).orderBy(auditLogs.id);
+  expect(entries).toHaveLength(4);
+  expect(entries.every((entry) => entry.workspaceId === workspaceId && entry.actorId === ownerId && entry.targetType === 'credential')).toBe(true);
+  expect(entries.map(({ action, metadata }) => ({ action, metadata }))).toEqual([
+    { action: 'credential.created', metadata: {} },
+    { action: 'credential.updated', metadata: { nameSupplied: true, valueReplaced: false } },
+    { action: 'credential.updated', metadata: { nameSupplied: false, valueReplaced: true } },
+    { action: 'credential.deleted', metadata: {} },
+  ]);
 }, 30_000);
 
 it('checks ownership and workspace membership on every route', async () => {

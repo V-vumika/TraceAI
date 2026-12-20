@@ -319,7 +319,7 @@ alert_slack_deliveries(event_id fk, credential_id uuid, details jsonb, available
 model_pricing(provider text, model text, input_per_1m numeric, output_per_1m numeric,
               effective_from date, primary key (provider, model, effective_from))
 
-audit_logs(id bigserial pk, workspace_id fk, actor_id fk, action text,
+audit_logs(id bigserial pk, workspace_id fk, actor_id fk null, action text,
            target_type text, target_id text, metadata jsonb, created_at)
 ```
 
@@ -631,6 +631,7 @@ POST   /api/v1/workspaces
 GET    /api/v1/workspaces/:ws/members
 POST   /api/v1/workspaces/:ws/members        (invite)
 PATCH  /api/v1/workspaces/:ws/members/:userId (role)
+GET    /api/v1/workspaces/:ws/audit-logs?limit=&before= (workspace owners)
 ```
 
 **Credentials & API keys**
@@ -863,7 +864,7 @@ Server → { "type": "run.updated",  "runId", "status", "finishedAt" }
 | **Transport** | TLS everywhere; HSTS; secure cookies |
 | **Input validation** | Zod on every endpoint; size limits on bodies (1 MB default, uploads separate) |
 | **Supply chain** | Lockfile, Renovate/Dependabot, osv-scanner, Trivy image scan in CI |
-| **Audit** | `audit_logs` for credential, member, publish, gate, and API key changes |
+| **Audit** | `audit_logs` records credential and API key changes, initial owner membership, publishes, gate settings changes, and gate evaluation starts and rejections |
 
 ---
 
@@ -876,6 +877,8 @@ The local API and worker use master-key version 1 from the same `MASTER_KEY`. Th
 The worker resolves a credential using the workspace of the pinned run, the configured ID, and the executor's credential type. For OpenAI, the worker decrypts the matching envelope inside an executor callback and clears the plaintext buffer when the callback ends. The key goes into the authorization header for the fixed OpenAI endpoint. Prompts, step state, and logs receive no key. The worker rejects responses that repeat the key in output and drops retry metadata containing it. Safe-mode execution skips the lookup.
 
 Workspace owners can create, rename, replace, and delete credentials. Workspace members can list and read metadata. For individual credentials, the API checks membership in the workspace that owns the record. The API uses explicit metadata projections for every response and returns generic errors for parser and database failures.
+
+The API writes audit entries in the same PostgreSQL transaction as the action. Each entry has the workspace, actor, action, target, time, and selected metadata. Credential and key entries omit names, values, ciphertext, and key hashes. Gate entries omit scorer settings, inputs, and outputs. Target IDs stay readable after deletion. The read API is owner-only and paginates newest entry IDs first. It returns decimal IDs and cursors as strings to preserve their precision. There are no audit write endpoints. An identical gate save, a repeated deletion, or a retry of a completed publish or recorded gate rejection does not add a duplicate entry.
 
 ## 11. Scalability & Performance
 

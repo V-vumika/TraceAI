@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigserial,
   boolean,
   char,
   pgTable,
@@ -45,6 +46,23 @@ import {
   role: text("role").notNull().default("member"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   });
+
+export const auditLogs = pgTable("audit_logs", {
+  id: bigserial("id", { mode: "bigint" }).primaryKey(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+  action: text("action").notNull(),
+  targetType: text("target_type").notNull(),
+  targetId: text("target_id").notNull(),
+  metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  index("audit_logs_workspace_id_idx").on(table.workspaceId, table.id),
+  index("audit_logs_actor_idx").on(table.actorId),
+  uniqueIndex("audit_logs_publish_gate_block_uidx").on(table.workspaceId, table.targetId)
+    .where(sql`${table.action} = 'publish_gate.evaluation_blocked' AND ${table.targetType} = 'evaluation'`),
+  check("audit_logs_metadata_check", sql`jsonb_typeof(${table.metadata}) = 'object'`),
+]);
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
 

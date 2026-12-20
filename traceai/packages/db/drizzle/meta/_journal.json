@@ -211,6 +211,13 @@
       "when": 1797785632979,
       "tag": "0029_publish_gate_evaluation",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797786766177,
+      "tag": "0030_workspace_audit_log",
+      "breakpoints": true
     }
   ]
 }

@@ -638,6 +638,12 @@ An absolute rule requires a minimum pass rate. A relative rule limits the drop f
 
 API clients start publishing with `POST /api/v1/workflows/:workflowId/publish` and can supply `draftGraph` for the current canvas. When the response is `202`, save `evalRunId` and send `{ "evalRunId": "…" }` to the same endpoint after the `Retry-After` delay. Repeat until the API returns `201` for a publication, `422` for a blocked evaluation, or `409` for a stale attempt. The editor makes these follow-up requests while it remains open. The response includes `reportUrl` for pending and rejected evaluations so clients can open the saved report.
 
+### B17. Read the Workspace Audit Log
+
+Call `GET /api/v1/workspaces/:workspaceId/audit-logs` with a workspace owner's access token. The response includes `entries` and `nextCursor`, with the newest entry IDs first. Set `limit` from 1 to 100, then pass `nextCursor` as `before` to get older entries. A `null` cursor means there are no more entries.
+
+Look up `workflow.published` by its version ID. Gate evaluation starts and rejections use the evaluation ID, which opens the report at `/evals/:id`. Key revocations and credential deletions keep the target ID in the log after the record is removed. Workspace creation records the initial owner membership. Entries begin when the audit migration is applied and these API actions run.
+
 ---
 
 ## Part C — End-to-End Example: Support Ticket Triage

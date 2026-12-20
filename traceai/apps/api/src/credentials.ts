@@ -12,6 +12,7 @@ import { llmConfig, type Graph } from '@traceai/nodes';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { writeAuditLog } from './audit-log';
 
 const workspaceRoles = ['owner', 'member'];
 const idSchema = z.uuid().transform((value) => value.toLowerCase());
@@ -204,11 +205,14 @@ export const credentialRoutes: FastifyPluginAsync<Options> = async (app, options
     const id = randomUUID();
     const { name, type, value } = parsed.data;
     const envelope = await sealValue(value, { workspaceId, credentialId: id }, keyring);
-    const [credential] = await db
-      .insert(credentials)
-      .values({ id, workspaceId, name, type, ...envelope, createdBy: request.user.sub })
-      .returning(metadata);
-    if (!credential) throw new Error('Credential insert returned no row.');
+    const credential = await db.transaction(async (tx) => {
+      const actorId = request.user.sub;
+      const [created] = await tx.insert(credentials)
+        .values({ id, workspaceId, name, type, ...envelope, createdBy: actorId }).returning(metadata);
+      if (!created) throw new Error('Credential insert returned no row.');
+      await writeAuditLog(tx, { workspaceId, actorId, action: 'credential.created', targetType: 'credential', targetId: id });
+      return created;
+    });
     return reply.status(201).send({ credential });
   });
 
@@ -235,12 +239,16 @@ export const credentialRoutes: FastifyPluginAsync<Options> = async (app, options
       value === undefined
         ? undefined
         : await sealValue(value, { workspaceId, credentialId: id }, keyring);
-    const [credential] = await db
-      .update(credentials)
-      .set({ name, ...envelope, updatedAt: new Date() })
-      .where(and(eq(credentials.id, id), eq(credentials.workspaceId, workspaceId)))
-      .returning(metadata);
-    if (!credential) throw new CredentialError(404, 'Credential not found.');
+    const credential = await db.transaction(async (tx) => {
+      const [updated] = await tx.update(credentials).set({ name, ...envelope, updatedAt: new Date() })
+        .where(and(eq(credentials.id, id), eq(credentials.workspaceId, workspaceId))).returning(metadata);
+      if (!updated) throw new CredentialError(404, 'Credential not found.');
+      await writeAuditLog(tx, {
+        workspaceId, actorId: request.user.sub, action: 'credential.updated', targetType: 'credential', targetId: id,
+        metadata: { nameSupplied: name !== undefined, valueReplaced: value !== undefined },
+      });
+      return updated;
+    });
     return { credential };
   });
 
@@ -250,13 +258,15 @@ export const credentialRoutes: FastifyPluginAsync<Options> = async (app, options
       readId(request.params.credentialId),
     );
     checkOwner(role);
-    const [deleted] = await db
-      .delete(credentials)
-      .where(
-        and(eq(credentials.id, credential.id), eq(credentials.workspaceId, credential.workspaceId)),
-      )
-      .returning({ id: credentials.id });
-    if (!deleted) throw new CredentialError(404, 'Credential not found.');
+    const { id, workspaceId } = credential;
+    await db.transaction(async (tx) => {
+      const [deleted] = await tx.delete(credentials).where(and(eq(credentials.id, id), eq(credentials.workspaceId, workspaceId)))
+        .returning({ id: credentials.id });
+      if (!deleted) throw new CredentialError(404, 'Credential not found.');
+      await writeAuditLog(tx, {
+        workspaceId, actorId: request.user.sub, action: 'credential.deleted', targetType: 'credential', targetId: id,
+      });
+    });
     return reply.status(204).send();
   });
 };
