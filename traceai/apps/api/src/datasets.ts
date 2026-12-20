@@ -210,6 +210,7 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
     if (!evaluation) return sendProblem(reply, 404, 'Evaluation not found.', request.url);
     const results = await db.select({
       datasetItemId: evalResults.datasetItemId, runId: evalResults.runId, status: evalResults.status,
+      scores: evalResults.scores, passed: evalResults.passed, costUsd: evalResults.costUsd, latencyMs: evalResults.latencyMs,
     }).from(evalResults).where(eq(evalResults.evalRunId, evalRunId))
       .orderBy(evalResults.datasetItemId).limit(limit + 1).offset(offset);
     return { evalRun: evaluation, results: results.slice(0, limit), nextOffset: results.length > limit ? offset + limit : null };

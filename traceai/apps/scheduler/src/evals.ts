@@ -3,7 +3,7 @@ import {
   db, evalResults, evalRuns, insertRun, stepRuns, withRunEvents, workflowRuns, workflowVersions,
   type PublishRunEvents, type RunTransaction,
 } from '@traceai/db';
-import { planEvalSteps, selectRunOutput, type StepDispatcher } from '@traceai/engine';
+import { compileEvalScorers, planEvalSteps, selectRunOutput, type StepDispatcher } from '@traceai/engine';
 import type { Graph } from '@traceai/nodes';
 import { and, count, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 
@@ -11,20 +11,35 @@ const activeEvals = ['queued', 'running'] as const;
 const activeRuns = ['queued', 'running', 'waiting'];
 const finishedRuns = ['succeeded', 'failed', 'cancelled', 'timed_out'] as const;
 type Outcome = typeof finishedRuns[number];
+type Scorers = typeof evalRuns.$inferSelect['scorers'];
 const pollIntervalMs = 5_000;
 const batchSize = 100;
 
-async function recordFinishedItems(tx: RunTransaction, evalRunId: string, graph: Graph, nodeId: string | null) {
+function elapsedRunMs(start: Date | null, finish: Date | null) {
+  if (!start || !finish) return null;
+  const duration = Math.max(0, finish.getTime() - start.getTime());
+  return duration <= 2_147_483_647 ? duration : null;
+}
+
+async function recordFinishedItems(
+  tx: RunTransaction, evalRunId: string, graph: Graph, nodeId: string | null, scorers: Scorers,
+) {
   const finished = await tx.select({
     id: evalResults.id, runId: workflowRuns.id, status: workflowRuns.status,
     output: workflowRuns.output, hasOutput: isNotNull(workflowRuns.output),
+    expectedOutput: evalResults.expectedOutput, hasExpectedOutput: isNotNull(evalResults.expectedOutput),
+    startedAt: workflowRuns.startedAt, finishedAt: workflowRuns.finishedAt, createdAt: workflowRuns.createdAt,
+    executionEvalId: workflowRuns.evalRunId,
   }).from(evalResults).leftJoin(workflowRuns, eq(evalResults.runId, workflowRuns.id))
     .where(and(eq(evalResults.evalRunId, evalRunId), eq(evalResults.status, 'running'),
       or(isNull(workflowRuns.id), inArray(workflowRuns.status, finishedRuns))));
+  if (!finished.length) return;
+  // Scorer configuration was previously stored without validation. Keep those evals moving.
+  const score = compileEvalScorers(scorers, { invalidConfig: 'fail-scorer' });
   for (const result of finished) {
     const status = (result.status ?? 'failed') as Outcome;
-    let output = result.output;
-    if (status === 'succeeded' && result.runId && !result.hasOutput) {
+    let output = status === 'succeeded' && result.hasOutput ? result.output : undefined;
+    if (status === 'succeeded' && result.runId && output === undefined) {
       const steps = await tx.select({
         nodeId: stepRuns.nodeId, status: stepRuns.status, branch: stepRuns.branch, output: stepRuns.output,
         hasOutput: sql<boolean>`${stepRuns.status} = 'succeeded' OR ${stepRuns.output} IS NOT NULL`,
@@ -33,10 +48,16 @@ async function recordFinishedItems(tx: RunTransaction, evalRunId: string, graph:
         .orderBy(desc(stepRuns.iteration), sql`${stepRuns.finishedAt} DESC NULLS LAST`, desc(stepRuns.id));
       output = selectRunOutput(graph.edges, steps);
     }
+    const scores = score(output, result.hasExpectedOutput ? result.expectedOutput : undefined);
     await tx.update(evalResults).set({
       status,
-      ...(status === 'succeeded' && output !== undefined && { output: output === null ? sql`'null'::jsonb` : output }),
-    }).where(eq(evalResults.id, result.id));
+      output: output === null ? sql`'null'::jsonb` : output ?? null,
+      scores,
+      passed: status !== 'succeeded' ? false : scores.length ? scores.every((entry) => entry.passed) : null,
+      // Eval-mode runs mock billable providers. A missing or unmarked run has no known cost.
+      costUsd: result.executionEvalId === evalRunId ? '0' : null,
+      latencyMs: elapsedRunMs(result.startedAt ?? result.createdAt, result.finishedAt),
+    }).where(and(eq(evalResults.id, result.id), eq(evalResults.status, 'running')));
   }
 }
 
@@ -45,13 +66,13 @@ async function advanceEvaluation(tx: RunTransaction, id: string, signal: AbortSi
   const [evaluation] = await tx.select({
     versionId: evalRuns.versionId, workflowId: evalRuns.workflowId,
     concurrency: evalRuns.concurrency, nodeId: evalRuns.nodeId,
-    status: evalRuns.status, definition: workflowVersions.definition,
+    status: evalRuns.status, scorers: evalRuns.scorers, definition: workflowVersions.definition,
   }).from(evalRuns).innerJoin(workflowVersions, eq(workflowVersions.id, evalRuns.versionId))
     .where(and(eq(evalRuns.id, id), inArray(evalRuns.status, activeEvals)))
     .for('update', { of: evalRuns, skipLocked: true });
   if (!evaluation) return [];
   const graph = evaluation.definition as Graph;
-  await recordFinishedItems(tx, id, graph, evaluation.nodeId);
+  await recordFinishedItems(tx, id, graph, evaluation.nodeId, evaluation.scorers);
 
   // An active run can still exist after its dataset item was deleted.
   const linked = tx.select({ id: evalResults.runId }).from(evalResults)
@@ -71,6 +92,8 @@ async function advanceEvaluation(tx: RunTransaction, id: string, signal: AbortSi
     if (activeCount > 0) return [];
     const states = await tx.select({ status: evalResults.status }).from(evalResults)
       .where(eq(evalResults.evalRunId, id)).groupBy(evalResults.status);
+    // A workflow can finish between scanning completed items and counting active runs.
+    if (states.some(({ status }) => status === 'running' || status === 'pending')) return [];
     const status = states.length === 0 ? 'cancelled'
       : states.every(({ status }) => status === 'succeeded') ? 'succeeded' : 'failed';
     await tx.update(evalRuns).set({ status, finishedAt: new Date() }).where(eq(evalRuns.id, id));

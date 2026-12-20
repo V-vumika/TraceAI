@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { request } from 'node:https';
 import { client, datasetItems, datasets, db, evalResults, evalRuns, stepRuns, workflowRuns, workflowVersions, workflows, workspaces } from '@traceai/db';
 import type { StepJob } from '@traceai/engine';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { readRun } from '../../api/src/runs';
 import { reconcileEvaluation } from '../../scheduler/src/evals';
@@ -54,17 +54,30 @@ afterAll(async () => {
   }
 }, 60_000);
 
-async function seedEvaluation(concurrency: number, examples: number, nodeId: string | null = null) {
+type SeedOptions = {
+  nodeId?: string;
+  scorers?: typeof evalRuns.$inferInsert['scorers'];
+  inputs?: unknown[];
+  expectedOutputs?: unknown[];
+};
+
+const preserveJsonNull = (value: unknown) => value === null ? sql`'null'::jsonb` : value;
+
+async function seedEvaluation(concurrency: number, examples: number, options: SeedOptions = {}) {
+  const { nodeId, scorers, inputs, expectedOutputs } = options;
   const datasetId = randomUUID();
   const id = randomUUID();
   await db.transaction(async (tx) => {
     await tx.insert(datasets).values({ id: datasetId, workspaceId, name: 'Evaluation cases' });
     const items = await tx.insert(datasetItems).values(Array.from({ length: examples }, (_, index) => ({
-      datasetId, input: { index },
+      datasetId, input: inputs ? preserveJsonNull(inputs[index]) : { index },
     }))).returning({ id: datasetItems.id, input: datasetItems.input });
     await tx.insert(evalRuns).values({ id, workspaceId, datasetId, workflowId, versionId,
-      targetType: nodeId ? 'node' : 'workflow_version', nodeId, concurrency });
-    await tx.insert(evalResults).values(items.map((item) => ({ evalRunId: id, datasetId, datasetItemId: item.id, input: item.input })));
+      targetType: nodeId ? 'node' : 'workflow_version', nodeId, concurrency, scorers });
+    await tx.insert(evalResults).values(items.map((item, index) => ({
+      evalRunId: id, datasetId, datasetItemId: item.id, input: preserveJsonNull(item.input),
+      expectedOutput: preserveJsonNull(expectedOutputs?.[index]),
+    })));
   });
   return id;
 }
@@ -74,8 +87,12 @@ function jobQueue() {
   return { pending, enqueue: vi.fn(async (jobs: StepJob[]) => { pending.push(...jobs); }) };
 }
 
-it('holds the cap across scheduler passes and records the safe outputs for every snapshot', async () => {
-  const id = await seedEvaluation(2, 3);
+it('holds the cap and saves scores, pass status, cost and latency for each result', async () => {
+  const output = { status: 200, headers: {}, body: null };
+  const id = await seedEvaluation(2, 3, {
+    expectedOutputs: [output, { status: 201 }, output],
+    scorers: [{ type: 'exact', config: {} }, { type: 'json_schema', config: { schema: { type: 'object' } } }],
+  });
   const jobs = jobQueue();
   const readRuns = () => db.select().from(workflowRuns).where(eq(workflowRuns.evalRunId, id));
   await Promise.all([reconcileEvaluation(id, jobs, signal), reconcileEvaluation(id, jobs, signal)]);
@@ -87,25 +104,32 @@ it('holds the cap across scheduler passes and records the safe outputs for every
   if (!first) throw new Error('Expected an evaluation job.');
   await processStepJob(first, redis, executeClaimedStep, jobs);
   expect(await readRun(first.runId, { workspaceId })).toMatchObject({ run: { mode: 'eval', status: 'succeeded' } });
+  const finishedAt = new Date();
+  await db.update(workflowRuns).set({ startedAt: new Date(finishedAt.getTime() - 1_250), finishedAt })
+    .where(eq(workflowRuns.id, first.runId));
   await reconcileEvaluation(id, jobs, signal);
   expect(await readRuns()).toHaveLength(3);
   expect(jobs.pending).toHaveLength(2);
   for (const job of jobs.pending) await processStepJob(job, redis, executeClaimedStep, jobs);
   await reconcileEvaluation(id, jobs, signal);
-  await reconcileEvaluation(id, jobs, signal);
-
   const results = await db.select().from(evalResults).where(eq(evalResults.evalRunId, id));
   expect(results).toHaveLength(3);
   expect(new Set(results.map(({ runId }) => runId)).size).toBe(3);
   for (const result of results) {
-    expect(result).toMatchObject({ status: 'succeeded', output: { status: 200, headers: {}, body: null } });
+    const passed = (result.expectedOutput as { status: number }).status === 200;
+    expect(result).toMatchObject({ status: 'succeeded', output, passed, costUsd: '0.000000', latencyMs: expect.any(Number),
+      scores: [{ scorer: 'exact', score: passed ? 1 : 0, passed }, { scorer: 'json_schema', score: 1, passed: true }],
+    });
   }
+  expect(results.find(({ runId }) => runId === first.runId)?.latencyMs).toBe(1_250);
+  await reconcileEvaluation(id, jobs, signal);
+  expect(await db.select().from(evalResults).where(eq(evalResults.evalRunId, id))).toEqual(expect.arrayContaining(results));
   expect(await db.query.evalRuns.findFirst({ where: eq(evalRuns.id, id) })).toMatchObject({ status: 'succeeded' });
   expect(request).not.toHaveBeenCalled();
 }, 60_000);
 
 it('keeps a queued node run after dispatch fails and processes later items after a failure', async () => {
-  const id = await seedEvaluation(1, 2, 'send');
+  const id = await seedEvaluation(1, 2, { nodeId: 'send' });
   const jobs = jobQueue();
   jobs.enqueue.mockRejectedValueOnce(new Error('Queue unavailable'));
   await expect(reconcileEvaluation(id, jobs, signal)).rejects.toThrow('Queue unavailable');
@@ -125,8 +149,47 @@ it('keeps a queued node run after dispatch fails and processes later items after
   await processStepJob(next, redis, executeClaimedStep, jobs);
   await reconcileEvaluation(id, jobs, signal);
 
-  const results = await db.select({ status: evalResults.status }).from(evalResults).where(eq(evalResults.evalRunId, id));
-  expect(results.map(({ status }) => status).sort()).toEqual(['failed', 'succeeded']);
+  const results = await db.select().from(evalResults).where(eq(evalResults.evalRunId, id));
+  expect(results).toEqual(expect.arrayContaining([
+    expect.objectContaining({ status: 'failed', passed: false, scores: [], costUsd: '0.000000' }),
+    expect.objectContaining({ status: 'succeeded', passed: null, scores: [], costUsd: '0.000000' }),
+  ]));
   expect(await db.query.evalRuns.findFirst({ where: eq(evalRuns.id, id) })).toMatchObject({ status: 'failed' });
   expect(request).not.toHaveBeenCalled();
+}, 60_000);
+
+it('grades a recorded JSON null and keeps a missing expectation distinct', async () => {
+  const id = await seedEvaluation(2, 2, {
+    nodeId: 'start', inputs: [null, null], expectedOutputs: [null], scorers: [{ type: 'exact', config: {} }],
+  });
+  const jobs = jobQueue();
+  await reconcileEvaluation(id, jobs, signal);
+  await reconcileEvaluation(id, jobs, signal);
+  const results = await db.select({
+    output: evalResults.output, hasOutput: isNotNull(evalResults.output),
+    hasExpected: isNotNull(evalResults.expectedOutput), passed: evalResults.passed, scores: evalResults.scores,
+  }).from(evalResults).where(eq(evalResults.evalRunId, id));
+  expect(results).toEqual(expect.arrayContaining([
+    { output: null, hasOutput: true, hasExpected: true, passed: true, scores: [{ scorer: 'exact', score: 1, passed: true }] },
+    { output: null, hasOutput: true, hasExpected: false, passed: false,
+      scores: [{ scorer: 'exact', score: 0, passed: false, reasoning: 'No expected output was configured for this item.' }] },
+  ]));
+  expect(jobs.enqueue).not.toHaveBeenCalled();
+}, 60_000);
+
+it('leaves cost and latency unknown when the linked execution was removed', async () => {
+  const id = await seedEvaluation(1, 1, { scorers: [{ type: 'numeric', config: { operator: '>=', threshold: 0 } }] });
+  const jobs = jobQueue();
+  await reconcileEvaluation(id, jobs, signal);
+  const runId = jobs.pending[0]?.runId;
+  if (!runId) throw new Error('Expected an evaluation job.');
+  await db.transaction(async (tx) => {
+    await tx.delete(stepRuns).where(eq(stepRuns.runId, runId));
+    await tx.delete(workflowRuns).where(eq(workflowRuns.id, runId));
+  });
+  await reconcileEvaluation(id, jobs, signal);
+  const [result] = await db.select().from(evalResults).where(eq(evalResults.evalRunId, id));
+  expect(result).toMatchObject({ status: 'failed', runId: null, output: null, passed: false, costUsd: null, latencyMs: null,
+    scores: [{ scorer: 'numeric', score: 0, passed: false, reasoning: 'No output was recorded.' }],
+  });
 }, 60_000);

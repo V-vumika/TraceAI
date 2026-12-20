@@ -756,7 +756,7 @@ GET    /api/v1/datasets/:id/items/:itemId  |  PATCH  |  DELETE
 POST   /api/v1/datasets/:id/items/import            { items: [{ input, expectedOutput?, tags? }] }
 POST   /api/v1/datasets/:id/items/from-runs         { runIds | stepIds, markExpected }
 POST   /api/v1/datasets/:id/evals                   { target: { versionId, nodeId? }, scorers?, concurrency? }
-GET    /api/v1/evals/:evalRunId                     (status + item execution links, paginated)
+GET    /api/v1/evals/:evalRunId                     (status + item results, paginated)
 GET    /api/v1/evals/compare?a=&b=
 PUT    /api/v1/workflows/:id/publish-gate
 ```
@@ -787,9 +787,13 @@ An eval result belongs to one item in the eval's dataset. The database allows on
 
 Starting an evaluation requires workspace membership, a published version in the dataset's workspace, and at least one dataset item. `POST` returns `202 { evalRun, itemCount }` after saving the eval and its item snapshots together. It copies each item's input and optional expectation. Concurrency is the number of workflow runs the eval can have active at once and accepts 1 to 20. Omitting `nodeId` runs the whole version. Providing a node ID evaluates that node directly with each item as input. The API validates scorer settings before saving the eval and returns `400` with the scorer position when a configuration is invalid.
 
-The engine prepares reusable checks for `exact`, `contains`, `regex`, `json_schema`, and `numeric`. Each check returns a binary score, a pass flag, and a short reason for failure. Callers pass `undefined` for missing outputs or expectations and preserve JSON `null` as a value. Regex and schema patterns use RE2JS, and the schema scorer uses Ajv for inline Draft 7 rules. Persisting scores is handled in the next roadmap task.
+The engine prepares reusable checks for `exact`, `contains`, `regex`, `json_schema`, and `numeric`. Each check returns a binary score, a pass flag, and a short reason for failure. The scheduler checks the completed output against the saved expectation, preserving JSON `null` as a value. Regex and schema patterns use RE2JS, and the schema scorer uses Ajv for inline Draft 7 rules. Invalid scorer settings saved by an older API produce a failed score with a reason, while the remaining checks still run.
 
-The scheduler locks the eval row, collects completed outputs, and reserves available slots before dispatching steps. Queued, running, and waiting runs occupy slots. The ordinary run reconciler can recover committed steps if dispatch fails. The worker treats any run carrying `eval_run_id` as an evaluation and uses safe mode. The run API and trace writer label its mode `eval`. The run keeps that label and its safe-mode behavior if the parent eval is deleted. `GET` returns `{ evalRun, results, nextOffset }`. Each result lists the item ID, run ID, and execution status.
+The scheduler locks the eval row, collects completed outputs, and reserves available slots before dispatching steps. Queued, running, and waiting runs occupy slots. The ordinary run reconciler can recover committed steps if dispatch fails. The worker treats any run carrying `eval_run_id` as an evaluation and uses safe mode. The run API and trace writer label its mode `eval`. The run keeps that label and its safe-mode behavior if the parent eval is deleted.
+
+The scheduler saves the score array, item pass flag, execution cost, and latency in the same update as the final item status. A successful item passes when every configured scorer passes, and its pass flag is `null` when there are no scorers. An unsuccessful execution fails the item. `costUsd` is a decimal string set to `0.000000` for eval-mode runs because billable providers are mocked. It is `null` when the linked run is missing or its eval mode cannot be confirmed. `latencyMs` is the whole milliseconds from the run's start to its finish, or from creation if it never started. Missing or out-of-range timings yield `null`. Evaluations completed before score persistence can contain unset measurements.
+
+`GET` returns `{ evalRun, results, nextOffset }`. Each result includes the item ID, run ID, execution status, `scores`, `passed`, `costUsd`, and `latencyMs`. The eval run's status reflects execution, while the item pass flag reflects grading.
 
 Downstream replay accepts the same options as step replay. Supply `stepId` to choose the exact step record or omit it to use the latest iteration for that node in the source run. PostgreSQL stores the replay start node, safety setting, copied dependency results, and queued starting step before dispatch. Overrides apply to the starting node, and every executed node uses the saved safety setting. The scheduler runs the remaining path using its normal branch and join rules.
 

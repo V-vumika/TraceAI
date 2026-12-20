@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { datasetItems, datasets, db, evalResults, evalRuns, memberships, stepRuns, users, workflowRuns, workflowVersions, workflows, workspaces } from '@traceai/db';
-import { eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { app } from './server';
 
@@ -154,13 +154,21 @@ it('queues a scoped evaluation with stable input and expectation snapshots', asy
   const statusUrl = `/api/v1/evals/${evalRun.id}?limit=1`;
   expect((await app.inject({ url: statusUrl, headers: auth(outsiderId) })).statusCode).toBe(404);
   expect((await app.inject({ url: statusUrl, headers: auth() })).json()).toMatchObject({
-    evalRun: { id: evalRun.id, status: 'queued' }, results: [{ runId: null, status: 'pending' }], nextOffset: 1,
+    evalRun: { id: evalRun.id, status: 'queued' },
+    results: [{ runId: null, status: 'pending', scores: [], passed: null, costUsd: null, latencyMs: null }], nextOffset: 1,
   });
 
   const itemRunId = randomUUID();
   runIds.push(itemRunId);
   await db.insert(workflowRuns).values({
     id: itemRunId, workflowId, workflowVersionId: evalVersionId, status: 'succeeded', evalRunId: evalRun.id,
+  });
+  const scores = [{ scorer: 'exact', score: 1, passed: true }];
+  await db.update(evalResults).set({ runId: itemRunId, status: 'succeeded', scores, passed: true, costUsd: '0', latencyMs: 37 })
+    .where(and(eq(evalResults.evalRunId, evalRun.id), eq(evalResults.datasetItemId, item.id)));
+  const results = await app.inject({ url: `/api/v1/evals/${evalRun.id}`, headers: auth() });
+  expect(results.json().results).toContainEqual({
+    datasetItemId: item.id, runId: itemRunId, status: 'succeeded', scores, passed: true, costUsd: '0.000000', latencyMs: 37,
   });
   const rerun = await app.inject({ method: 'POST', url: `/api/v1/runs/${itemRunId}/rerun`, headers: auth() });
   expect(rerun.statusCode).toBe(422);

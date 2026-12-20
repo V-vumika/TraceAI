@@ -143,7 +143,10 @@ function contains(output: unknown, target: unknown) {
   return 'Contains requires an array output or text with a text search value.';
 }
 
-export function compileEvalScorers(specs: readonly ScorerSpec[]) {
+export function compileEvalScorers(
+  specs: readonly ScorerSpec[],
+  options: { invalidConfig?: 'reject' | 'fail-scorer' } = {},
+) {
   let schemaValidator: Ajv | undefined;
   function prepare(type: string, config: Record<string, unknown>): ScorerCheck {
     switch (type) {
@@ -198,17 +201,27 @@ export function compileEvalScorers(specs: readonly ScorerSpec[]) {
     }
   }
 
-  const checks = specs.map(({ type, config = {} }, index) => {
+  const checks = specs.map<{ scorer: string; check: ScorerCheck }>(({ type, config = {} }, index) => {
     try {
-      return { scorer: type, check: prepare(type, config) };
+      const check = prepare(type, config);
+      return {
+        scorer: type,
+        check: (output, expectedOutput) => output === undefined ? 'No output was recorded.' : check(output, expectedOutput),
+      };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Invalid scorer settings.';
-      throw new EvalScorerConfigError(`Scorer ${index + 1}. ${message}`);
+      const detail = `Scorer ${index + 1}. ${message}`;
+      if (options.invalidConfig === 'fail-scorer') return { scorer: type, check: () => detail };
+      throw new EvalScorerConfigError(detail);
     }
   });
 
   return (output: unknown, expectedOutput?: unknown): EvalScore[] => checks.map(({ scorer, check }) => {
-    const reasoning = output === undefined ? 'No output was recorded.' : check(output, expectedOutput);
-    return reasoning === undefined ? { scorer, score: 1, passed: true } : { scorer, score: 0, passed: false, reasoning };
+    try {
+      const reasoning = check(output, expectedOutput);
+      return reasoning === undefined ? { scorer, score: 1, passed: true } : { scorer, score: 0, passed: false, reasoning };
+    } catch {
+      return { scorer, score: 0, passed: false, reasoning: 'The scorer could not check this output.' };
+    }
   });
 }

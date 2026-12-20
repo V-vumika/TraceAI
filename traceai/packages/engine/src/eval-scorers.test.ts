@@ -121,4 +121,15 @@ describe('deterministic evaluation scorers', () => {
     expect(score(Array.from({ length: 1_025 }, () => 0))[0]?.reasoning).toContain('limits');
     expect(compileEvalScorers([])(null)).toEqual([]);
   });
+
+  it('can score saved settings when one older scorer has an invalid configuration', () => {
+    const score = compileEvalScorers([
+      { type: 'regex', config: { pattern: '[' } }, { type: 'exact' },
+    ], { invalidConfig: 'fail-scorer' });
+    expect(score(false, false)).toEqual([
+      { scorer: 'regex', score: 0, passed: false, reasoning: expect.stringContaining('Scorer 1') },
+      { scorer: 'exact', score: 1, passed: true },
+    ]);
+    expect(score(undefined, false)[1]?.reasoning).toBe('No output was recorded.');
+  });
 });

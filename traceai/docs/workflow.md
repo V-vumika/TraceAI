@@ -581,7 +581,7 @@ POST /api/v1/datasets/:id/evals { target: {versionId, nodeId?}, scorers?, concur
   → Save the queued evaluation and copy the dataset inputs and expectations
   → The scheduler starts a workflow run for each available slot
   → The worker uses the saved input and the pinned version in safe mode
-  → The scheduler saves each finished item's output and frees its slot
+  → The scheduler saves each finished item's output, scores, pass status, cost, and latency and frees its slot
   → After every item finishes, the evaluation succeeds if all item runs succeeded
 ```
 
@@ -601,7 +601,7 @@ The evaluation API accepts an optional `scorers` array. Each entry uses a `type`
 
 A missing output fails a check. JSON `null` can pass when the rule accepts it. Regex patterns accept up to 1,024 characters. The JSON Schema check supports inline schemas up to 32 KiB with a depth limit of 24 and a limit of 1,024 JSON values. Schema references and asynchronous validation are disabled. `format` annotations are accepted without format checks. Outputs that exceed the schema check's limits receive a failed score with a reason.
 
-The deterministic checks return a `1` for passing and a `0` for failing. Saving these scores, pass status, cost, and latency follows in Task 145. The planned LLM judge uses the input, output, expected value, and rubric to return a score and reason. Reports will use saved results to show aggregates and compare evaluations.
+The deterministic checks save `1` for passing and `0` for failing. Check `results` in the evaluation status response to see each item's score entries, `passed`, `costUsd`, and `latencyMs`. A successful item with no scorers is ungraded and has a `null` pass flag. Eval-mode execution records zero provider cost because the worker mocks billable calls. Latency measures execution through finish, including time spent waiting after the run starts. The planned LLM judge uses the input, output, expected value, and rubric to return a score and reason. Reports will use saved results to show aggregates and compare evaluations.
 
 ### B16. Publish Gate Flow
 
