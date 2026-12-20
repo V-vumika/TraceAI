@@ -7,3 +7,4 @@ export * from './retry';
 export * from './initial-run';
 export * from './run-event-publisher';
 export * from './run-output';
+export * from './eval-scorers';

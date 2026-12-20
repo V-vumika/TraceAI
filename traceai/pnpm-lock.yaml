@@ -531,12 +531,18 @@ importers:
       '@traceai/nodes':
         specifier: workspace:*
         version: link:../nodes
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       bullmq:
         specifier: ^5.81.6
         version: 5.81.6
       ioredis:
         specifier: 5.11.1
         version: 5.11.1
+      re2js:
+        specifier: 2.10.0
+        version: 2.10.0
     devDependencies:
       '@types/node':
         specifier: ^22.0.0

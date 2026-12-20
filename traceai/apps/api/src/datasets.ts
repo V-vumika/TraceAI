@@ -1,5 +1,5 @@
 import { datasetItems, datasets, db, evalResults, evalRuns, memberships, workflowVersions, workflows } from '@traceai/db';
-import { GraphCompilationError, planEvalSteps } from '@traceai/engine';
+import { compileEvalScorers, EvalScorerConfigError, GraphCompilationError, planEvalSteps } from '@traceai/engine';
 import type { Graph } from '@traceai/nodes';
 import { and, desc, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
@@ -44,7 +44,7 @@ const evalBody = z.strictObject({
   target: z.strictObject({ versionId: uuid, nodeId: z.string().trim().min(1).max(255).optional() }),
   concurrency: z.int().min(1).max(20).default(1),
   scorers: z.array(z.strictObject({
-    type: z.string().trim().min(1).max(64), config: z.record(z.string(), z.json()).default({}),
+    type: z.string().trim().min(1).max(64), config: z.record(z.string(), z.unknown()).default({}),
   })).max(20).default([]),
 });
 const itemFields = {
@@ -160,8 +160,10 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
       if (!version) return { kind: 'missing-version' } as const;
       try {
         if (!planEvalSteps(version.definition as Graph, nodeId ?? null).length) return { kind: 'invalid-target' } as const;
+        compileEvalScorers(scorers);
       } catch (error) {
         if (error instanceof GraphCompilationError) return { kind: 'invalid-target' } as const;
+        if (error instanceof EvalScorerConfigError) return { kind: 'invalid-scorer', detail: error.message } as const;
         throw error;
       }
       const [evaluation] = await tx.insert(evalRuns).values({
@@ -190,6 +192,7 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
       case 'missing-dataset': return sendProblem(reply, 404, 'Dataset not found.', request.url);
       case 'missing-version': return sendProblem(reply, 404, 'Published version not found in this workspace.', request.url);
       case 'invalid-target': return sendProblem(reply, 422, 'The target is missing or its workflow cannot run.', request.url);
+      case 'invalid-scorer': return sendProblem(reply, 400, outcome.detail, request.url);
       case 'empty': return sendProblem(reply, 422, 'Add an item before starting an evaluation.', request.url);
       case 'created': return reply.code(202).send({ evalRun: outcome.evaluation, itemCount: outcome.itemCount });
     }

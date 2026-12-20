@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { datasetItems, datasets, db, evalResults, memberships, stepRuns, users, workflowRuns, workflowVersions, workflows, workspaces } from '@traceai/db';
+import { datasetItems, datasets, db, evalResults, evalRuns, memberships, stepRuns, users, workflowRuns, workflowVersions, workflows, workspaces } from '@traceai/db';
 import { eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { app } from './server';
@@ -114,7 +114,13 @@ async function createItem(datasetId: string, payload: Record<string, unknown>) {
 it('queues a scoped evaluation with stable input and expectation snapshots', async () => {
   const dataset = await createDataset();
   const url = `${datasetPath(dataset.id)}/evals`;
-  const payload = { target: { versionId: evalVersionId }, concurrency: 2 };
+  const scorers = [
+    { type: 'exact', config: {} }, { type: 'contains', config: { value: 'pass' } },
+    { type: 'regex', config: { pattern: '^ticket-[0-9]+$', flags: 'i' } },
+    { type: 'json_schema', config: { schema: { type: 'object' } } },
+    { type: 'numeric', config: { operator: '>=', threshold: 5 } },
+  ];
+  const payload = { target: { versionId: evalVersionId }, concurrency: 2, scorers };
   const start = (body: Record<string, unknown>, userId = memberId) =>
     app.inject({ method: 'POST', url, headers: auth(userId), payload: body });
   expect((await start(payload)).statusCode).toBe(422);
@@ -125,12 +131,17 @@ it('queues a scoped evaluation with stable input and expectation snapshots', asy
   expect((await start({ target: { versionId } })).statusCode).toBe(404);
   expect((await start({ target: { versionId: evalVersionId, nodeId: 'missing' } })).statusCode).toBe(422);
   expect((await start({ ...payload, concurrency: 21 })).statusCode).toBe(400);
+  const invalid = await start({ ...payload, scorers: [scorers[0], { type: 'regex', config: { pattern: '[' } }] });
+  expect(invalid.statusCode).toBe(400);
+  expect(invalid.json().detail).toContain('Scorer 2');
+  expect((await start({ ...payload, scorers: [{ type: 'unknown' }] })).statusCode).toBe(400);
+  expect(await db.select().from(evalRuns).where(eq(evalRuns.datasetId, dataset.id))).toEqual([]);
 
   const response = await start(payload);
   expect(response.statusCode, response.body).toBe(202);
   const { evalRun, itemCount } = response.json();
   expect(itemCount).toBe(2);
-  expect(evalRun).toMatchObject({ versionId: evalVersionId, datasetId: dataset.id, concurrency: 2, status: 'queued' });
+  expect(evalRun).toMatchObject({ versionId: evalVersionId, datasetId: dataset.id, concurrency: 2, status: 'queued', scorers });
   await app.inject({ method: 'PATCH', url: itemPath(dataset.id, item.id), headers: auth(), payload: { input: 7 } });
   const snapshots = await db.select({
     input: evalResults.input, expectedOutput: evalResults.expectedOutput,

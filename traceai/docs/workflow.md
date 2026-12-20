@@ -589,7 +589,19 @@ A node eval runs the selected node with the dataset item as input and an empty u
 
 Start another dataset evaluation to rerun its items. The regular run rerun endpoint returns `422` for an evaluation run to preserve safe mode and the evaluation's concurrency limit.
 
-Planned scoring runs per item and scorer. Exact match, contains, regex, JSON schema, and numeric thresholds run in the worker. The LLM judge uses the input, output, expected value, and rubric to return a score and reason. Reports will use the stored scores, pass status, cost, and latency to show aggregates and compare evaluations.
+The evaluation API accepts an optional `scorers` array. Each entry uses a `type` and an optional `config` object. Invalid settings reject the request before the evaluation is queued.
+
+| Type | Example `config` | What passes |
+|---|---|---|
+| `exact` | `{}` | The output equals the item's expected JSON value. Object key order does not matter. Array order does. |
+| `contains` | `{"value":"billing"}` | Text contains the case-sensitive substring, or an array contains an equal JSON element. Omitting `value` uses the item's expectation. |
+| `regex` | `{"pattern":"^ticket-[0-9]+$","flags":"i"}` | Text matches the RE2 pattern. Optional flags are `i` for case-insensitive matching, `m` for multiline anchors, and `s` for matching across newlines. |
+| `json_schema` | `{"schema":{"type":"object","required":["category"]}}` | The output satisfies an inline Draft 7 JSON Schema. Schemas can be objects or booleans. |
+| `numeric` | `{"operator":">=","threshold":0.8}` | A finite numeric output passes the threshold comparison. Operators are `<`, `<=`, `=`, `>=`, and `>`. |
+
+A missing output fails a check. JSON `null` can pass when the rule accepts it. Regex patterns accept up to 1,024 characters. The JSON Schema check supports inline schemas up to 32 KiB with a depth limit of 24 and a limit of 1,024 JSON values. Schema references and asynchronous validation are disabled. `format` annotations are accepted without format checks. Outputs that exceed the schema check's limits receive a failed score with a reason.
+
+The deterministic checks return a `1` for passing and a `0` for failing. Saving these scores, pass status, cost, and latency follows in Task 145. The planned LLM judge uses the input, output, expected value, and rubric to return a score and reason. Reports will use saved results to show aggregates and compare evaluations.
 
 ### B16. Publish Gate Flow
 
