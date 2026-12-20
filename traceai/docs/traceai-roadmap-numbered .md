@@ -149,7 +149,7 @@
 - [x] **146.** LLM-as-judge scorer (0-1 + reason)
 - [x] **147.** Eval report: per-item, pass rate, cost, latency
 - [x] **148.** Compare two evals: improved / regressed / unchanged
-- [ ] **149.** publish_gates table + endpoint
+- [x] **149.** publish_gates table + endpoint
 - [ ] **150.** Eval on publish, block if below threshold, link to report
 - [ ] **151.** Audit log entries
 - [ ] **152.** 1,000+ runs with random worker kills every 5-15s

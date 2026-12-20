@@ -290,7 +290,7 @@ eval_results(id uuid pk, eval_run_id fk, dataset_id, dataset_item_id fk, run_id 
              output jsonb, scores jsonb,                              -- [{scorer, score, passed, reasoning}]
              passed bool, cost_usd numeric(12,6), latency_ms int, judge_deadline_at null, created_at)
 
-publish_gates(workflow_id fk pk, dataset_id fk, scorers jsonb,
+publish_gates(workflow_id fk pk, workspace_id, dataset_id fk, scorers jsonb,
               rule jsonb,          -- {type:'absolute', min_pass_rate:0.9} | {type:'relative', max_drop:0.05}
               enabled bool)
 
@@ -760,7 +760,9 @@ GET    /api/v1/datasets/:id/evals                   (recent evaluations, paginat
 GET    /api/v1/evals/:evalRunId                     (report summary + paginated results)
 GET    /api/v1/evals/:evalRunId/items/:datasetItemId (saved input, expected output, and output)
 GET    /api/v1/evals/compare?a=&b=                   (baseline, candidate, and paginated item changes)
-PUT    /api/v1/workflows/:id/publish-gate
+GET    /api/v1/workflows/:id/publish-gate            (saved settings or null)
+PUT    /api/v1/workflows/:id/publish-gate            (create or replace settings)
+DELETE /api/v1/workflows/:id/publish-gate            (clear settings)
 ```
 
 Step replay requires a signed-in workspace owner or member. The request body and both fields are optional. `configOverrides` replaces top-level fields of the saved node config. `safeMode` defaults to `true` and requires an explicit `false` to enable the real executor. A succeeded or failed step must belong to a run with a saved workflow version. The endpoint returns `202 { runId }` after saving a new run and one queued step. Use `GET /api/v1/runs/:runId` to read its status and step output. It reports `mode: "replay"`.
@@ -802,6 +804,8 @@ The dataset detail page lists evaluations using `GET /api/v1/datasets/:id/evals`
 Each page of results includes an input preview, item ID, run ID, execution status, `scores`, `passed`, `costUsd`, and `latencyMs`. The report requests full saved values for one item when its input and output are opened. The item endpoint verifies workspace access and evaluation membership. The eval run's status reflects execution, while the item pass flag reflects grading.
 
 The comparison endpoint checks workspace membership for both runs and requires distinct evaluations from the same dataset. `a` is the baseline and `b` is the candidate. The response includes both full-run summaries and a page of matched item results from one database snapshot. PostgreSQL matches items by dataset item ID and compares their saved inputs and expected outputs. The API checks for the same saved scorer settings. With comparable grades, a pass/fail change takes priority, then the change in mean score decides the label when both sides have scores. Missing items, edited snapshots, different scorers, unfinished results, and missing grades return `not_comparable` with a reason. The UI uses the existing item endpoint to load each side's full saved values on demand.
+
+PostgreSQL stores one publish gate per workflow and checks that the workflow and dataset belong to the same workspace. Members can read gate settings, and owners can replace or remove them. The write API uses the evaluation scorer validator and accepts rule values from 0 to 1. Deleting a workflow removes its gate settings. A dataset linked to a gate can be deleted after the gate is removed or pointed at another dataset. The settings API is available now. Running a gate as part of publishing is tracked in Task 150.
 
 Downstream replay accepts the same options as step replay. Supply `stepId` to choose the exact step record or omit it to use the latest iteration for that node in the source run. PostgreSQL stores the replay start node, safety setting, copied dependency results, and queued starting step before dispatch. Overrides apply to the starting node, and every executed node uses the saved safety setting. The scheduler runs the remaining path using its normal branch and join rules.
 

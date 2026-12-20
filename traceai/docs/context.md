@@ -478,6 +478,8 @@ Common problems:
 
    Task 148 added evaluation comparison (D-11). Choose a baseline and candidate from the same dataset to see their totals and matched item results. Grade changes use pass/fail first, then the mean of the saved scores. Items with changed snapshots, different scorer settings, or missing grades show why they cannot be compared. A browser check with a mock API covered selection, live refresh, both saved outputs, pagination, and mobile layout. See [Eval Run Flow](./workflow.md#b15-eval-run-flow).
 
+   Task 149 added the `publish_gates` table and workflow settings API (D-12). Members can read the gate, and workspace owners can save, disable, or remove it. Each gate stores a dataset from the same workspace, its scorers, and one absolute or relative rule. Migration `0028_publish_gates` and the integration tests verified storage, concurrent saves, access checks, and protection of referenced datasets. Task 150 connects these settings to publishing. See [Publish Gate Flow](./workflow.md#b16-publish-gate-flow).
+
    Task 130 added the rerun endpoint. It starts a new run with the original saved workflow input and time limit, using the original version or a published version of the same workflow. API tests verified the saved snapshot, version restrictions, and that queued steps survive a dispatch failure. See [Debug a failed run](./workflow.md#a7-debug-a-failed-run-the-core-loop).
 
    Task 128 centers the failed node and opens the exact attempt with its error, input, saved configuration, and recorded prompt when available. The inspector also works for older runs with a step list. Task 129 adds plain-language hints for invalid JSON, HTTP 401, HTTP 429, and timeouts in the inspector and trace details. The saved error remains visible.

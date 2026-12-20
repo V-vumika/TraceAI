@@ -366,6 +366,41 @@ export const datasetItems = pgTable(
 type EvalScorer = { type: string; config: Record<string, unknown> };
 type EvalScore = { scorer: string; score: number; passed: boolean; reasoning?: string };
 
+type PublishGateRule = { type: 'absolute'; min_pass_rate: number } | { type: 'relative'; max_drop: number };
+
+export const publishGates = pgTable(
+  "publish_gates",
+  {
+    workflowId: uuid("workflow_id").primaryKey(),
+    workspaceId: uuid("workspace_id").notNull(),
+    datasetId: uuid("dataset_id").notNull(),
+    scorers: jsonb("scorers").$type<EvalScorer[]>().notNull(),
+    rule: jsonb("rule").$type<PublishGateRule>().notNull(),
+    enabled: boolean("enabled").default(true).notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.workflowId],
+      foreignColumns: [workflows.workspaceId, workflows.id],
+      name: "publish_gates_workspace_workflow_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.workspaceId, table.datasetId],
+      foreignColumns: [datasets.workspaceId, datasets.id],
+      name: "publish_gates_workspace_dataset_fk",
+    }),
+    index("publish_gates_workspace_dataset_idx").on(table.workspaceId, table.datasetId),
+    check("publish_gates_scorers_check", sql`CASE WHEN jsonb_typeof(${table.scorers}) = 'array'
+      THEN jsonb_array_length(${table.scorers}) BETWEEN 1 AND 20 ELSE false END`),
+    check("publish_gates_rule_check", sql`CASE
+      WHEN ${table.rule}->>'type' = 'absolute' AND jsonb_typeof(${table.rule}->'min_pass_rate') = 'number'
+        THEN (${table.rule}->>'min_pass_rate')::numeric BETWEEN 0 AND 1 AND NOT (${table.rule} ? 'max_drop')
+      WHEN ${table.rule}->>'type' = 'relative' AND jsonb_typeof(${table.rule}->'max_drop') = 'number'
+        THEN (${table.rule}->>'max_drop')::numeric BETWEEN 0 AND 1 AND NOT (${table.rule} ? 'min_pass_rate')
+      ELSE false END`),
+  ],
+);
+
 export const evalRuns = pgTable(
   "eval_runs",
   {

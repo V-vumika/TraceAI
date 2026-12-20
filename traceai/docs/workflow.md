@@ -164,7 +164,7 @@ To import several items, choose **Import CSV or JSON**. A UTF-8 CSV file needs a
 4. Eval runs (items processed in parallel with a concurrency limit; side effects mocked).
 5. Open the dataset's **Evaluations** list and select a run. The report shows per-item output and scores, mean score, pass rate, workflow cost, and median runtime.
 6. In the same **Evaluations** list, choose a **Baseline** and a **Candidate**, then select **Compare evaluations**. The page shows both summaries and labels the item changes.
-7. **Publish gate config:** dataset, scorer set, rule (`pass_rate >= 0.9` or `score_drop <= 5%` vs current published).
+7. A workspace owner can save a dataset, scorer set, and rule using the [publish gate settings API](#b16-publish-gate-flow).
 
 ### A10. Respond to an Alert
 
@@ -611,6 +611,21 @@ Choose the earlier run as **Baseline** and the run you want to assess as **Candi
 To enable the model judge, set `TRACEAI_EVAL_JUDGE_OPENAI_API_KEY` in the scheduler environment and choose a model that supports structured JSON output. This scheduler-wide credential is used only for evaluations with an explicit `llm_judge` scorer. The request sends the rubric, item input, output, and expected output when available to OpenAI. Choose the judge only for data you intend to send to that provider. The grade's reason is saved as `reasoning` in the result. Missing output, provider errors, expired attempts, and invalid replies yield a score of `0` with a failure reason. Judge requests have a 20-second budget per item and a 32 KiB evidence limit. The stored execution cost and latency measure the safe-mode workflow run.
 
 ### B16. Publish Gate Flow
+
+Use `GET /api/v1/workflows/:workflowId/publish-gate` with a workspace member's access token to read `{ publishGate }`. The value is `null` if the workflow has no settings. A workspace owner can send `PUT` to the same path to create or replace settings. The dataset must be in the workflow's workspace, and the gate needs one to twenty valid evaluation scorers.
+
+```json
+{
+  "datasetId": "11111111-1111-4111-8111-111111111111",
+  "scorers": [{ "type": "exact" }],
+  "rule": { "type": "absolute", "min_pass_rate": 0.9 },
+  "enabled": true
+}
+```
+
+Use `{"type":"relative","max_drop":0.05}` to save a rule for comparison with the published version. Both rule values are fractions from 0 to 1. `enabled` defaults to `true`. Send the full settings with `enabled: false` to keep the configuration disabled. Send `DELETE` to the same path to remove the settings. A dataset used in any saved gate must be replaced in that gate or released by removing the gate before you delete the dataset.
+
+The API saves settings today. The diagram shows the publish flow planned for Task 150.
 
 ```
 User clicks Publish

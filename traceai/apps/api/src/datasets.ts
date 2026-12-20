@@ -7,6 +7,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { readDatasetSources } from './dataset-sources';
 import { evalResultFields, readEvalComparisonItems, readEvalSummary } from './eval-report';
+import { evalScorersSchema } from './eval-scorer-schema';
 
 const workspaceRoles = ['owner', 'member'];
 const uuid = z.uuid().transform((value) => value.toLowerCase());
@@ -47,9 +48,7 @@ const importBody = z.union([
 const evalBody = z.strictObject({
   target: z.strictObject({ versionId: uuid, nodeId: z.string().trim().min(1).max(255).optional() }),
   concurrency: z.int().min(1).max(20).default(1),
-  scorers: z.array(z.strictObject({
-    type: z.string().trim().min(1).max(64), config: z.record(z.string(), z.unknown()).default({}),
-  })).max(20).default([]),
+  scorers: evalScorersSchema.default([]),
 });
 const itemFields = {
   ...getTableColumns(datasetItems),
@@ -336,10 +335,19 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
   app.delete(datasetPath, async (request, reply) => {
     const params = datasetParams.safeParse(request.params);
     if (!params.success) return sendProblem(reply, 400, 'Invalid dataset ID.', request.url);
-    const [deleted] = await db.delete(datasets).where(datasetScope(params.data.datasetId, request.user.sub))
-      .returning({ id: datasets.id });
-    if (!deleted) return sendProblem(reply, 404, 'Dataset not found.', request.url);
-    return reply.code(204).send();
+    try {
+      const [deleted] = await db.delete(datasets).where(datasetScope(params.data.datasetId, request.user.sub))
+        .returning({ id: datasets.id });
+      if (!deleted) return sendProblem(reply, 404, 'Dataset not found.', request.url);
+      return reply.code(204).send();
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause : undefined;
+      if (cause && typeof cause === 'object' && 'constraint_name' in cause &&
+        cause.constraint_name === 'publish_gates_workspace_dataset_fk') {
+        return sendProblem(reply, 409, 'A publish gate uses this dataset. Change or remove the gate before deleting it.', request.url);
+      }
+      throw error;
+    }
   });
 
   app.get(itemsPath, async (request, reply) => {
