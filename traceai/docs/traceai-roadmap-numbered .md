@@ -146,7 +146,7 @@
 - [x] **143.** Run each item in mode=eval with concurrency limit
 - [x] **144.** Scorers: exact, contains, regex, JSON schema, numeric
 - [x] **145.** Store score, pass, cost, latency
-- [ ] **146.** LLM-as-judge scorer (0-1 + reason)
+- [x] **146.** LLM-as-judge scorer (0-1 + reason)
 - [ ] **147.** Eval report: per-item, pass rate, cost, latency
 - [ ] **148.** Compare two evals: improved / regressed / unchanged
 - [ ] **149.** publish_gates table + endpoint

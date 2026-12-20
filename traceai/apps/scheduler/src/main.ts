@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRunEventPublisher, StepDispatcher, stepRedisConnection } from '@traceai/engine';
+import { OpenAIProvider } from '@traceai/llm';
 import { startTelemetry } from '@traceai/telemetry';
 import { createSchedulerMetrics, startMetricsServer } from '@traceai/telemetry/metrics';
 import { Redis } from 'ioredis';
 import { createAlertMetricReader } from './alert-metrics';
+import { createEvalJudge } from './eval-judge';
 import { runLeaderElection } from './leader-election';
 
 async function main() {
@@ -15,6 +17,7 @@ async function main() {
   const { runSchedules } = await import('./schedules');
   const { runEvaluations } = await import('./evals');
   const { runAlertEvaluator } = await import('./alerts');
+  const judge = createEvalJudge(new OpenAIProvider(), process.env.TRACEAI_EVAL_JUDGE_OPENAI_API_KEY);
   const stopTelemetry = startTelemetry('traceai-scheduler');
   const readAlertMetric = createAlertMetricReader({
     endpoint: process.env.CLICKHOUSE_URL ||
@@ -72,7 +75,7 @@ async function main() {
             await Promise.all([
               runReconciler(dispatcher, signal, runEvents.publish, metrics.repairs),
               runSchedules(dispatcher, signal, runEvents.publish),
-              runEvaluations(dispatcher, signal, runEvents.publish),
+              runEvaluations(dispatcher, signal, runEvents.publish, judge),
               runAlertEvaluator(readAlertMetric, signal),
             ]);
           })

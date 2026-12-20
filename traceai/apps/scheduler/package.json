@@ -14,6 +14,7 @@
     "@traceai/clickhouse": "workspace:*",
     "@traceai/db": "workspace:*",
     "@traceai/engine": "workspace:*",
+    "@traceai/llm": "workspace:*",
     "@traceai/nodes": "workspace:*",
     "@traceai/telemetry": "workspace:*",
     "drizzle-orm": "0.44.7",

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { request } from 'node:https';
 import { client, datasetItems, datasets, db, evalResults, evalRuns, stepRuns, workflowRuns, workflowVersions, workflows, workspaces } from '@traceai/db';
-import type { StepJob } from '@traceai/engine';
+import type { EvalScore, StepJob } from '@traceai/engine';
 import { eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { readRun } from '../../api/src/runs';
+import type { ScoreEvalJudge } from '../../scheduler/src/eval-judge';
 import { reconcileEvaluation } from '../../scheduler/src/evals';
 import { executeClaimedStep } from './execute-step';
 import { createGraphRedis } from './graph-cache';
@@ -85,6 +86,12 @@ async function seedEvaluation(concurrency: number, examples: number, options: Se
 function jobQueue() {
   const pending: StepJob[] = [];
   return { pending, enqueue: vi.fn(async (jobs: StepJob[]) => { pending.push(...jobs); }) };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((finish) => { resolve = finish; });
+  return { promise, resolve };
 }
 
 it('holds the cap and saves scores, pass status, cost and latency for each result', async () => {
@@ -191,5 +198,70 @@ it('leaves cost and latency unknown when the linked execution was removed', asyn
   const [result] = await db.select().from(evalResults).where(eq(evalResults.evalRunId, id));
   expect(result).toMatchObject({ status: 'failed', runId: null, output: null, passed: false, costUsd: null, latencyMs: null,
     scores: [{ scorer: 'numeric', score: 0, passed: false, reasoning: 'No output was recorded.' }],
+  });
+}, 60_000);
+
+it('reserves a judge claim and a slot until the fractional grade is saved', async () => {
+  const output = { status: 200, headers: {}, body: null };
+  const config = { model: 'test-judge', rubric: 'Assess the result.', passThreshold: 0.6 };
+  const id = await seedEvaluation(1, 2, {
+    expectedOutputs: [output, output], scorers: [{ type: 'exact', config: {} }, { type: 'llm_judge', config }],
+  });
+  const jobs = jobQueue();
+  const started = deferred<void>();
+  const response = deferred<EvalScore>();
+  const grade = { scorer: 'llm_judge', score: 0.75, passed: true, reasoning: 'The answer satisfies the rubric.' };
+  const judge = vi.fn<ScoreEvalJudge>().mockResolvedValue(grade).mockImplementationOnce(async () => {
+    started.resolve();
+    return response.promise;
+  });
+  const reconcile = () => reconcileEvaluation(id, jobs, signal, undefined, judge);
+
+  await reconcile();
+  const first = jobs.pending.shift();
+  if (!first) throw new Error('Expected the first item.');
+  await processStepJob(first, redis, executeClaimedStep, jobs);
+  const grading = reconcile();
+  try {
+    await Promise.race([started.promise, grading.then(() => { throw new Error('The judge never started.'); })]);
+    await reconcile();
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(judge).toHaveBeenCalledWith(config, expect.objectContaining({ output, expectedOutput: output }), expect.any(AbortSignal));
+    expect(jobs.pending).toHaveLength(0);
+    expect(await db.query.evalResults.findFirst({ where: eq(evalResults.runId, first.runId) })).toMatchObject({
+      status: 'running', judgeDeadlineAt: expect.any(Date),
+    });
+  } finally {
+    response.resolve(grade);
+    await grading;
+  }
+  const result = await db.query.evalResults.findFirst({ where: eq(evalResults.runId, first.runId) });
+  expect(result).toMatchObject({
+    status: 'succeeded', passed: true, costUsd: '0.000000', judgeDeadlineAt: null,
+    scores: [{ scorer: 'exact', score: 1, passed: true }, grade],
+  });
+  await reconcile();
+  expect(jobs.pending).toHaveLength(1);
+  expect(judge).toHaveBeenCalledTimes(1);
+  expect(request).not.toHaveBeenCalled();
+}, 60_000);
+
+it('records an expired judge attempt as failed without calling the provider again', async () => {
+  const id = await seedEvaluation(1, 1, {
+    scorers: [{ type: 'llm_judge', config: { model: 'test-judge', rubric: 'Assess accuracy.' } }],
+  });
+  const jobs = jobQueue();
+  const judge = vi.fn<ScoreEvalJudge>();
+  await reconcileEvaluation(id, jobs, signal, undefined, judge);
+  const job = jobs.pending.shift();
+  if (!job) throw new Error('Expected an evaluation item.');
+  await processStepJob(job, redis, executeClaimedStep, jobs);
+  await db.update(evalResults).set({ judgeDeadlineAt: sql`clock_timestamp() - interval '1 second'` })
+    .where(eq(evalResults.runId, job.runId));
+  await reconcileEvaluation(id, jobs, signal, undefined, judge);
+  expect(judge).not.toHaveBeenCalled();
+  expect(await db.query.evalResults.findFirst({ where: eq(evalResults.runId, job.runId) })).toMatchObject({
+    status: 'succeeded', passed: false, judgeDeadlineAt: null,
+    scores: [{ scorer: 'llm_judge', score: 0, passed: false, reasoning: expect.stringContaining('expired') }],
   });
 }, 60_000);

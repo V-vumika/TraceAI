@@ -1,0 +1,1 @@
+ALTER TABLE "eval_results" ADD COLUMN "judge_deadline_at" timestamp with time zone;

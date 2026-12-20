@@ -4,7 +4,12 @@ import { RE2JS } from 're2js';
 
 type ScorerSpec = { type: string; config?: Record<string, unknown> };
 type ScorerCheck = (output: unknown, expectedOutput: unknown) => string | undefined;
-type EvalScore = { scorer: string; score: 0 | 1; passed: boolean; reasoning?: string };
+export type EvalScore = { scorer: string; score: number; passed: boolean; reasoning?: string };
+export type EvalJudgeConfig = { model: string; rubric: string; passThreshold: number };
+export type PreparedEvalScorer =
+  | { kind: 'deterministic'; score: (output: unknown, expectedOutput?: unknown) => EvalScore }
+  | { kind: 'judge'; config: EvalJudgeConfig };
+type ScorerOptions = { invalidConfig?: 'reject' | 'fail-scorer' };
 
 const numericOperators = {
   '<': (value: number, threshold: number) => value < threshold,
@@ -143,9 +148,36 @@ function contains(output: unknown, target: unknown) {
   return 'Contains requires an array output or text with a text search value.';
 }
 
-export function compileEvalScorers(
+function judgeConfig(config: Record<string, unknown>): EvalJudgeConfig {
+  onlyFields(config, ['model', 'rubric', 'passThreshold']);
+  const model = typeof config.model === 'string' ? config.model.trim() : '';
+  const rubric = typeof config.rubric === 'string' ? config.rubric.trim() : '';
+  const threshold = config.passThreshold === undefined ? 0.5 : config.passThreshold;
+  if (!model || model.length > 128) throw new Error('Provide a judge model of up to 128 characters.');
+  if (!rubric || rubric.length > 4_000) throw new Error('Provide a grading rubric of up to 4,000 characters.');
+  if (typeof threshold !== 'number' || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+    throw new Error('The judge pass threshold must be a number from 0 to 1.');
+  }
+  return { model, rubric, passThreshold: threshold };
+}
+
+function deterministicScorer(scorer: string, check: ScorerCheck): PreparedEvalScorer {
+  return {
+    kind: 'deterministic',
+    score(output, expectedOutput) {
+      try {
+        const reasoning = check(output, expectedOutput);
+        return reasoning === undefined ? { scorer, score: 1, passed: true } : { scorer, score: 0, passed: false, reasoning };
+      } catch {
+        return { scorer, score: 0, passed: false, reasoning: 'The scorer could not check this output.' };
+      }
+    },
+  };
+}
+
+export function prepareEvalScorers(
   specs: readonly ScorerSpec[],
-  options: { invalidConfig?: 'reject' | 'fail-scorer' } = {},
+  options: ScorerOptions = {},
 ) {
   let schemaValidator: Ajv | undefined;
   function prepare(type: string, config: Record<string, unknown>): ScorerCheck {
@@ -197,31 +229,29 @@ export function compileEvalScorers(
         return (output) => typeof output !== 'number' || !Number.isFinite(output) ? 'Numeric scoring requires a finite number.'
           : compare(output, threshold) ? undefined : 'Output does not meet the numeric threshold.';
       }
-      default: throw new Error('Choose exact, contains, regex, json_schema, or numeric.');
+      default: throw new Error('Choose exact, contains, regex, json_schema, numeric, or llm_judge.');
     }
   }
 
-  const checks = specs.map<{ scorer: string; check: ScorerCheck }>(({ type, config = {} }, index) => {
+  return specs.map<PreparedEvalScorer>(({ type, config = {} }, index) => {
     try {
+      if (type === 'llm_judge') return { kind: 'judge', config: judgeConfig(config) };
       const check = prepare(type, config);
-      return {
-        scorer: type,
-        check: (output, expectedOutput) => output === undefined ? 'No output was recorded.' : check(output, expectedOutput),
-      };
+      return deterministicScorer(type, (output, expectedOutput) =>
+        output === undefined ? 'No output was recorded.' : check(output, expectedOutput));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Invalid scorer settings.';
       const detail = `Scorer ${index + 1}. ${message}`;
-      if (options.invalidConfig === 'fail-scorer') return { scorer: type, check: () => detail };
+      if (options.invalidConfig === 'fail-scorer') return deterministicScorer(type, () => detail);
       throw new EvalScorerConfigError(detail);
     }
   });
+}
 
-  return (output: unknown, expectedOutput?: unknown): EvalScore[] => checks.map(({ scorer, check }) => {
-    try {
-      const reasoning = check(output, expectedOutput);
-      return reasoning === undefined ? { scorer, score: 1, passed: true } : { scorer, score: 0, passed: false, reasoning };
-    } catch {
-      return { scorer, score: 0, passed: false, reasoning: 'The scorer could not check this output.' };
-    }
+export function compileEvalScorers(specs: readonly ScorerSpec[], options: ScorerOptions = {}) {
+  const checks = prepareEvalScorers(specs, options).map((scorer) => {
+    if (scorer.kind === 'judge') throw new EvalScorerConfigError('An LLM judge requires an evaluation runner.');
+    return scorer.score;
   });
+  return (output: unknown, expectedOutput?: unknown) => checks.map((score) => score(output, expectedOutput));
 }

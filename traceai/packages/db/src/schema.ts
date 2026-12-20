@@ -432,6 +432,7 @@ export const evalResults = pgTable(
     passed: boolean("passed"),
     costUsd: numeric("cost_usd", { precision: 12, scale: 6 }),
     latencyMs: integer("latency_ms"),
+    judgeDeadlineAt: timestamp("judge_deadline_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [

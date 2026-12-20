@@ -1,5 +1,5 @@
 import { datasetItems, datasets, db, evalResults, evalRuns, memberships, workflowVersions, workflows } from '@traceai/db';
-import { compileEvalScorers, EvalScorerConfigError, GraphCompilationError, planEvalSteps } from '@traceai/engine';
+import { EvalScorerConfigError, GraphCompilationError, planEvalSteps, prepareEvalScorers } from '@traceai/engine';
 import type { Graph } from '@traceai/nodes';
 import { and, desc, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
@@ -160,7 +160,7 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
       if (!version) return { kind: 'missing-version' } as const;
       try {
         if (!planEvalSteps(version.definition as Graph, nodeId ?? null).length) return { kind: 'invalid-target' } as const;
-        compileEvalScorers(scorers);
+        prepareEvalScorers(scorers);
       } catch (error) {
         if (error instanceof GraphCompilationError) return { kind: 'invalid-target' } as const;
         if (error instanceof EvalScorerConfigError) return { kind: 'invalid-scorer', detail: error.message } as const;

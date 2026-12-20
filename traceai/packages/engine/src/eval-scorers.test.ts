@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compileEvalScorers, EvalScorerConfigError } from './eval-scorers';
+import { compileEvalScorers, EvalScorerConfigError, prepareEvalScorers } from './eval-scorers';
 
 describe('deterministic evaluation scorers', () => {
   it('matches JSON by value, preserving array order and JSON null', () => {
@@ -131,5 +131,17 @@ describe('deterministic evaluation scorers', () => {
       { scorer: 'exact', score: 1, passed: true },
     ]);
     expect(score(undefined, false)[1]?.reasoning).toBe('No output was recorded.');
+  });
+
+  it('prepares judge settings in order and defaults the pass threshold', () => {
+    const scorers = prepareEvalScorers([
+      { type: 'exact' }, { type: 'llm_judge', config: { model: ' example-model ', rubric: ' Grade tone. ' } },
+    ]);
+    expect(scorers[0]).toMatchObject({ kind: 'deterministic' });
+    expect(scorers[1]).toEqual({ kind: 'judge', config: { model: 'example-model', rubric: 'Grade tone.', passThreshold: 0.5 } });
+    expect(() => prepareEvalScorers([{ type: 'llm_judge', config: { model: 'example-model' } }])).toThrow('rubric');
+    expect(() => prepareEvalScorers([
+      { type: 'llm_judge', config: { model: 'example-model', rubric: 'Grade tone.', passThreshold: 1.1 } },
+    ])).toThrow('pass threshold');
   });
 });

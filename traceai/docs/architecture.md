@@ -288,7 +288,7 @@ eval_runs(id uuid pk, workspace_id, dataset_id fk, workflow_id fk,
 eval_results(id uuid pk, eval_run_id fk, dataset_id, dataset_item_id fk, run_id fk null,
              input jsonb, expected_output jsonb null, status text,
              output jsonb, scores jsonb,                              -- [{scorer, score, passed, reasoning}]
-             passed bool, cost_usd numeric(12,6), latency_ms int, created_at)
+             passed bool, cost_usd numeric(12,6), latency_ms int, judge_deadline_at null, created_at)
 
 publish_gates(workflow_id fk pk, dataset_id fk, scorers jsonb,
               rule jsonb,          -- {type:'absolute', min_pass_rate:0.9} | {type:'relative', max_drop:0.05}
@@ -789,9 +789,11 @@ Starting an evaluation requires workspace membership, a published version in the
 
 The engine prepares reusable checks for `exact`, `contains`, `regex`, `json_schema`, and `numeric`. Each check returns a binary score, a pass flag, and a short reason for failure. The scheduler checks the completed output against the saved expectation, preserving JSON `null` as a value. Regex and schema patterns use RE2JS, and the schema scorer uses Ajv for inline Draft 7 rules. Invalid scorer settings saved by an older API produce a failed score with a reason, while the remaining checks still run.
 
+The `llm_judge` scorer accepts a model, rubric, and optional pass threshold. The scheduler claims a completed item in PostgreSQL before making an OpenAI request outside the transaction. The item's evaluation slot stays occupied until the scores are saved. The judge requests a structured score and reason and validates the response before saving it. Reply scores must be finite and between 0 and 1. An expired claim records a failed judge score without issuing another request. Ordinary evaluation workflow steps still use safe mode.
+
 The scheduler locks the eval row, collects completed outputs, and reserves available slots before dispatching steps. Queued, running, and waiting runs occupy slots. The ordinary run reconciler can recover committed steps if dispatch fails. The worker treats any run carrying `eval_run_id` as an evaluation and uses safe mode. The run API and trace writer label its mode `eval`. The run keeps that label and its safe-mode behavior if the parent eval is deleted.
 
-The scheduler saves the score array, item pass flag, execution cost, and latency in the same update as the final item status. A successful item passes when every configured scorer passes, and its pass flag is `null` when there are no scorers. An unsuccessful execution fails the item. `costUsd` is a decimal string set to `0.000000` for eval-mode runs because billable providers are mocked. It is `null` when the linked run is missing or its eval mode cannot be confirmed. `latencyMs` is the whole milliseconds from the run's start to its finish, or from creation if it never started. Missing or out-of-range timings yield `null`. Evaluations completed before score persistence can contain unset measurements.
+The scheduler saves the score array, item pass flag, execution cost, and latency in the same update as the final item status. A successful item passes when every configured scorer passes, and its pass flag is `null` when there are no scorers. An unsuccessful execution fails the item. `costUsd` is the workflow execution cost as a decimal string. It is `0.000000` for eval-mode runs because the worker mocks billable calls, and `null` when the linked run is missing or its eval mode cannot be confirmed. `latencyMs` measures workflow execution in whole milliseconds, using creation as the start if the run never started. These measurements cover the linked workflow run. Judge calls run separately. Missing or out-of-range timings yield `null`. Evaluations completed before score persistence can contain unset measurements.
 
 `GET` returns `{ evalRun, results, nextOffset }`. Each result includes the item ID, run ID, execution status, `scores`, `passed`, `costUsd`, and `latencyMs`. The eval run's status reflects execution, while the item pass flag reflects grading.
 

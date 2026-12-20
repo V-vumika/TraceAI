@@ -119,6 +119,7 @@ it('queues a scoped evaluation with stable input and expectation snapshots', asy
     { type: 'regex', config: { pattern: '^ticket-[0-9]+$', flags: 'i' } },
     { type: 'json_schema', config: { schema: { type: 'object' } } },
     { type: 'numeric', config: { operator: '>=', threshold: 5 } },
+    { type: 'llm_judge', config: { model: 'test-judge', rubric: 'Assess clarity.', passThreshold: 0.7 } },
   ];
   const payload = { target: { versionId: evalVersionId }, concurrency: 2, scorers };
   const start = (body: Record<string, unknown>, userId = memberId) =>
@@ -135,6 +136,9 @@ it('queues a scoped evaluation with stable input and expectation snapshots', asy
   expect(invalid.statusCode).toBe(400);
   expect(invalid.json().detail).toContain('Scorer 2');
   expect((await start({ ...payload, scorers: [{ type: 'unknown' }] })).statusCode).toBe(400);
+  const invalidJudge = await start({ ...payload, scorers: [{ type: 'llm_judge', config: { model: 'test-judge' } }] });
+  expect(invalidJudge.statusCode).toBe(400);
+  expect(invalidJudge.json().detail).toContain('rubric');
   expect(await db.select().from(evalRuns).where(eq(evalRuns.datasetId, dataset.id))).toEqual([]);
 
   const response = await start(payload);
