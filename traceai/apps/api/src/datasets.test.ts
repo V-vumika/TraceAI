@@ -160,6 +160,8 @@ it('queues a scoped evaluation with stable input and expectation snapshots', asy
   expect((await app.inject({ url: statusUrl, headers: auth() })).json()).toMatchObject({
     evalRun: { id: evalRun.id, status: 'queued' },
     results: [{ runId: null, status: 'pending', scores: [], passed: null, costUsd: null, latencyMs: null }], nextOffset: 1,
+    summary: { itemCount: 2, finishedCount: 0, gradedCount: 0, passedCount: 0, passRate: null,
+      meanScore: null, costUsd: null, costCount: 0, medianLatencyMs: null },
   });
 
   const itemRunId = randomUUID();
@@ -171,12 +173,62 @@ it('queues a scoped evaluation with stable input and expectation snapshots', asy
   await db.update(evalResults).set({ runId: itemRunId, status: 'succeeded', scores, passed: true, costUsd: '0', latencyMs: 37 })
     .where(and(eq(evalResults.evalRunId, evalRun.id), eq(evalResults.datasetItemId, item.id)));
   const results = await app.inject({ url: `/api/v1/evals/${evalRun.id}`, headers: auth() });
-  expect(results.json().results).toContainEqual({
+  expect(results.json().results).toContainEqual(expect.objectContaining({
     datasetItemId: item.id, runId: itemRunId, status: 'succeeded', scores, passed: true, costUsd: '0.000000', latencyMs: 37,
-  });
+  }));
   const rerun = await app.inject({ method: 'POST', url: `/api/v1/runs/${itemRunId}/rerun`, headers: auth() });
   expect(rerun.statusCode).toBe(422);
   expect(rerun.json().detail).toContain('dataset evaluation');
+});
+
+it('reports whole-eval metrics on every page and allows scoped access to saved item snapshots', async () => {
+  const dataset = await createDataset();
+  const first = await createItem(dataset.id, { input: { category: 'billing' }, expectedOutput: null });
+  const second = await createItem(dataset.id, { input: 'refund' });
+  const third = await createItem(dataset.id, { input: 'still running' });
+  await createItem(dataset.id, { input: 'pending' });
+  const startUrl = `${datasetPath(dataset.id)}/evals`;
+  const start = () => app.inject({ method: 'POST', url: startUrl, headers: auth(),
+    payload: { target: { versionId: evalVersionId } } });
+  const earlier = await start();
+  const later = await start();
+  expect(earlier.statusCode).toBe(202);
+  expect(later.statusCode).toBe(202);
+  const { evalRun: { id } } = later.json();
+  const list = await app.inject({ url: `${startUrl}?limit=1`, headers: auth(memberId) });
+  expect(list.json()).toMatchObject({ evalRuns: [{ id, versionNumber: 1, workflowName: 'Local workflow' }], nextOffset: 1 });
+  expect((await app.inject({ url: startUrl, headers: auth(outsiderId) })).statusCode).toBe(404);
+
+  const itemScope = (itemId: string) => and(eq(evalResults.evalRunId, id), eq(evalResults.datasetItemId, itemId));
+  await db.update(evalResults).set({ status: 'succeeded', output: sql`'null'::jsonb`, passed: true, costUsd: '0.012345', latencyMs: 120,
+    scores: [{ scorer: 'llm_judge', score: 0.8, passed: true }, { scorer: 'exact', score: 1, passed: true }],
+  }).where(itemScope(first.id));
+  await db.update(evalResults).set({ status: 'failed', passed: false, costUsd: '0.000001', latencyMs: 300,
+    scores: [{ scorer: 'llm_judge', score: 0.2, passed: false, reasoning: 'The response was incomplete.' }],
+  }).where(itemScope(second.id));
+  await db.update(evalResults).set({ status: 'succeeded' }).where(itemScope(third.id));
+
+  const reportUrl = `/api/v1/evals/${id}`;
+  const page1 = await app.inject({ url: `${reportUrl}?limit=1`, headers: auth() });
+  const page2 = await app.inject({ url: `${reportUrl}?limit=1&offset=1`, headers: auth() });
+  expect(page1.statusCode).toBe(200);
+  expect(page2.statusCode).toBe(200);
+  const report = page1.json();
+  expect(report).toMatchObject({ datasetName: 'Ticket regression cases', workflowName: 'Local workflow', versionNumber: 1, nextOffset: 1 });
+  expect(report.results).toHaveLength(1);
+  expect(report.summary).toMatchObject({ itemCount: 4, finishedCount: 3, gradedCount: 2, passedCount: 1,
+    passRate: 0.5, meanScore: expect.closeTo(2 / 3), costUsd: '0.012346', costCount: 2, medianLatencyMs: 210 });
+  expect(page2.json().summary).toEqual(report.summary);
+
+  const itemUrl = `${reportUrl}/items/${first.id}`;
+  await app.inject({ method: 'PATCH', url: itemPath(dataset.id, first.id), headers: auth(), payload: { input: 'edited' } });
+  expect((await app.inject({ url: itemUrl, headers: auth() })).json()).toEqual({
+    input: { category: 'billing' }, output: null, hasOutput: true, expectedOutput: null, hasExpectedOutput: true,
+  });
+  expect((await app.inject({ url: `${reportUrl}/items/${second.id}`, headers: auth() })).json())
+    .toMatchObject({ output: null, hasOutput: false, expectedOutput: null, hasExpectedOutput: false });
+  expect((await app.inject({ url: itemUrl, headers: auth(outsiderId) })).statusCode).toBe(404);
+  expect((await app.inject({ url: `${reportUrl}/items/${randomUUID()}`, headers: auth() })).statusCode).toBe(404);
 });
 
 function importItems(datasetId: string, payload: Record<string, unknown>, userId = memberId) {

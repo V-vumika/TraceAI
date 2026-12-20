@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
+import { DatasetEvaluations } from '@/components/dataset-evaluations';
 import { DatasetFileImport } from '@/components/dataset-file-import';
 import { DatasetItemEditor } from '@/components/dataset-item-editor';
 import { Button } from '@/components/ui/button';
@@ -77,6 +78,7 @@ export function DatasetDetails({ datasetId }: { datasetId: string }) {
           {editor?.kind === 'item' && <DatasetItemEditor datasetId={datasetId} item={editor.item} onClose={close}
             onSaved={() => saved(editor.item ? 'Item updated.' : 'Item added.')} />}
           {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
+          {!editor && <DatasetEvaluations datasetId={datasetId} />}
           {list.isPending && <p role="status" className="text-sm text-muted-foreground">Loading items…</p>}
           {list.isError && (
             <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">

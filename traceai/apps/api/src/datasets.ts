@@ -5,12 +5,14 @@ import { and, desc, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { readDatasetSources } from './dataset-sources';
+import { readEvalSummary } from './eval-report';
 
 const workspaceRoles = ['owner', 'member'];
 const uuid = z.uuid().transform((value) => value.toLowerCase());
 const workspaceParams = z.object({ workspaceId: uuid });
 const datasetParams = z.object({ datasetId: uuid });
 const evalParams = z.object({ evalRunId: uuid });
+const evalItemParams = evalParams.extend({ datasetItemId: uuid });
 const itemParams = datasetParams.extend({ itemId: uuid });
 const pageNumber = z.string().regex(/^\d+$/).transform(Number);
 const pageQuery = z.strictObject({
@@ -141,6 +143,7 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
   const datasetPath = '/api/v1/datasets/:datasetId';
   const itemsPath = `${datasetPath}/items`;
   const itemPath = `${itemsPath}/:itemId`;
+  const evalPath = '/api/v1/evals/:evalRunId';
 
   app.post(`${datasetPath}/evals`, async (request, reply) => {
     const params = datasetParams.safeParse(request.params);
@@ -198,22 +201,65 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
     }
   });
 
-  app.get('/api/v1/evals/:evalRunId', async (request, reply) => {
+  app.get(`${datasetPath}/evals`, async (request, reply) => {
+    const params = datasetParams.safeParse(request.params);
+    const page = pageQuery.safeParse(request.query);
+    if (!params.success || !page.success) return sendProblem(reply, 400, 'Invalid dataset ID or pagination.', request.url);
+    const { datasetId } = params.data;
+    const { limit, offset } = page.data;
+    const [dataset] = await db.select({ id: datasets.id }).from(datasets).where(datasetScope(datasetId, request.user.sub));
+    if (!dataset) return sendProblem(reply, 404, 'Dataset not found.', request.url);
+    const rows = await db.select({
+      id: evalRuns.id, status: evalRuns.status, createdAt: evalRuns.createdAt, nodeId: evalRuns.nodeId,
+      versionNumber: workflowVersions.version, workflowName: workflows.name,
+    }).from(evalRuns)
+      .innerJoin(workflows, eq(workflows.id, evalRuns.workflowId))
+      .innerJoin(workflowVersions, eq(workflowVersions.id, evalRuns.versionId))
+      .where(and(eq(evalRuns.datasetId, datasetId), inArray(evalRuns.workspaceId, memberWorkspaces(request.user.sub))))
+      .orderBy(desc(evalRuns.createdAt), desc(evalRuns.id)).limit(limit + 1).offset(offset);
+    return { evalRuns: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
+  });
+
+  app.get(evalPath, async (request, reply) => {
     const params = evalParams.safeParse(request.params);
     const page = pageQuery.safeParse(request.query);
     if (!params.success || !page.success) return sendProblem(reply, 400, 'Invalid evaluation ID or pagination.', request.url);
     const { evalRunId } = params.data;
     const { limit, offset } = page.data;
-    const [evaluation] = await db.select().from(evalRuns).where(and(
-      eq(evalRuns.id, evalRunId), inArray(evalRuns.workspaceId, memberWorkspaces(request.user.sub)),
+    const report = await db.transaction(async (tx) => {
+      const [evaluation] = await tx.select({
+        evalRun: getTableColumns(evalRuns), datasetName: datasets.name,
+        workflowName: workflows.name, versionNumber: workflowVersions.version,
+      }).from(evalRuns)
+        .innerJoin(datasets, eq(datasets.id, evalRuns.datasetId))
+        .innerJoin(workflows, eq(workflows.id, evalRuns.workflowId))
+        .innerJoin(workflowVersions, eq(workflowVersions.id, evalRuns.versionId))
+        .where(and(eq(evalRuns.id, evalRunId), inArray(evalRuns.workspaceId, memberWorkspaces(request.user.sub))));
+      if (!evaluation) return;
+      const summary = await readEvalSummary(tx, evalRunId);
+      const results = await tx.select({
+        datasetItemId: evalResults.datasetItemId, runId: evalResults.runId, status: evalResults.status,
+        scores: evalResults.scores, passed: evalResults.passed, costUsd: evalResults.costUsd, latencyMs: evalResults.latencyMs,
+        inputPreview: sql<string>`left(${evalResults.input}::text, 180)`,
+      }).from(evalResults).where(eq(evalResults.evalRunId, evalRunId))
+        .orderBy(evalResults.datasetItemId).limit(limit + 1).offset(offset);
+      return { ...evaluation, summary, results: results.slice(0, limit), nextOffset: results.length > limit ? offset + limit : null };
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+    return report ?? sendProblem(reply, 404, 'Evaluation not found.', request.url);
+  });
+
+  app.get(`${evalPath}/items/:datasetItemId`, async (request, reply) => {
+    const params = evalItemParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, 'Invalid evaluation or item ID.', request.url);
+    const { evalRunId, datasetItemId } = params.data;
+    const [item] = await db.select({
+      input: evalResults.input, output: evalResults.output, hasOutput: isNotNull(evalResults.output),
+      expectedOutput: evalResults.expectedOutput, hasExpectedOutput: isNotNull(evalResults.expectedOutput),
+    }).from(evalResults).innerJoin(evalRuns, eq(evalRuns.id, evalResults.evalRunId)).where(and(
+      eq(evalResults.evalRunId, evalRunId), eq(evalResults.datasetItemId, datasetItemId),
+      inArray(evalRuns.workspaceId, memberWorkspaces(request.user.sub)),
     ));
-    if (!evaluation) return sendProblem(reply, 404, 'Evaluation not found.', request.url);
-    const results = await db.select({
-      datasetItemId: evalResults.datasetItemId, runId: evalResults.runId, status: evalResults.status,
-      scores: evalResults.scores, passed: evalResults.passed, costUsd: evalResults.costUsd, latencyMs: evalResults.latencyMs,
-    }).from(evalResults).where(eq(evalResults.evalRunId, evalRunId))
-      .orderBy(evalResults.datasetItemId).limit(limit + 1).offset(offset);
-    return { evalRun: evaluation, results: results.slice(0, limit), nextOffset: results.length > limit ? offset + limit : null };
+    return item ?? sendProblem(reply, 404, 'Evaluation item not found.', request.url);
   });
 
   app.get(datasetsPath, async (request, reply) => {

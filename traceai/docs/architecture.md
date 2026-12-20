@@ -756,7 +756,9 @@ GET    /api/v1/datasets/:id/items/:itemId  |  PATCH  |  DELETE
 POST   /api/v1/datasets/:id/items/import            { items: [{ input, expectedOutput?, tags? }] }
 POST   /api/v1/datasets/:id/items/from-runs         { runIds | stepIds, markExpected }
 POST   /api/v1/datasets/:id/evals                   { target: { versionId, nodeId? }, scorers?, concurrency? }
-GET    /api/v1/evals/:evalRunId                     (status + item results, paginated)
+GET    /api/v1/datasets/:id/evals                   (recent evaluations, paginated)
+GET    /api/v1/evals/:evalRunId                     (report summary + paginated results)
+GET    /api/v1/evals/:evalRunId/items/:datasetItemId (saved input, expected output, and output)
 GET    /api/v1/evals/compare?a=&b=
 PUT    /api/v1/workflows/:id/publish-gate
 ```
@@ -795,7 +797,9 @@ The scheduler locks the eval row, collects completed outputs, and reserves avail
 
 The scheduler saves the score array, item pass flag, execution cost, and latency in the same update as the final item status. A successful item passes when every configured scorer passes, and its pass flag is `null` when there are no scorers. An unsuccessful execution fails the item. `costUsd` is the workflow execution cost as a decimal string. It is `0.000000` for eval-mode runs because the worker mocks billable calls, and `null` when the linked run is missing or its eval mode cannot be confirmed. `latencyMs` measures workflow execution in whole milliseconds, using creation as the start if the run never started. These measurements cover the linked workflow run. Judge calls run separately. Missing or out-of-range timings yield `null`. Evaluations completed before score persistence can contain unset measurements.
 
-`GET` returns `{ evalRun, results, nextOffset }`. Each result includes the item ID, run ID, execution status, `scores`, `passed`, `costUsd`, and `latencyMs`. The eval run's status reflects execution, while the item pass flag reflects grading.
+The dataset detail page lists evaluations using `GET /api/v1/datasets/:id/evals`. The report route returns the same `evalRun`, `results`, and `nextOffset` fields, plus the dataset name, workflow version label, and a `summary` for the whole evaluation. The summary counts finished items, calculates pass rate over graded items, averages recorded scores, sums known workflow costs, and finds the median of recorded runtimes. Metrics with no observations are `null`. The report reads its summary and item page from the same database snapshot.
+
+Each page of results includes an input preview, item ID, run ID, execution status, `scores`, `passed`, `costUsd`, and `latencyMs`. The report requests full saved values for one item when its input and output are opened. The item endpoint verifies workspace access and evaluation membership. The eval run's status reflects execution, while the item pass flag reflects grading.
 
 Downstream replay accepts the same options as step replay. Supply `stepId` to choose the exact step record or omit it to use the latest iteration for that node in the source run. PostgreSQL stores the replay start node, safety setting, copied dependency results, and queued starting step before dispatch. Overrides apply to the starting node, and every executed node uses the saved safety setting. The scheduler runs the remaining path using its normal branch and join rules.
 

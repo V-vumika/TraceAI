@@ -474,6 +474,8 @@ Common problems:
 
    Task 146 added the opt-in `llm_judge` scorer (D-10). It uses a model and rubric to return a score from 0 to 1 and a reason. Migration `0027_evaluation_judge_claim` lets the scheduler reserve an item before calling the provider and fail an expired attempt without another model call. Tests used a fake provider to verify score validation, timeouts, and concurrent scheduler passes. Real judging uses `TRACEAI_EVAL_JUDGE_OPENAI_API_KEY` in the scheduler environment. See [Eval Run Flow](./workflow.md#b15-eval-run-flow).
 
+   Task 147 added evaluation reports (D-11). Dataset pages link to reports with per-item grades and workflow measurements. PostgreSQL calculates pass rate, mean score, recorded cost, and median runtime across the full evaluation. Tests verified that totals stay the same across pages and that item snapshots are workspace-scoped. A browser check with a mock API covered navigation, live progress, item expansion, pagination, and mobile layout. See [Eval Run Flow](./workflow.md#b15-eval-run-flow).
+
    Task 130 added the rerun endpoint. It starts a new run with the original saved workflow input and time limit, using the original version or a published version of the same workflow. API tests verified the saved snapshot, version restrictions, and that queued steps survive a dispatch failure. See [Debug a failed run](./workflow.md#a7-debug-a-failed-run-the-core-loop).
 
    Task 128 centers the failed node and opens the exact attempt with its error, input, saved configuration, and recorded prompt when available. The inspector also works for older runs with a step list. Task 129 adds plain-language hints for invalid JSON, HTTP 401, HTTP 429, and timeouts in the inspector and trace details. The saved error remains visible.
