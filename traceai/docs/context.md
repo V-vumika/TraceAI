@@ -476,6 +476,8 @@ Common problems:
 
    Task 147 added evaluation reports (D-11). Dataset pages link to reports with per-item grades and workflow measurements. PostgreSQL calculates pass rate, mean score, recorded cost, and median runtime across the full evaluation. Tests verified that totals stay the same across pages and that item snapshots are workspace-scoped. A browser check with a mock API covered navigation, live progress, item expansion, pagination, and mobile layout. See [Eval Run Flow](./workflow.md#b15-eval-run-flow).
 
+   Task 148 added evaluation comparison (D-11). Choose a baseline and candidate from the same dataset to see their totals and matched item results. Grade changes use pass/fail first, then the mean of the saved scores. Items with changed snapshots, different scorer settings, or missing grades show why they cannot be compared. A browser check with a mock API covered selection, live refresh, both saved outputs, pagination, and mobile layout. See [Eval Run Flow](./workflow.md#b15-eval-run-flow).
+
    Task 130 added the rerun endpoint. It starts a new run with the original saved workflow input and time limit, using the original version or a published version of the same workflow. API tests verified the saved snapshot, version restrictions, and that queued steps survive a dispatch failure. See [Debug a failed run](./workflow.md#a7-debug-a-failed-run-the-core-loop).
 
    Task 128 centers the failed node and opens the exact attempt with its error, input, saved configuration, and recorded prompt when available. The inspector also works for older runs with a step list. Task 129 adds plain-language hints for invalid JSON, HTTP 401, HTTP 429, and timeouts in the inspector and trace details. The saved error remains visible.

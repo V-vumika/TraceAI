@@ -1,11 +1,12 @@
-import { datasetItems, datasets, db, evalResults, evalRuns, memberships, workflowVersions, workflows } from '@traceai/db';
+import { isDeepStrictEqual } from 'node:util';
+import { datasetItems, datasets, db, evalResults, evalRuns, memberships, workflowVersions, workflows, type RunTransaction } from '@traceai/db';
 import { EvalScorerConfigError, GraphCompilationError, planEvalSteps, prepareEvalScorers } from '@traceai/engine';
 import type { Graph } from '@traceai/nodes';
 import { and, desc, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { readDatasetSources } from './dataset-sources';
-import { readEvalSummary } from './eval-report';
+import { evalResultFields, readEvalComparisonItems, readEvalSummary } from './eval-report';
 
 const workspaceRoles = ['owner', 'member'];
 const uuid = z.uuid().transform((value) => value.toLowerCase());
@@ -19,6 +20,7 @@ const pageQuery = z.strictObject({
   limit: pageNumber.pipe(z.int().min(1).max(100)).default(50),
   offset: pageNumber.pipe(z.int().min(0).max(2_147_483_647)).default(0),
 });
+const compareQuery = pageQuery.extend({ a: uuid, b: uuid });
 const datasetBody = z.strictObject({
   name: z.string().trim().min(1).max(100),
   description: z.string().trim().max(1000).nullable().optional(),
@@ -70,6 +72,17 @@ function memberWorkspaces(userId: string) {
 
 function datasetScope(datasetId: string, userId: string) {
   return and(eq(datasets.id, datasetId), inArray(datasets.workspaceId, memberWorkspaces(userId)));
+}
+
+function readEvaluations(tx: RunTransaction, ids: string[], userId: string) {
+  return tx.select({
+    evalRun: getTableColumns(evalRuns), datasetName: datasets.name,
+    workflowName: workflows.name, versionNumber: workflowVersions.version,
+  }).from(evalRuns)
+    .innerJoin(datasets, eq(datasets.id, evalRuns.datasetId))
+    .innerJoin(workflows, eq(workflows.id, evalRuns.workflowId))
+    .innerJoin(workflowVersions, eq(workflowVersions.id, evalRuns.versionId))
+    .where(and(inArray(evalRuns.id, ids), inArray(evalRuns.workspaceId, memberWorkspaces(userId))));
 }
 
 function itemScope(datasetId: string, userId: string, itemId?: string) {
@@ -220,6 +233,35 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
     return { evalRuns: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
   });
 
+  app.get('/api/v1/evals/compare', async (request, reply) => {
+    const query = compareQuery.safeParse(request.query);
+    if (!query.success || query.data.a === query.data.b) {
+      return sendProblem(reply, 400, 'Choose two distinct evaluation IDs and valid pagination.', request.url);
+    }
+    const { a, b, limit, offset } = query.data;
+    const comparison = await db.transaction(async (tx) => {
+      const evaluations = await readEvaluations(tx, [a, b], request.user.sub);
+      const baseline = evaluations.find(({ evalRun }) => evalRun.id === a);
+      const candidate = evaluations.find(({ evalRun }) => evalRun.id === b);
+      if (!baseline || !candidate) return { kind: 'missing' } as const;
+      if (baseline.evalRun.datasetId !== candidate.evalRun.datasetId) return { kind: 'different-datasets' } as const;
+
+      const sameScorers = isDeepStrictEqual(baseline.evalRun.scorers, candidate.evalRun.scorers);
+      const baselineSummary = await readEvalSummary(tx, a);
+      const candidateSummary = await readEvalSummary(tx, b);
+      const items = await readEvalComparisonItems(tx, a, b, sameScorers, limit, offset);
+      return { kind: 'comparison', data: {
+        baseline: { ...baseline, summary: baselineSummary }, candidate: { ...candidate, summary: candidateSummary },
+        sameScorers, ...items,
+      } } as const;
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+    switch (comparison.kind) {
+      case 'missing': return sendProblem(reply, 404, 'Evaluation not found.', request.url);
+      case 'different-datasets': return sendProblem(reply, 409, 'Select evaluations from the same dataset.', request.url);
+      case 'comparison': return comparison.data;
+    }
+  });
+
   app.get(evalPath, async (request, reply) => {
     const params = evalParams.safeParse(request.params);
     const page = pageQuery.safeParse(request.query);
@@ -227,19 +269,11 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
     const { evalRunId } = params.data;
     const { limit, offset } = page.data;
     const report = await db.transaction(async (tx) => {
-      const [evaluation] = await tx.select({
-        evalRun: getTableColumns(evalRuns), datasetName: datasets.name,
-        workflowName: workflows.name, versionNumber: workflowVersions.version,
-      }).from(evalRuns)
-        .innerJoin(datasets, eq(datasets.id, evalRuns.datasetId))
-        .innerJoin(workflows, eq(workflows.id, evalRuns.workflowId))
-        .innerJoin(workflowVersions, eq(workflowVersions.id, evalRuns.versionId))
-        .where(and(eq(evalRuns.id, evalRunId), inArray(evalRuns.workspaceId, memberWorkspaces(request.user.sub))));
+      const [evaluation] = await readEvaluations(tx, [evalRunId], request.user.sub);
       if (!evaluation) return;
       const summary = await readEvalSummary(tx, evalRunId);
       const results = await tx.select({
-        datasetItemId: evalResults.datasetItemId, runId: evalResults.runId, status: evalResults.status,
-        scores: evalResults.scores, passed: evalResults.passed, costUsd: evalResults.costUsd, latencyMs: evalResults.latencyMs,
+        ...evalResultFields,
         inputPreview: sql<string>`left(${evalResults.input}::text, 180)`,
       }).from(evalResults).where(eq(evalResults.evalRunId, evalRunId))
         .orderBy(evalResults.datasetItemId).limit(limit + 1).offset(offset);

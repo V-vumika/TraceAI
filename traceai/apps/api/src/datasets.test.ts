@@ -414,3 +414,89 @@ it('imports mapped items atomically with the same JSON values and workspace scop
     expect.objectContaining({ input: [false, ''], expectedOutput: null, hasExpectedOutput: false }),
   ]));
 });
+
+it('compares matching evaluation snapshots across pages and scopes both reports', async () => {
+  const dataset = await createDataset();
+  const otherDataset = await createDataset();
+  const [foreignDataset] = await db.insert(datasets).values({ workspaceId: otherWorkspaceId, name: 'Private cases' }).returning();
+  const scorers = [{ type: 'numeric', config: { min: 0, max: 1 } }];
+  const local = { workspaceId, workflowId, versionId: evalVersionId, targetType: 'workflow_version' as const, scorers };
+  const [baseline, candidate, differentScorers, unrelated, foreign] = await db.insert(evalRuns).values([
+    { ...local, datasetId: dataset.id, status: 'succeeded' },
+    { ...local, datasetId: dataset.id, status: 'running' },
+    { ...local, datasetId: dataset.id, scorers: [{ type: 'numeric', config: { min: 0.5, max: 1 } }] },
+    { ...local, datasetId: otherDataset.id },
+    { ...local, workspaceId: otherWorkspaceId, workflowId: otherWorkflowId, versionId: foreignEvalVersionId, datasetId: foreignDataset!.id },
+  ]).returning();
+  const grader = (passed: boolean, score: number) => ({
+    passed, scores: [{ scorer: 'numeric', passed, score, reasoning: `Recorded score ${score}` }],
+  });
+  const cases = [
+    { a: grader(false, 0.7), b: grader(true, 0.5), change: 'improved' },
+    { a: grader(true, 0.5), b: grader(false, 0.7), change: 'regressed' },
+    { a: grader(true, 0.5), b: grader(true, 0.7), change: 'improved' },
+    { a: grader(false, 0.7), b: grader(false, 0.5), change: 'regressed' },
+    { a: grader(true, 0.5), b: grader(true, 0.5), change: 'unchanged' },
+    { a: grader(true, 0.5), b: { ...grader(false, 0), expectedOutput: sql`'null'::jsonb` }, change: 'not_comparable', reason: 'changed_item' },
+    { a: grader(true, 0.5), b: { ...grader(false, 0), input: 'edited' }, change: 'not_comparable', reason: 'changed_item' },
+    { a: grader(true, 0.5), b: { status: 'running' as const }, change: 'not_comparable', reason: 'unfinished' },
+    { a: grader(true, 0.5), b: { passed: null }, change: 'not_comparable', reason: 'ungraded' },
+    { a: grader(true, 0.5), b: null, change: 'not_comparable', reason: 'missing_item' },
+    { a: null, b: grader(true, 0.5), change: 'not_comparable', reason: 'missing_item' },
+  ];
+  const items = await db.insert(datasetItems).values(cases.map((_, index) => ({ datasetId: dataset.id, input: { index } }))).returning();
+  await db.insert(evalResults).values(cases.flatMap(({ a, b }, index) => {
+    const { id: datasetItemId, input } = items[index]!;
+    const shared = { datasetId: dataset.id, datasetItemId, input, status: 'succeeded' as const };
+    return [
+      ...(a ? [{ ...shared, ...a, evalRunId: baseline!.id, costUsd: '0.000001', latencyMs: 100 }] : []),
+      ...(b ? [{ ...shared, ...b, evalRunId: candidate!.id, costUsd: '0.000002', latencyMs: 200 }] : []),
+    ];
+  }));
+  await db.insert(evalResults).values({
+    datasetId: dataset.id, datasetItemId: items[0]!.id, input: items[0]!.input,
+    evalRunId: differentScorers!.id, status: 'succeeded', ...grader(true, 1),
+  });
+
+  const url = (a: string, b: string, page = '') => `/api/v1/evals/compare?a=${a}&b=${b}${page}`;
+  const pair = url(baseline!.id, candidate!.id);
+  const first = await app.inject({ url: `${pair}&limit=3`, headers: auth(memberId) });
+  expect(first.statusCode, first.body).toBe(200);
+  expect(first.json()).toMatchObject({
+    baseline: { evalRun: { id: baseline!.id }, summary: { itemCount: 10, costUsd: '0.000010', medianLatencyMs: 100 } },
+    candidate: { evalRun: { id: candidate!.id }, summary: { itemCount: 10, costUsd: '0.000020', medianLatencyMs: 200 } },
+    nextOffset: 3, sameScorers: true,
+  });
+  const second = await app.inject({ url: `${pair}&limit=10&offset=3`, headers: auth(memberId) });
+  expect(second.statusCode, second.body).toBe(200);
+  expect(second.json().nextOffset).toBeNull();
+  expect(second.json().baseline.summary).toEqual(first.json().baseline.summary);
+  expect(second.json().candidate.summary).toEqual(first.json().candidate.summary);
+  const rows = [...first.json().results, ...second.json().results];
+  expect(rows).toHaveLength(cases.length);
+  cases.forEach(({ a, b, change, reason }, index) => {
+    const item = rows.find(({ datasetItemId }) => datasetItemId === items[index]!.id);
+    expect(item).toMatchObject({ change, ...(reason ? { reason } : {}) });
+    expect(item.baseline === null).toBe(a === null);
+    expect(item.candidate === null).toBe(b === null);
+    for (const side of [item.baseline, item.candidate]) {
+      if (!side) continue;
+      expect(side).not.toHaveProperty('input');
+      expect(side).not.toHaveProperty('expectedOutput');
+    }
+  });
+  expect(rows.find(({ datasetItemId }) => datasetItemId === items[0]!.id).candidate.scores[0].reasoning).toBe('Recorded score 0.5');
+  const reversed = await app.inject({ url: url(candidate!.id, baseline!.id), headers: auth() });
+  expect(reversed.json().results).toContainEqual(expect.objectContaining({ datasetItemId: items[0]!.id, change: 'regressed' }));
+  const changedScorers = await app.inject({ url: url(baseline!.id, differentScorers!.id), headers: auth() });
+  expect(changedScorers.json()).toMatchObject({ sameScorers: false });
+  expect(changedScorers.json().results).toContainEqual(expect.objectContaining({
+    datasetItemId: items[0]!.id, change: 'not_comparable', reason: 'changed_scorers',
+  }));
+  expect((await app.inject({ url: pair })).statusCode).toBe(401);
+  expect((await app.inject({ url: pair, headers: auth(outsiderId) })).statusCode).toBe(404);
+  expect((await app.inject({ url: url(baseline!.id, foreign!.id), headers: auth() })).statusCode).toBe(404);
+  expect((await app.inject({ url: url(baseline!.id, unrelated!.id), headers: auth() })).statusCode).toBe(409);
+  expect((await app.inject({ url: url(baseline!.id, baseline!.id), headers: auth() })).statusCode).toBe(400);
+  expect((await app.inject({ url: `${pair}&limit=101`, headers: auth() })).statusCode).toBe(400);
+});

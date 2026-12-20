@@ -22,8 +22,8 @@ function itemOutcome(item: EvalResult) {
   return item.passed === null ? 'ungraded' : item.passed ? 'passed' : 'failed checks';
 }
 
-function Summary({ summary }: { summary: EvalSummary }) {
-  const metrics = [
+export function evalSummaryMetrics(summary: EvalSummary) {
+  return [
     { label: 'Items finished', value: `${summary.finishedCount} / ${summary.itemCount}` },
     {
       label: 'Pass rate', value: formatMetricValue('success_rate', summary.passRate),
@@ -36,9 +36,12 @@ function Summary({ summary }: { summary: EvalSummary }) {
     },
     { label: 'Median runtime', value: formatMetricValue('p50', summary.medianLatencyMs) },
   ];
+}
+
+function Summary({ summary }: { summary: EvalSummary }) {
   return (
     <dl aria-label="Evaluation summary" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {metrics.map(({ label, value, detail }) => (
+      {evalSummaryMetrics(summary).map(({ label, value, detail }) => (
         <div key={label} className="min-w-0 rounded-xl border bg-card p-4">
           <dt className="text-sm font-medium text-muted-foreground">{label}</dt>
           <dd className="mt-1.5 break-all text-xl font-semibold tabular-nums">{value}</dd>
@@ -49,7 +52,7 @@ function Summary({ summary }: { summary: EvalSummary }) {
   );
 }
 
-function EvalSnapshots({ evalRunId, item }: { evalRunId: string; item: EvalResult }) {
+export function EvalSnapshots({ evalRunId, item, stacked = false }: { evalRunId: string; item: EvalResult; stacked?: boolean }) {
   const data = useQuery({
     queryKey: ['eval-item', evalRunId, item.datasetItemId, item.status],
     queryFn: ({ signal }) => fetchEvalItem(evalRunId, item.datasetItemId, signal),
@@ -67,7 +70,7 @@ function EvalSnapshots({ evalRunId, item }: { evalRunId: string; item: EvalResul
     { label: 'Recorded output', value: data.data.hasOutput ? JSON.stringify(data.data.output, null, 2) : undefined },
   ];
   return (
-    <dl className="mt-3 grid gap-3 md:grid-cols-3">
+    <dl className={`mt-3 grid gap-3 ${stacked ? '' : 'md:grid-cols-3'}`}>
       {snapshots.map(({ label, value }) => (
         <div key={label} className="min-w-0 space-y-1.5">
           <dt className="text-sm font-medium">{label}</dt>
@@ -80,20 +83,16 @@ function EvalSnapshots({ evalRunId, item }: { evalRunId: string; item: EvalResul
   );
 }
 
-function Item({ evalRunId, item, index }: { evalRunId: string; item: EvalResult; index: number }) {
-  const [expanded, setExpanded] = useState(false);
+export function EvalItemOutcome({ item }: { item: EvalResult }) {
   const failed = item.passed === false || item.status === 'failed' || item.status === 'timed_out';
   const tone = failed ? 'bg-destructive/10 text-destructive' : item.passed
     ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200' : 'bg-muted text-muted-foreground';
+  return <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${tone}`}>{itemOutcome(item)}</span>;
+}
+
+export function EvalItemMeasurements({ item }: { item: EvalResult }) {
   return (
-    <li className="space-y-3 rounded-xl border bg-card p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold">Item {index}</h3>
-          <p className="mt-1 truncate font-mono text-xs text-muted-foreground">{item.inputPreview}</p>
-        </div>
-        <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${tone}`}>{itemOutcome(item)}</span>
-      </div>
+    <>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
         <dl className="flex flex-wrap gap-x-6 gap-y-2">
           <div className="flex items-baseline gap-2"><dt className="text-muted-foreground">Workflow cost</dt>
@@ -116,6 +115,22 @@ function Item({ evalRunId, item, index }: { evalRunId: string; item: EvalResult;
           ))}
         </ul>
       )}
+    </>
+  );
+}
+
+function Item({ evalRunId, item, index }: { evalRunId: string; item: EvalResult; index: number }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <li className="space-y-3 rounded-xl border bg-card p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-semibold">Item {index}</h3>
+          <p className="mt-1 truncate font-mono text-xs text-muted-foreground">{item.inputPreview}</p>
+        </div>
+        <EvalItemOutcome item={item} />
+      </div>
+      <EvalItemMeasurements item={item} />
       <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
         <summary className="cursor-pointer text-sm underline underline-offset-4">View input and output</summary>
         {expanded && <EvalSnapshots evalRunId={evalRunId} item={item} />}

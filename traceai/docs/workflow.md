@@ -163,7 +163,7 @@ To import several items, choose **Import CSV or JSON**. A UTF-8 CSV file needs a
 3. Picks scorers: exact match, contains, regex, JSON-schema valid, numeric threshold, LLM-as-judge (rubric prompt + judge model).
 4. Eval runs (items processed in parallel with a concurrency limit; side effects mocked).
 5. Open the dataset's **Evaluations** list and select a run. The report shows per-item output and scores, mean score, pass rate, workflow cost, and median runtime.
-6. **Compare:** pick two eval runs (e.g., v3 vs v4) → side-by-side aggregates plus per-item diffs (improved / regressed / unchanged).
+6. In the same **Evaluations** list, choose a **Baseline** and a **Candidate**, then select **Compare evaluations**. The page shows both summaries and labels the item changes.
 7. **Publish gate config:** dataset, scorer set, rule (`pass_rate >= 0.9` or `score_drop <= 5%` vs current published).
 
 ### A10. Respond to an Alert
@@ -605,6 +605,8 @@ A missing output fails a check. JSON `null` can pass when the rule accepts it. R
 The deterministic checks save `1` for passing and `0` for failing. Check `results` in the evaluation status response to see each item's score entries, `passed`, `costUsd`, and `latencyMs`. A successful item with no scorers is ungraded and has a `null` pass flag. Eval-mode execution records zero provider cost because the worker mocks billable calls. Latency measures the workflow run through finish, including time spent waiting after the run starts.
 
 Open a dataset and choose a run under **Evaluations** to see its report. Queued and running reports refresh automatically. Pass rate counts graded items, and cost and median runtime use the available workflow measurements. The totals cover the whole evaluation on every page. Expand **View input and output** to see an item's saved values, or use **View workflow run** to inspect its trace and steps.
+
+Choose the earlier run as **Baseline** and the run you want to assess as **Candidate**. Use **Load more evaluations** to find older runs. The comparison shows both runs' pass rate, mean score, cost, and median runtime. Item labels show whether the candidate improved, regressed, or kept the same grade. Pass/fail changes take priority over score changes. Items with missing grades or different saved inputs, expected outputs, or scorer settings show **Not comparable** and explain why. Expand **View inputs and outputs** to inspect both saved results alongside their scores and reasons.
 
 To enable the model judge, set `TRACEAI_EVAL_JUDGE_OPENAI_API_KEY` in the scheduler environment and choose a model that supports structured JSON output. This scheduler-wide credential is used only for evaluations with an explicit `llm_judge` scorer. The request sends the rubric, item input, output, and expected output when available to OpenAI. Choose the judge only for data you intend to send to that provider. The grade's reason is saved as `reasoning` in the result. Missing output, provider errors, expired attempts, and invalid replies yield a score of `0` with a failure reason. Judge requests have a 20-second budget per item and a 32 KiB evidence limit. The stored execution cost and latency measure the safe-mode workflow run.
 

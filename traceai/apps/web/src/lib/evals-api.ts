@@ -28,11 +28,31 @@ export type EvalSummary = {
   medianLatencyMs: number | null;
 };
 
-export type EvalReportData = EvalTarget & {
+export type EvalReportHeader = EvalTarget & {
   datasetName: string;
   evalRun: { id: string; datasetId: string; nodeId: string | null; status: EvalStatus; createdAt: string };
   summary: EvalSummary;
+};
+
+export type EvalReportData = EvalReportHeader & {
   results: EvalResult[];
+  nextOffset: number | null;
+};
+
+export type EvalComparisonItem = {
+  datasetItemId: string;
+  baseline: EvalResult | null;
+  candidate: EvalResult | null;
+} & (
+  { change: 'improved' | 'regressed' | 'unchanged' } |
+  { change: 'not_comparable'; reason: 'missing_item' | 'changed_item' | 'changed_scorers' | 'unfinished' | 'ungraded' }
+);
+
+export type EvalComparisonData = {
+  baseline: EvalReportHeader;
+  candidate: EvalReportHeader;
+  sameScorers: boolean;
+  results: EvalComparisonItem[];
   nextOffset: number | null;
 };
 
@@ -60,6 +80,11 @@ export function fetchDatasetEvals(datasetId: string, offset: number, signal: Abo
 
 export function fetchEvalReport(evalRunId: string, offset: number, signal: AbortSignal) {
   return apiFetch<EvalReportData>(`${evalPath(evalRunId)}?limit=${evalReportPageSize}&offset=${offset}`, { signal, cache: 'no-store' });
+}
+
+export function fetchEvalComparison(a: string, b: string, offset: number, signal: AbortSignal) {
+  const query = new URLSearchParams({ a, b, limit: String(evalReportPageSize), offset: String(offset) });
+  return apiFetch<EvalComparisonData>(`/api/v1/evals/compare?${query}`, { signal, cache: 'no-store' });
 }
 
 export function fetchEvalItem(evalRunId: string, datasetItemId: string, signal: AbortSignal) {

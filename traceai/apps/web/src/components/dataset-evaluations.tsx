@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { activeEval, evalPollMs, evalTargetLabel, fetchDatasetEvals } from '@/lib/evals-api';
@@ -8,6 +9,8 @@ import { activeEval, evalPollMs, evalTargetLabel, fetchDatasetEvals } from '@/li
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export function DatasetEvaluations({ datasetId }: { datasetId: string }) {
+  const [baseline, setBaseline] = useState('');
+  const [candidate, setCandidate] = useState('');
   const evaluations = useInfiniteQuery({
     queryKey: ['dataset-evals', datasetId],
     queryFn: ({ pageParam, signal }) => fetchDatasetEvals(datasetId, pageParam, signal),
@@ -18,6 +21,7 @@ export function DatasetEvaluations({ datasetId }: { datasetId: string }) {
     retry: false,
   });
   const rows = evaluations.data?.pages.flatMap((page) => page.evalRuns) ?? [];
+  const canCompare = baseline !== candidate && rows.some(({ id }) => id === baseline) && rows.some(({ id }) => id === candidate);
 
   return (
     <section aria-labelledby="dataset-evaluations" className="space-y-3">
@@ -30,6 +34,32 @@ export function DatasetEvaluations({ datasetId }: { datasetId: string }) {
         </div>
       )}
       {evaluations.isSuccess && !rows.length && <p className="text-sm text-muted-foreground">No evaluations yet.</p>}
+      {rows.length > 1 && (
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4">
+          {[
+            { label: 'Baseline', value: baseline, other: candidate, onChange: setBaseline },
+            { label: 'Candidate', value: candidate, other: baseline, onChange: setCandidate },
+          ].map(({ label, value, other, onChange }) => (
+            <label key={label} className="flex min-w-0 flex-1 basis-48 flex-col gap-1.5 text-sm font-medium">
+              {label}
+              <select className="h-9 w-full min-w-0 truncate rounded-md border bg-background px-2 text-sm font-normal"
+                value={value} onChange={(event) => onChange(event.target.value)}>
+                <option value="">Select an evaluation</option>
+                {rows.map((row) => (
+                  <option key={row.id} value={row.id} disabled={row.id === other}>
+                    {evalTargetLabel(row)}{row.nodeId ? ` · Node ${row.nodeId}` : ''} · {dateFormat.format(new Date(row.createdAt))}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          {canCompare ? (
+            <Button asChild size="sm"><Link href={`/evals/compare?${new URLSearchParams({ a: baseline, b: candidate })}`}>
+              Compare evaluations
+            </Link></Button>
+          ) : <Button type="button" size="sm" disabled>Compare evaluations</Button>}
+        </div>
+      )}
       {rows.length > 0 && (
         <ul className="divide-y rounded-xl border bg-card">
           {rows.map((row) => (
