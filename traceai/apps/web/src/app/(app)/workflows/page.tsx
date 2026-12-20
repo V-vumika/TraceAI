@@ -106,6 +106,7 @@ export default function WorkflowsPage() {
         <div className="flex flex-wrap justify-end gap-2">
           <Button asChild variant="outline"><Link href="/dashboard">Dashboard</Link></Button>
           <Button asChild variant="outline"><Link href="/runs">Runs</Link></Button>
+          <Button asChild variant="outline"><Link href="/datasets">Datasets</Link></Button>
           <Button onClick={() => createMutation.mutate()} disabled={createMutation.isPending}>
             {createMutation.isPending ? 'Creating...' : 'New workflow'}
           </Button>

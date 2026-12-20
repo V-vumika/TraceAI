@@ -1,6 +1,7 @@
 'use client';
 
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,7 +20,7 @@ export function RunAddToDataset({ workspaceId, source, canMarkExpected }: {
   const [datasetId, setDatasetId] = useState('');
   const [name, setName] = useState('');
   const [markExpected, setMarkExpected] = useState(false);
-  const [savedTo, setSavedTo] = useState('');
+  const [savedTo, setSavedTo] = useState<{ id: string; name: string }>();
   const client = useQueryClient();
   const queryKey = ['datasets', workspaceId];
   const list = useInfiniteQuery({
@@ -47,7 +48,8 @@ export function RunAddToDataset({ workspaceId, source, canMarkExpected }: {
       addDatasetSource(dataset.id, source, canMarkExpected && markExpected),
     retry: false,
     onSuccess: (_, dataset) => {
-      setSavedTo(dataset.name);
+      setSavedTo(dataset);
+      void client.invalidateQueries({ queryKey: ['dataset-items', dataset.id] });
       dialog.current?.close();
     },
   });
@@ -56,10 +58,12 @@ export function RunAddToDataset({ workspaceId, source, canMarkExpected }: {
   return (
     <>
       <Button type="button" variant="outline" size="sm" aria-haspopup="dialog"
-        onClick={() => { dialog.current?.showModal(); setOpen(true); setSavedTo(''); }}>
+        onClick={() => { dialog.current?.showModal(); setOpen(true); setSavedTo(undefined); }}>
         Add to dataset
       </Button>
-      {savedTo && <span role="status" className="break-words text-sm text-muted-foreground">Added to {savedTo}.</span>}
+      {savedTo && <span role="status" className="break-words text-sm text-muted-foreground">
+        Added to <Link href={`/datasets/${savedTo.id}`} className="underline underline-offset-4">{savedTo.name}</Link>.
+      </span>}
       <dialog
         ref={dialog}
         aria-labelledby={titleId}

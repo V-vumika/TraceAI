@@ -263,3 +263,27 @@ it('rejects inaccessible or unavailable sources without saving any part of the r
   expect((await importItems(dataset.id, { stepIds: [nullOutputStepId, failedStepId], markExpected: true })).statusCode).toBe(422);
   expect((await app.inject({ url: itemsPath(dataset.id), headers: auth() })).json().items).toEqual([]);
 });
+
+it('imports mapped items atomically with the same JSON values and workspace scope as item CRUD', async () => {
+  const dataset = await createDataset();
+  const url = `${itemsPath(dataset.id)}/import`;
+  const importBatch = (items: Record<string, unknown>[], userId = memberId) =>
+    app.inject({ method: 'POST', url, headers: auth(userId), payload: { items } });
+
+  expect((await importBatch([{ input: 0 }], outsiderId)).statusCode).toBe(404);
+  const invalid = await importBatch([{ input: 1 }, { expectedOutput: false }]);
+  expect(invalid.statusCode).toBe(400);
+  expect(invalid.json().detail).toContain('Item 2');
+  expect((await importBatch([{ input: {}, sourceRunId: recordedRunId }])).statusCode).toBe(400);
+  expect((await importBatch([])).statusCode).toBe(400);
+  expect((await importBatch(Array.from({ length: 501 }, () => ({ input: null })))).statusCode).toBe(400);
+  expect((await app.inject({ url: itemsPath(dataset.id), headers: auth() })).json().items).toEqual([]);
+
+  const result = await importBatch([{ input: null, expectedOutput: null, tags: [' smoke '] }, { input: [false, ''] }]);
+  expect(result.statusCode).toBe(201);
+  expect(result.json()).toEqual({ imported: 2 });
+  expect((await app.inject({ url: itemsPath(dataset.id), headers: auth() })).json().items).toEqual(expect.arrayContaining([
+    expect.objectContaining({ input: null, expectedOutput: null, hasExpectedOutput: true, tags: ['smoke'], sourceRunId: null }),
+    expect.objectContaining({ input: [false, ''], expectedOutput: null, hasExpectedOutput: false }),
+  ]));
+});

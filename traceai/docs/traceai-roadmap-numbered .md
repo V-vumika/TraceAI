@@ -141,7 +141,7 @@
 - [x] **138.** Optional: replay from here
 - [x] **139.** datasets and dataset_items tables + CRUD
 - [x] **140.** Add to dataset from runs and failed steps
-- [ ] **141.** CSV/JSON import and item editor
+- [x] **141.** CSV/JSON import and item editor
 - [ ] **142.** eval_runs and eval_results tables
 - [ ] **143.** Run each item in mode=eval with concurrency limit
 - [ ] **144.** Scorers: exact, contains, regex, JSON schema, numeric

@@ -30,6 +30,7 @@ const itemPatch = itemBody.partial().extend({
 }).refine(
   (value) => Object.keys(value).length > 0 && !(value.clearExpectedOutput && value.expectedOutput !== undefined),
 );
+const fileImportBody = z.strictObject({ items: z.array(itemBody).min(1).max(500) });
 const sourceIds = z.array(uuid).min(1).max(100);
 const importOptions = { markExpected: z.boolean().default(false) };
 const importBody = z.union([
@@ -69,6 +70,15 @@ function itemScope(datasetId: string, userId: string, itemId?: string) {
 // Preserve JSON null as a value. SQL NULL means an output is absent.
 function jsonColumn(value: unknown) {
   return value === null ? sql`'null'::jsonb` : value;
+}
+
+function itemValues(datasetId: string, { input, expectedOutput, tags }: z.infer<typeof itemBody>) {
+  return {
+    datasetId,
+    input: jsonColumn(input),
+    expectedOutput: expectedOutput === undefined ? undefined : jsonColumn(expectedOutput),
+    tags,
+  };
 }
 
 export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireWorkspaceRole, sendProblem }) => {
@@ -187,22 +197,39 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
     const body = itemBody.safeParse(request.body);
     if (!body.success) return sendProblem(reply, 400, 'A valid JSON input and optional expected output and tags are required.', request.url);
     const { datasetId } = params.data;
-    const { input, expectedOutput, tags } = body.data;
     const item = await db.transaction(async (tx) => {
       const [dataset] = await tx.select({ id: datasets.id }).from(datasets)
         .where(datasetScope(datasetId, request.user.sub)).for('key share');
       if (!dataset) return;
-      const [created] = await tx.insert(datasetItems).values({
-        datasetId,
-        input: jsonColumn(input),
-        expectedOutput: expectedOutput === undefined ? undefined : jsonColumn(expectedOutput),
-        tags,
-      }).returning(itemFields);
+      const [created] = await tx.insert(datasetItems).values(itemValues(datasetId, body.data)).returning(itemFields);
       if (!created) throw new Error('Dataset item insert returned no row.');
       return created;
     });
     if (!item) return sendProblem(reply, 404, 'Dataset not found.', request.url);
     return reply.code(201).send({ item });
+  });
+
+  app.post(`${itemsPath}/import`, { bodyLimit: 1_048_576 }, async (request, reply) => {
+    const params = datasetParams.safeParse(request.params);
+    if (!params.success) return sendProblem(reply, 400, 'Invalid dataset ID.', request.url);
+    const body = fileImportBody.safeParse(request.body);
+    if (!body.success) {
+      const index = body.error.issues[0]?.path[1];
+      const detail = typeof index === 'number'
+        ? `Item ${index + 1} must have a JSON input and valid optional expected output and tags.`
+        : 'Send 1 to 500 items to import.';
+      return sendProblem(reply, 400, detail, request.url);
+    }
+    const { datasetId } = params.data;
+    const imported = await db.transaction(async (tx) => {
+      const [dataset] = await tx.select({ id: datasets.id }).from(datasets)
+        .where(datasetScope(datasetId, request.user.sub)).for('key share');
+      if (!dataset) return;
+      await tx.insert(datasetItems).values(body.data.items.map((item) => itemValues(datasetId, item)));
+      return body.data.items.length;
+    });
+    if (imported === undefined) return sendProblem(reply, 404, 'Dataset not found.', request.url);
+    return reply.code(201).send({ imported });
   });
 
   app.post(`${itemsPath}/from-runs`, async (request, reply) => {

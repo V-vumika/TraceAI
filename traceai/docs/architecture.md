@@ -749,6 +749,7 @@ GET    /api/v1/workspaces/:ws/datasets  |  POST
 GET    /api/v1/datasets/:id  |  PATCH  |  DELETE
 GET    /api/v1/datasets/:id/items  |  POST
 GET    /api/v1/datasets/:id/items/:itemId  |  PATCH  |  DELETE
+POST   /api/v1/datasets/:id/items/import            { items: [{ input, expectedOutput?, tags? }] }
 POST   /api/v1/datasets/:id/items/from-runs         { runIds | stepIds, markExpected }
 POST   /api/v1/datasets/:id/evals                   { target, scorers, concurrency }
 GET    /api/v1/evals/:evalRunId                     (aggregate + results, paginated)
@@ -769,6 +770,8 @@ The worker saves the resolved input and its capture flag together. This lets the
 Dataset and item CRUD require a signed-in workspace owner or member. A dataset can reference a workflow in the same workspace. Its list and item list accept `limit` and `offset`, default to 50 rows, and return `nextOffset` when another page is available. Deleting a dataset also deletes its items.
 
 An item requires JSON `input` and accepts optional `expectedOutput` and `tags`. The response fields `hasActualOutput` and `hasExpectedOutput` distinguish saved JSON `null` values from missing outputs. Send `clearExpectedOutput: true` in a PATCH to clear the expectation.
+
+The Datasets page parses CSV and JSON files in the browser. The user maps fields and previews the resulting items before sending them as JSON to `POST /api/v1/datasets/:id/items/import`. The API validates the same fields as manual item creation, checks workspace access, and inserts the entire batch together. It accepts 1 to 500 items and a request body up to 1 MiB. Success returns `201 { imported }`. Import and manual edit accept input, expectation, and tags. The recorded output and source references are managed by the run import flow.
 
 `POST /api/v1/datasets/:id/items/from-runs` copies up to 100 run IDs or step IDs from the dataset's workspace. Repeated IDs in a request are copied once. Runs must be finished. Steps must have succeeded or failed and have saved inputs. Older steps with an unknown capture flag follow the replay compatibility rule. The API saves the input, any actual output, and the source run ID and step ID when applicable. Set `markExpected: true` to copy each actual output into its expectation as well. The request returns `201 { items }`. If any source is inaccessible or unavailable, or an output is missing when requested as an expectation, the whole request fails.
 

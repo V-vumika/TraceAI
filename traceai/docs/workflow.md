@@ -146,13 +146,15 @@ Alert in Slack / failed run in the explorer
 
 ### A8. Build a Dataset
 
-The dataset API lets workspace owners and members create a dataset and manage its items. Use `POST /api/v1/workspaces/{workspaceId}/datasets` with a name and optional description or target workflow. Add an item with `POST /api/v1/datasets/{datasetId}/items` using JSON input, an optional expected output, and optional tags. You can list, edit, or delete datasets and items through the same API. A dataset deletion removes its items too. See [API design](#9-api-design) for endpoint shapes.
+The dataset API lets workspace owners and members create a dataset and manage its items. Use `POST /api/v1/workspaces/{workspaceId}/datasets` with a name and optional description or target workflow. Add an item with `POST /api/v1/datasets/{datasetId}/items` using JSON input, an optional expected output, and optional tags. You can list, edit, or delete datasets and items through the same API. A dataset deletion removes its items too. See [API design](./architecture.md#9-api-design) for endpoint shapes.
 
 1. Open a finished run and click **Add to dataset** in the run header, or open a failed step and click it in the inspector.
 2. Choose a dataset in the same workspace. If there are none, create one in the dialog and then save the item.
 3. Click **Add item** to save the recorded input, any actual output, and the source reference. Choose **Use the recorded output as the expected output** only if that result is what you want future runs to match. A failed step that never produced an output can still be saved with its input.
 
-CSV and JSON upload and the dataset item editor are planned for a later task.
+Open **Workflows → Datasets** to create or select a dataset. Use **Add item** to enter an input, or **Edit** on a saved item to change its input, expectation, and tags. Input and expected output accept JSON values. Turn off **Set expected output** to clear the expectation, or enter JSON `null` to make `null` the expected result. Enter tags as a JSON array of strings such as `["regression"]`.
+
+To import several items, choose **Import CSV or JSON**. A UTF-8 CSV file needs a header row. A JSON file needs an array of objects. Map the input field and optionally map the expected output and tags. The importer reads CSV cells as JSON when possible and keeps other cells as text. An empty optional CSV cell leaves that value unset. A mapped tags field must be an array of strings. Review the preview and confirm the import. Each upload accepts up to 500 rows and 1 MiB, and a rejected row prevents the batch from being saved.
 
 ### A9. Evaluate and Gate
 
