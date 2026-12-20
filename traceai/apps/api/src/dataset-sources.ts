@@ -1,14 +1,8 @@
 import { stepRuns, workflowRuns, workflows, workflowVersions, type RunTransaction } from '@traceai/db';
-import { isSelectedEdge } from '@traceai/engine';
+import { selectRunOutput } from '@traceai/engine';
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
-import { z } from 'zod';
 
 const finishedRunStatuses = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
-const graphEdges = z.array(z.object({
-  source: z.string(),
-  target: z.string(),
-  sourceHandle: z.string().nullable().optional(),
-}));
 
 type DatasetSource = {
   sourceRunId: string;
@@ -25,27 +19,6 @@ type ReadSources =
 type CompletedStep = Pick<typeof stepRuns.$inferSelect, 'nodeId' | 'status' | 'branch' | 'output'> & {
   hasOutput: boolean;
 };
-
-function finalOutput(edges: unknown, completed: CompletedStep[]) {
-  const graph = graphEdges.safeParse(edges);
-  if (!graph.success) return completed.find((step) => step.hasOutput)?.output;
-
-  const latest = new Map<string, CompletedStep>();
-  // The query orders the latest result first for each node.
-  for (const step of completed) {
-    if (!latest.has(step.nodeId)) latest.set(step.nodeId, step);
-  }
-  const upstream = new Set<string>();
-  for (const edge of graph.data) {
-    const source = latest.get(edge.source);
-    if (source && latest.has(edge.target) && isSelectedEdge(edge.sourceHandle ?? null, source)) {
-      upstream.add(edge.source);
-    }
-  }
-  const results = Array.from(latest.values()).filter((step) => step.hasOutput && !upstream.has(step.nodeId));
-  if (results.length <= 1) return results[0]?.output;
-  return Object.fromEntries(results.map(({ nodeId, output }) => [nodeId, output]));
-}
 
 async function readRuns(tx: RunTransaction, workspaceId: string, ids: string[]): Promise<ReadSources> {
   const runs = await tx.select({
@@ -87,7 +60,7 @@ async function readRuns(tx: RunTransaction, workspaceId: string, ids: string[]):
   }
 
   const sources = new Map(runs.map((run) => {
-    const output = run.hasOutput ? run.output : finalOutput(run.edges, byRun.get(run.id) ?? []);
+    const output = run.hasOutput ? run.output : selectRunOutput(run.edges, byRun.get(run.id) ?? []);
     return [run.id, { sourceRunId: run.id, input: run.input, output, hasOutput: output !== undefined }];
   }));
   return { status: 'ready', sources: ids.map((id) => sources.get(id)!) };

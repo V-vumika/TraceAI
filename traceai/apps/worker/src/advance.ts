@@ -38,7 +38,7 @@ export async function advance(
 ): Promise<StepDispatch[]> {
   const run = await lockRun(tx, job.runId);
   if (!run || run.status === 'timed_out') return [];
-  const graph = run.isSingleStepReplay ? undefined : workflowGraph;
+  const graph = run.isSingleStepReplay || run.evalNodeId ? undefined : workflowGraph;
   if (run.status === 'running' && run.maxDurationMs !== null && (await timeOutRun(tx, job.runId))) {
     return [];
   }

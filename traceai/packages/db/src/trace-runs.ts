@@ -10,6 +10,7 @@ export function readTraceRuns(runIds: string[]) {
     versionId: workflowRuns.workflowVersionId,
     version: workflowVersions.version,
     isReplay: isNotNull(workflowRuns.replay),
+    isEval: isNotNull(workflowRuns.evalRunId),
   }).from(workflowRuns)
     .innerJoin(workflows, eq(workflowRuns.workflowId, workflows.id))
     .leftJoin(workflowVersions, eq(workflowRuns.workflowVersionId, workflowVersions.id))

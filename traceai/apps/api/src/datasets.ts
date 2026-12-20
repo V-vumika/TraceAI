@@ -1,4 +1,6 @@
-import { datasetItems, datasets, db, memberships } from '@traceai/db';
+import { datasetItems, datasets, db, evalResults, evalRuns, memberships, workflowVersions, workflows } from '@traceai/db';
+import { GraphCompilationError, planEvalSteps } from '@traceai/engine';
+import type { Graph } from '@traceai/nodes';
 import { and, desc, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -8,6 +10,7 @@ const workspaceRoles = ['owner', 'member'];
 const uuid = z.uuid().transform((value) => value.toLowerCase());
 const workspaceParams = z.object({ workspaceId: uuid });
 const datasetParams = z.object({ datasetId: uuid });
+const evalParams = z.object({ evalRunId: uuid });
 const itemParams = datasetParams.extend({ itemId: uuid });
 const pageNumber = z.string().regex(/^\d+$/).transform(Number);
 const pageQuery = z.strictObject({
@@ -37,6 +40,13 @@ const importBody = z.union([
   z.strictObject({ runIds: sourceIds, ...importOptions }),
   z.strictObject({ stepIds: sourceIds, ...importOptions }),
 ]);
+const evalBody = z.strictObject({
+  target: z.strictObject({ versionId: uuid, nodeId: z.string().trim().min(1).max(255).optional() }),
+  concurrency: z.int().min(1).max(20).default(1),
+  scorers: z.array(z.strictObject({
+    type: z.string().trim().min(1).max(64), config: z.record(z.string(), z.json()).default({}),
+  })).max(20).default([]),
+});
 const itemFields = {
   ...getTableColumns(datasetItems),
   hasActualOutput: isNotNull(datasetItems.actualOutput),
@@ -50,13 +60,14 @@ type Options = {
   sendProblem: (reply: FastifyReply, status: number, detail: string, instance: string) => FastifyReply;
 };
 
-function datasetScope(datasetId: string, userId: string) {
-  return and(eq(datasets.id, datasetId), inArray(datasets.workspaceId,
-    db.select({ id: memberships.workspaceId }).from(memberships).where(and(
-      eq(memberships.userId, userId),
-      inArray(memberships.role, workspaceRoles),
-    )),
+function memberWorkspaces(userId: string) {
+  return db.select({ id: memberships.workspaceId }).from(memberships).where(and(
+    eq(memberships.userId, userId), inArray(memberships.role, workspaceRoles),
   ));
+}
+
+function datasetScope(datasetId: string, userId: string) {
+  return and(eq(datasets.id, datasetId), inArray(datasets.workspaceId, memberWorkspaces(userId)));
 }
 
 function itemScope(datasetId: string, userId: string, itemId?: string) {
@@ -130,6 +141,76 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
   const datasetPath = '/api/v1/datasets/:datasetId';
   const itemsPath = `${datasetPath}/items`;
   const itemPath = `${itemsPath}/:itemId`;
+
+  app.post(`${datasetPath}/evals`, async (request, reply) => {
+    const params = datasetParams.safeParse(request.params);
+    const body = evalBody.safeParse(request.body);
+    if (!params.success || !body.success) return sendProblem(reply, 400,
+      'Choose a workflow version, optional node, and concurrency between 1 and 20.', request.url);
+    const { datasetId } = params.data;
+    const { target: { versionId, nodeId }, concurrency, scorers } = body.data;
+    const outcome = await db.transaction(async (tx) => {
+      const [dataset] = await tx.select({ workspaceId: datasets.workspaceId }).from(datasets)
+        .where(datasetScope(datasetId, request.user.sub)).for('key share');
+      if (!dataset) return { kind: 'missing-dataset' } as const;
+      const [version] = await tx.select({ workflowId: workflows.id, definition: workflowVersions.definition })
+        .from(workflowVersions).innerJoin(workflows, eq(workflowVersions.workflowId, workflows.id))
+        .where(and(eq(workflowVersions.id, versionId), eq(workflows.workspaceId, dataset.workspaceId),
+          isNotNull(workflowVersions.version)));
+      if (!version) return { kind: 'missing-version' } as const;
+      try {
+        if (!planEvalSteps(version.definition as Graph, nodeId ?? null).length) return { kind: 'invalid-target' } as const;
+      } catch (error) {
+        if (error instanceof GraphCompilationError) return { kind: 'invalid-target' } as const;
+        throw error;
+      }
+      const [evaluation] = await tx.insert(evalRuns).values({
+        workspaceId: dataset.workspaceId, datasetId, workflowId: version.workflowId, versionId,
+        targetType: nodeId ? 'node' : 'workflow_version', nodeId, concurrency, scorers,
+      }).returning();
+      if (!evaluation) throw new Error('Failed to create evaluation.');
+      const [snapshot] = await tx.execute<{ count: number }>(sql`
+        WITH items AS (
+          INSERT INTO ${evalResults} (eval_run_id, dataset_id, dataset_item_id, input, expected_output)
+          SELECT ${evaluation.id}::uuid, ${datasetItems.datasetId}, ${datasetItems.id},
+            ${datasetItems.input}, ${datasetItems.expectedOutput}
+          FROM ${datasetItems} WHERE ${datasetItems.datasetId} = ${datasetId}::uuid
+          FOR KEY SHARE
+          RETURNING 1
+        ) SELECT count(*)::int AS count FROM items
+      `);
+      const itemCount = snapshot?.count ?? 0;
+      if (itemCount === 0) {
+        await tx.delete(evalRuns).where(eq(evalRuns.id, evaluation.id));
+        return { kind: 'empty' } as const;
+      }
+      return { kind: 'created', evaluation, itemCount } as const;
+    });
+    switch (outcome.kind) {
+      case 'missing-dataset': return sendProblem(reply, 404, 'Dataset not found.', request.url);
+      case 'missing-version': return sendProblem(reply, 404, 'Published version not found in this workspace.', request.url);
+      case 'invalid-target': return sendProblem(reply, 422, 'The target is missing or its workflow cannot run.', request.url);
+      case 'empty': return sendProblem(reply, 422, 'Add an item before starting an evaluation.', request.url);
+      case 'created': return reply.code(202).send({ evalRun: outcome.evaluation, itemCount: outcome.itemCount });
+    }
+  });
+
+  app.get('/api/v1/evals/:evalRunId', async (request, reply) => {
+    const params = evalParams.safeParse(request.params);
+    const page = pageQuery.safeParse(request.query);
+    if (!params.success || !page.success) return sendProblem(reply, 400, 'Invalid evaluation ID or pagination.', request.url);
+    const { evalRunId } = params.data;
+    const { limit, offset } = page.data;
+    const [evaluation] = await db.select().from(evalRuns).where(and(
+      eq(evalRuns.id, evalRunId), inArray(evalRuns.workspaceId, memberWorkspaces(request.user.sub)),
+    ));
+    if (!evaluation) return sendProblem(reply, 404, 'Evaluation not found.', request.url);
+    const results = await db.select({
+      datasetItemId: evalResults.datasetItemId, runId: evalResults.runId, status: evalResults.status,
+    }).from(evalResults).where(eq(evalResults.evalRunId, evalRunId))
+      .orderBy(evalResults.datasetItemId).limit(limit + 1).offset(offset);
+    return { evalRun: evaluation, results: results.slice(0, limit), nextOffset: results.length > limit ? offset + limit : null };
+  });
 
   app.get(datasetsPath, async (request, reply) => {
     const workspaceId = await workspaceAccess(request, reply);

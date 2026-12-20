@@ -39,3 +39,11 @@ export function planInitialSteps(graph: Graph, triggerType?: RunTriggerType) {
         : nextPendingStatus(compiled, nodeId, completedSteps),
   }));
 }
+
+export function planEvalSteps(graph: Graph, nodeId: string | null) {
+  if (nodeId === null) return planInitialSteps(graph);
+  const compiled = compileGraph(graph);
+  if (!compiled.topologicalOrder.includes(nodeId)) return [];
+  const trigger = selectRunTrigger(graph);
+  return [{ nodeId, status: nodeId === trigger.id ? 'succeeded' as const : 'queued' as const }];
+}

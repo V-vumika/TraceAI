@@ -143,7 +143,7 @@
 - [x] **140.** Add to dataset from runs and failed steps
 - [x] **141.** CSV/JSON import and item editor
 - [x] **142.** eval_runs and eval_results tables
-- [ ] **143.** Run each item in mode=eval with concurrency limit
+- [x] **143.** Run each item in mode=eval with concurrency limit
 - [ ] **144.** Scorers: exact, contains, regex, JSON schema, numeric
 - [ ] **145.** Store score, pass, cost, latency
 - [ ] **146.** LLM-as-judge scorer (0-1 + reason)

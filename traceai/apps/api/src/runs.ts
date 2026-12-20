@@ -219,6 +219,7 @@ export async function readRun(runId: string, access: RunAccess) {
           definition: workflowVersions.definition,
           versionNumber: workflowVersions.version,
           isReplay: isNotNull(workflowRuns.replay),
+          isEval: isNotNull(workflowRuns.evalRunId),
           sourceStepId: sql<string | null>`${workflowRuns.replay}->>'sourceStepId'`,
           hasOverrides: sql<boolean>`coalesce(jsonb_typeof(${replayOverrides}) = 'object' and ${replayOverrides} <> '{}'::jsonb, false)`,
         })
@@ -233,8 +234,8 @@ export async function readRun(runId: string, access: RunAccess) {
         )
         .where(and(eq(workflowRuns.id, runId), runWorkspaceScope(access)));
       if (!row) return;
-      const { definition, versionNumber, isReplay, sourceStepId, hasOverrides, ...run } = row;
-      const mode = isReplay ? "replay" : definition !== null && versionNumber === null ? "test" : "production";
+      const { definition, versionNumber, isReplay, isEval, sourceStepId, hasOverrides, ...run } = row;
+      const mode = isEval ? "eval" : isReplay ? "replay" : definition !== null && versionNumber === null ? "test" : "production";
       const graph = runGraphSchema.safeParse(definition);
 
       const steps = await tx
@@ -332,6 +333,7 @@ export async function readRerunSource(runId: string, userId: string, versionId?:
       definition: workflowVersions.definition,
       input: workflowRuns.input,
       maxDurationMs: workflowRuns.maxDurationMs,
+      isEval: isNotNull(workflowRuns.evalRunId),
     })
     .from(workflowRuns)
     .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))

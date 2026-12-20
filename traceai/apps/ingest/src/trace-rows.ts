@@ -125,7 +125,7 @@ function toRow(
     error_type: text('error.type'),
     error_message: span.status?.message ?? text('error.message'),
     attributes: storedAttributes,
-    mode: run?.isReplay ? 'replay' : run ? (run.versionId && run.version === null ? 'test' : 'production') : '',
+    mode: run?.isEval ? 'eval' : run?.isReplay ? 'replay' : run ? (run.versionId && run.version === null ? 'test' : 'production') : '',
   };
 }
 

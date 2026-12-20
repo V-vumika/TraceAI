@@ -653,6 +653,7 @@ app.post<{ Params: { runId: string } }>(
     const { versionId } = parsed.data;
     const source = await readRerunSource(runId, request.user.sub, versionId);
     if (!source) return sendProblem(reply, 404, "Run not found.", request.url);
+    if (source.isEval) return sendProblem(reply, 422, "Start another dataset evaluation to rerun an evaluation item.", request.url);
     if (!source.versionId) {
       return versionId === undefined
         ? sendProblem(reply, 422, "The run has no saved workflow version. Supply a published versionId.", request.url)

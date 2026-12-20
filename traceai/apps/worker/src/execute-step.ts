@@ -43,6 +43,8 @@ export async function executeClaimedStep(
       workspaceId: workflows.workspaceId,
       trigger: workflowRuns.input,
       replay: workflowRuns.replay,
+      evalRunId: workflowRuns.evalRunId,
+      evalNodeId: workflowRuns.evalNodeId,
       definition: workflowVersions.definition,
     })
     .from(workflowRuns)
@@ -98,7 +100,8 @@ export async function executeClaimedStep(
   }
   const input = replayingSavedInput
     ? step.input
-    : selectInput([...parents.values()], nodeType, graph.mergeAny.has(job.nodeId), run.trigger);
+    : run.evalNodeId ? run.trigger
+      : selectInput([...parents.values()], nodeType, graph.mergeAny.has(job.nodeId), run.trigger);
   const nodes = Object.fromEntries([...available].map(([id, { output }]) => [id, { output }]));
 
   const [saved] = await db
@@ -156,7 +159,7 @@ export async function executeClaimedStep(
       settings: settings.data,
       input,
       trigger: run.trigger,
-      safeMode: replay?.safeMode ?? false,
+      safeMode: Boolean(run.evalRunId) || replay?.safeMode === true,
       signal,
       log: () => undefined,
     },

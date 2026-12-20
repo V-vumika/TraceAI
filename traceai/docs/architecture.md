@@ -286,6 +286,7 @@ eval_runs(id uuid pk, workspace_id, dataset_id fk, workflow_id fk,
           started_at, finished_at, created_at)
 
 eval_results(id uuid pk, eval_run_id fk, dataset_id, dataset_item_id fk, run_id fk null,
+             input jsonb, expected_output jsonb null, status text,
              output jsonb, scores jsonb,                              -- [{scorer, score, passed, reasoning}]
              passed bool, cost_usd numeric(12,6), latency_ms int, created_at)
 
@@ -754,8 +755,8 @@ GET    /api/v1/datasets/:id/items  |  POST
 GET    /api/v1/datasets/:id/items/:itemId  |  PATCH  |  DELETE
 POST   /api/v1/datasets/:id/items/import            { items: [{ input, expectedOutput?, tags? }] }
 POST   /api/v1/datasets/:id/items/from-runs         { runIds | stepIds, markExpected }
-POST   /api/v1/datasets/:id/evals                   { target, scorers, concurrency }
-GET    /api/v1/evals/:evalRunId                     (aggregate + results, paginated)
+POST   /api/v1/datasets/:id/evals                   { target: { versionId, nodeId? }, scorers?, concurrency? }
+GET    /api/v1/evals/:evalRunId                     (status + item execution links, paginated)
 GET    /api/v1/evals/compare?a=&b=
 PUT    /api/v1/workflows/:id/publish-gate
 ```
@@ -782,7 +783,11 @@ For a successful run without a saved run output, the API uses the latest results
 
 Migration `0025_eval_runs_results` adds storage for evaluations. An eval run ties a dataset to a workflow version in the same workspace, with an optional node ID for a node target. It defaults to `queued`, manual triggering, and concurrency `1`. It can hold scorer settings, an aggregate, and execution timestamps.
 
-An eval result belongs to one item in the eval's dataset. The database allows one result per item per eval and one result per linked workflow run. The workflow run link and measurement fields can be filled after execution. Deleting a dataset removes its evals and results. Deleting an item or an eval removes its result rows. Deleting a linked workflow run clears the link and keeps the result.
+An eval result belongs to one item in the eval's dataset. The database allows one result per item per eval and one result per linked workflow run. Deleting a dataset removes its evals and results. Deleting an item or an eval removes its result rows. Deleting a linked workflow run clears the link and keeps the result.
+
+Starting an evaluation requires workspace membership, a published version in the dataset's workspace, and at least one dataset item. `POST` returns `202 { evalRun, itemCount }` after saving the eval and its item snapshots together. It copies each item's input and optional expectation. Concurrency is the number of workflow runs the eval can have active at once and accepts 1 to 20. Omitting `nodeId` runs the whole version. Providing a node ID evaluates that node directly with each item as input. Scorer settings can be saved for the later scoring flow.
+
+The scheduler locks the eval row, collects completed outputs, and reserves available slots before dispatching steps. Queued, running, and waiting runs occupy slots. The ordinary run reconciler can recover committed steps if dispatch fails. The worker treats any run carrying `eval_run_id` as an evaluation and uses safe mode. The run API and trace writer label its mode `eval`. The run keeps that label and its safe-mode behavior if the parent eval is deleted. `GET` returns `{ evalRun, results, nextOffset }`. Each result lists the item ID, run ID, and execution status.
 
 Downstream replay accepts the same options as step replay. Supply `stepId` to choose the exact step record or omit it to use the latest iteration for that node in the source run. PostgreSQL stores the replay start node, safety setting, copied dependency results, and queued starting step before dispatch. Overrides apply to the starting node, and every executed node uses the saved safety setting. The scheduler runs the remaining path using its normal branch and join rules.
 

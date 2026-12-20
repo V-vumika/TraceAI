@@ -36,7 +36,7 @@ export type RunSnapshot = {
     workflowId: string;
     workspaceId?: string;
     hasRecordedOutput?: boolean;
-    mode?: 'test' | 'production' | 'replay';
+    mode?: 'test' | 'production' | 'replay' | 'eval';
     status: string;
     finishedAt: string | null;
   };

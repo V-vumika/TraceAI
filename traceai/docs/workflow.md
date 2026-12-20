@@ -574,20 +574,22 @@ Applying a successful replay merges its saved overrides into the current draft n
 
 ### B15. Eval Run Flow
 
-PostgreSQL stores the dataset, pinned workflow version, target, and scorer settings in `eval_runs`. `eval_results` holds one entry per dataset item, with space for the execution link, output, and scores. The steps below describe the planned execution and reporting flow.
+Start an evaluation with `POST /api/v1/datasets/{datasetId}/evals`. Send `target.versionId` and optionally `target.nodeId`. Set `concurrency` to 1–20 to control how many items run at once. The API returns the queued eval and item count. Use `GET /api/v1/evals/{evalRunId}` to check its status and find the linked workflow runs.
 
 ```
-POST /datasets/:id/evals { target: {versionId | nodeId}, scorers, concurrency }
-  → eval_run created (status = running)
-  → for each dataset_item: create a run (mode = eval, safe mode on), linked to eval_run + item
-  → runs execute through the normal engine (same reliability guarantees)
-  → when a run finishes: scorer jobs execute per (item, scorer)
-        exact / contains / regex / json_schema / numeric → computed in the worker
-        llm_judge → judge prompt with {input, output, expected, rubric} → returns {score 0–1, reasoning}
-  → eval_results stored (score, passed, reasoning, cost, latency)
-  → when all items are scored: aggregates computed → eval_run succeeded
-  → report available; compare with another eval_run
+POST /api/v1/datasets/:id/evals { target: {versionId, nodeId?}, scorers?, concurrency? }
+  → Save the queued evaluation and copy the dataset inputs and expectations
+  → The scheduler starts a workflow run for each available slot
+  → The worker uses the saved input and the pinned version in safe mode
+  → The scheduler saves each finished item's output and frees its slot
+  → After every item finishes, the evaluation succeeds if all item runs succeeded
 ```
+
+A node eval runs the selected node with the dataset item as input and an empty upstream context. Deleting an item removes its result row. Any execution already started for that item still occupies a slot until it ends. A failed, cancelled, or timed-out item makes the evaluation fail after the remaining items finish.
+
+Start another dataset evaluation to rerun its items. The regular run rerun endpoint returns `422` for an evaluation run to preserve safe mode and the evaluation's concurrency limit.
+
+Planned scoring runs per item and scorer. Exact match, contains, regex, JSON schema, and numeric thresholds run in the worker. The LLM judge uses the input, output, expected value, and rubric to return a score and reason. Reports will use the stored scores, pass status, cost, and latency to show aggregates and compare evaluations.
 
 ### B16. Publish Gate Flow
 

@@ -21,15 +21,16 @@ type NewRun = {
   input: unknown;
   maxDurationMs?: number | undefined;
   replay?: StepReplay;
+  evaluation?: { id: string; nodeId: string | null };
   steps: readonly RunStepSeed[];
 };
 
 export async function insertRun(
   tx: RunTransaction,
-  { workflowId, versionId, input, maxDurationMs, replay, steps }: NewRun,
+  { workflowId, versionId, input, maxDurationMs, replay, evaluation, steps }: NewRun,
 ) {
   const now = new Date();
-  const triggerOnly = steps.length === 1 && !replay;
+  const triggerOnly = steps.length === 1 && steps[0]?.status === 'succeeded' && !replay;
   const [run] = await tx
     .insert(workflowRuns)
     .values({
@@ -38,6 +39,8 @@ export async function insertRun(
       status: triggerOnly ? 'succeeded' : 'queued',
       input,
       replay,
+      evalRunId: evaluation?.id,
+      evalNodeId: evaluation?.nodeId,
       maxDurationMs,
       startedAt: triggerOnly ? now : undefined,
       finishedAt: triggerOnly ? now : undefined,

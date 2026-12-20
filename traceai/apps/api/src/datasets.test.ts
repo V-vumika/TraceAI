@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { datasetItems, datasets, db, memberships, stepRuns, users, workflowRuns, workflowVersions, workflows, workspaces } from '@traceai/db';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { datasetItems, datasets, db, evalResults, memberships, stepRuns, users, workflowRuns, workflowVersions, workflows, workspaces } from '@traceai/db';
+import { eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { app } from './server';
 
@@ -12,6 +12,8 @@ const ownerId = randomUUID();
 const memberId = randomUUID();
 const outsiderId = randomUUID();
 const versionId = randomUUID();
+const evalVersionId = randomUUID();
+const foreignEvalVersionId = randomUUID();
 const recordedRunId = randomUUID();
 const inferredRunId = randomUUID();
 const failedRunId = randomUUID();
@@ -55,6 +57,11 @@ beforeAll(async () => {
         { source: 'selected', target: 'result' },
       ],
     } });
+    const definition = { nodes: [{ id: 'trigger', data: { nodeType: 'manual-trigger' } }], edges: [] };
+    await tx.insert(workflowVersions).values([
+      { id: evalVersionId, workflowId, version: 1, definition },
+      { id: foreignEvalVersionId, workflowId: otherWorkflowId, version: 1, definition },
+    ]);
     await tx.insert(workflowRuns).values([
       { id: recordedRunId, workflowId, status: 'succeeded', input: { id: 1 }, output: { fromRun: true } },
       { id: inferredRunId, workflowId, workflowVersionId: versionId, status: 'succeeded', input: [0, false] },
@@ -81,7 +88,7 @@ afterAll(async () => {
     await tx.delete(datasets).where(inArray(datasets.workspaceId, workspaceIds));
     await tx.delete(stepRuns).where(inArray(stepRuns.runId, runIds));
     await tx.delete(workflowRuns).where(inArray(workflowRuns.id, runIds));
-    await tx.delete(workflowVersions).where(eq(workflowVersions.id, versionId));
+    await tx.delete(workflowVersions).where(inArray(workflowVersions.id, [versionId, evalVersionId, foreignEvalVersionId]));
     await tx.delete(memberships).where(inArray(memberships.workspaceId, workspaceIds));
     await tx.delete(workflows).where(inArray(workflows.id, [workflowId, otherWorkflowId]));
     await tx.delete(workspaces).where(inArray(workspaces.id, workspaceIds));
@@ -103,6 +110,51 @@ async function createItem(datasetId: string, payload: Record<string, unknown>) {
   expect(response.statusCode).toBe(201);
   return response.json<{ item: { id: string } }>().item;
 }
+
+it('queues a scoped evaluation with stable input and expectation snapshots', async () => {
+  const dataset = await createDataset();
+  const url = `${datasetPath(dataset.id)}/evals`;
+  const payload = { target: { versionId: evalVersionId }, concurrency: 2 };
+  const start = (body: Record<string, unknown>, userId = memberId) =>
+    app.inject({ method: 'POST', url, headers: auth(userId), payload: body });
+  expect((await start(payload)).statusCode).toBe(422);
+  const item = await createItem(dataset.id, { input: { example: 1 }, expectedOutput: null });
+  await createItem(dataset.id, { input: false });
+  expect((await start(payload, outsiderId)).statusCode).toBe(404);
+  expect((await start({ target: { versionId: foreignEvalVersionId } })).statusCode).toBe(404);
+  expect((await start({ target: { versionId } })).statusCode).toBe(404);
+  expect((await start({ target: { versionId: evalVersionId, nodeId: 'missing' } })).statusCode).toBe(422);
+  expect((await start({ ...payload, concurrency: 21 })).statusCode).toBe(400);
+
+  const response = await start(payload);
+  expect(response.statusCode, response.body).toBe(202);
+  const { evalRun, itemCount } = response.json();
+  expect(itemCount).toBe(2);
+  expect(evalRun).toMatchObject({ versionId: evalVersionId, datasetId: dataset.id, concurrency: 2, status: 'queued' });
+  await app.inject({ method: 'PATCH', url: itemPath(dataset.id, item.id), headers: auth(), payload: { input: 7 } });
+  const snapshots = await db.select({
+    input: evalResults.input, expectedOutput: evalResults.expectedOutput,
+    hasExpectedOutput: isNotNull(evalResults.expectedOutput),
+  }).from(evalResults).where(eq(evalResults.evalRunId, evalRun.id));
+  expect(snapshots).toEqual(expect.arrayContaining([
+    { input: { example: 1 }, expectedOutput: null, hasExpectedOutput: true },
+    { input: false, expectedOutput: null, hasExpectedOutput: false },
+  ]));
+  const statusUrl = `/api/v1/evals/${evalRun.id}?limit=1`;
+  expect((await app.inject({ url: statusUrl, headers: auth(outsiderId) })).statusCode).toBe(404);
+  expect((await app.inject({ url: statusUrl, headers: auth() })).json()).toMatchObject({
+    evalRun: { id: evalRun.id, status: 'queued' }, results: [{ runId: null, status: 'pending' }], nextOffset: 1,
+  });
+
+  const itemRunId = randomUUID();
+  runIds.push(itemRunId);
+  await db.insert(workflowRuns).values({
+    id: itemRunId, workflowId, workflowVersionId: evalVersionId, status: 'succeeded', evalRunId: evalRun.id,
+  });
+  const rerun = await app.inject({ method: 'POST', url: `/api/v1/runs/${itemRunId}/rerun`, headers: auth() });
+  expect(rerun.statusCode).toBe(422);
+  expect(rerun.json().detail).toContain('dataset evaluation');
+});
 
 function importItems(datasetId: string, payload: Record<string, unknown>, userId = memberId) {
   return app.inject({ method: 'POST', url: `${itemsPath(datasetId)}/from-runs`, headers: auth(userId), payload });

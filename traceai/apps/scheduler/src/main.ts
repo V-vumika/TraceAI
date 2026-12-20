@@ -13,6 +13,7 @@ async function main() {
   const { client } = await import('@traceai/db');
   const { runReconciler } = await import('./reconciler');
   const { runSchedules } = await import('./schedules');
+  const { runEvaluations } = await import('./evals');
   const { runAlertEvaluator } = await import('./alerts');
   const stopTelemetry = startTelemetry('traceai-scheduler');
   const readAlertMetric = createAlertMetricReader({
@@ -71,6 +72,7 @@ async function main() {
             await Promise.all([
               runReconciler(dispatcher, signal, runEvents.publish, metrics.repairs),
               runSchedules(dispatcher, signal, runEvents.publish),
+              runEvaluations(dispatcher, signal, runEvents.publish),
               runAlertEvaluator(readAlertMetric, signal),
             ]);
           })

@@ -466,6 +466,8 @@ Common problems:
 
    Task 142 added `eval_runs` and `eval_results` in migration `0025_eval_runs_results` (D-09). An eval records a dataset and a pinned workflow version or node target. A result records one dataset item's outcome. PostgreSQL tests verified workspace and dataset references, duplicate prevention, and cleanup. See [Eval Run Flow](./workflow.md#b15-eval-run-flow).
 
+   Task 143 added API endpoints to start and track dataset evaluations (D-09). Migration `0026_evaluation_execution` adds saved item inputs, expectations, and execution status. The scheduler locks each eval while starting runs up to its concurrency limit, and the worker runs in safe mode against the pinned version or node. Integration tests covered concurrent scheduler passes, recovery after a queue dispatch failure, and continuing after an item fails. See [Eval Run Flow](./workflow.md#b15-eval-run-flow).
+
    Task 130 added the rerun endpoint. It starts a new run with the original saved workflow input and time limit, using the original version or a published version of the same workflow. API tests verified the saved snapshot, version restrictions, and that queued steps survive a dispatch failure. See [Debug a failed run](./workflow.md#a7-debug-a-failed-run-the-core-loop).
 
    Task 128 centers the failed node and opens the exact attempt with its error, input, saved configuration, and recorded prompt when available. The inspector also works for older runs with a step list. Task 129 adds plain-language hints for invalid JSON, HTTP 401, HTTP 429, and timeouts in the inspector and trace details. The saved error remains visible.

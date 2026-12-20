@@ -268,6 +268,9 @@ export type StepReplay = {
   status: text("status").notNull(),
   input: jsonb("input"),
   replay: jsonb("replay").$type<StepReplay>(),
+  // Keep evaluation mode even if the dataset and its evaluation are later deleted.
+  evalRunId: uuid("eval_run_id"),
+  evalNodeId: text("eval_node_id"),
   traceId: char("trace_id", { length: 32 })
     .generatedAlwaysAs(sql`replace("id"::text, '-', '')`)
     .notNull(),
@@ -279,6 +282,9 @@ export type StepReplay = {
   }, (table) => [
   index("workflow_runs_status_idx").on(table.status),
   index("workflow_runs_workflow_id_idx").on(table.workflowId),
+  index("workflow_runs_eval_status_idx").on(table.evalRunId, table.status)
+    .where(sql`${table.evalRunId} IS NOT NULL`),
+  check("workflow_runs_eval_node_check", sql`${table.evalNodeId} IS NULL OR ${table.evalRunId} IS NOT NULL`),
   ]);
   
   export const stepRuns = pgTable("step_runs", {
@@ -417,6 +423,10 @@ export const evalResults = pgTable(
     datasetId: uuid("dataset_id").notNull(),
     datasetItemId: uuid("dataset_item_id").notNull(),
     runId: uuid("run_id").references(() => workflowRuns.id, { onDelete: "set null" }),
+    input: jsonb("input").default(sql`'null'::jsonb`).notNull(),
+    expectedOutput: jsonb("expected_output"),
+    status: text("status", { enum: ["pending", "running", "succeeded", "failed", "cancelled", "timed_out"] })
+      .default("pending").notNull(),
     output: jsonb("output"),
     scores: jsonb("scores").$type<EvalScore[]>().default([]).notNull(),
     passed: boolean("passed"),
@@ -441,5 +451,6 @@ export const evalResults = pgTable(
     check("eval_results_scores_check", sql`jsonb_typeof(${table.scores}) = 'array'`),
     check("eval_results_cost_check", sql`${table.costUsd} >= 0 AND ${table.costUsd} < 'Infinity'::numeric`),
     check("eval_results_latency_check", sql`${table.latencyMs} >= 0`),
+    check("eval_results_status_check", sql`${table.status} IN ('pending', 'running', 'succeeded', 'failed', 'cancelled', 'timed_out')`),
   ],
 );

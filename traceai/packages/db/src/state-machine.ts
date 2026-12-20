@@ -50,6 +50,7 @@ export async function lockRun(tx: RunTransaction, runId: string) {
       status: workflowRuns.status,
       maxDurationMs: workflowRuns.maxDurationMs,
       isSingleStepReplay: sql<boolean>`${workflowRuns.replay} is not null and ${workflowRuns.replay}->>'fromNodeId' is null`,
+      evalNodeId: workflowRuns.evalNodeId,
     })
     .from(workflowRuns)
     .where(eq(workflowRuns.id, runId))
