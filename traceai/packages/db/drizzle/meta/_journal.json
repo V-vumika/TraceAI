@@ -204,6 +204,13 @@
       "when": 1797784841757,
       "tag": "0028_publish_gates",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797785632979,
+      "tag": "0029_publish_gate_evaluation",
+      "breakpoints": true
     }
   ]
 }

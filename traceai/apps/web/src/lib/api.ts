@@ -5,7 +5,7 @@ type ApiProblem = { message: string; nodeIds: string[] };
 export class ApiError extends Error {
   status: number;
 
-  constructor(status: number, message: string, readonly problems: readonly ApiProblem[] = []) {
+  constructor(status: number, message: string, readonly problems: readonly ApiProblem[] = [], readonly evalRunId?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
@@ -133,6 +133,7 @@ export async function apiFetch<T>(
       response.status,
       data?.error ?? data?.detail ?? 'Something went wrong.',
       Array.isArray(data?.problems) ? data.problems : [],
+      typeof data?.evalRunId === 'string' ? data.evalRunId : undefined,
     );
   }
 

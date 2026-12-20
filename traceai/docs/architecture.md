@@ -282,7 +282,7 @@ eval_runs(id uuid pk, workspace_id, dataset_id fk, workflow_id fk,
           version_id fk, node_id text null, scorers jsonb,             -- [{type, config}]
           status text, concurrency int,
           aggregate jsonb null,                                       -- {pass_rate, mean_score, cost, p50_latency,...}
-          triggered_by text check (triggered_by in ('manual','publish_gate')),
+          triggered_by text check (triggered_by in ('manual','publish_gate')), publish_gate jsonb null,
           started_at, finished_at, created_at)
 
 eval_results(id uuid pk, eval_run_id fk, dataset_id, dataset_item_id fk, run_id fk null,
@@ -805,7 +805,11 @@ Each page of results includes an input preview, item ID, run ID, execution statu
 
 The comparison endpoint checks workspace membership for both runs and requires distinct evaluations from the same dataset. `a` is the baseline and `b` is the candidate. The response includes both full-run summaries and a page of matched item results from one database snapshot. PostgreSQL matches items by dataset item ID and compares their saved inputs and expected outputs. The API checks for the same saved scorer settings. With comparable grades, a pass/fail change takes priority, then the change in mean score decides the label when both sides have scores. Missing items, edited snapshots, different scorers, unfinished results, and missing grades return `not_comparable` with a reason. The UI uses the existing item endpoint to load each side's full saved values on demand.
 
-PostgreSQL stores one publish gate per workflow and checks that the workflow and dataset belong to the same workspace. Members can read gate settings, and owners can replace or remove them. The write API uses the evaluation scorer validator and accepts rule values from 0 to 1. Deleting a workflow removes its gate settings. A dataset linked to a gate can be deleted after the gate is removed or pointed at another dataset. The settings API is available now. Running a gate as part of publishing is tracked in Task 150.
+PostgreSQL stores one publish gate per workflow and checks that the workflow and dataset belong to the same workspace. Members can read gate settings, and owners can replace or remove them. The write API uses the evaluation scorer validator and accepts rule values from 0 to 1. Deleting a workflow removes its gate settings. A dataset linked to a gate can be deleted after the gate is removed or pointed at another dataset.
+
+`POST /api/v1/workflows/:id/publish` validates the candidate and checks the gate while holding the workflow lock. With an enabled gate it creates an unnumbered workflow snapshot and a queued evaluation with `triggered_by = 'publish_gate'`. The nullable `eval_runs.publish_gate` field records the rule, current published version, optional baseline evaluation, and snapshot item count for the candidate. The scheduler runs and grades the items through the existing eval path without holding the publish lock. Only numbered versions can serve production traffic.
+
+The publish API returns `202` with `evalRunId` and `reportUrl` while grades are pending. A follow-up `POST` with `evalRunId` checks that the gate, current published version, and dataset still match. A relative rule reuses the latest suitable completed eval of the current published version or queues a fresh baseline from the candidate's saved inputs. A passing candidate receives the next version number and any schedule update in the same transaction. A rejected attempt returns `422` with its report link, and a stale attempt returns `409` with its link. A retry of an already promoted candidate returns the same version.
 
 Downstream replay accepts the same options as step replay. Supply `stepId` to choose the exact step record or omit it to use the latest iteration for that node in the source run. PostgreSQL stores the replay start node, safety setting, copied dependency results, and queued starting step before dispatch. Overrides apply to the starting node, and every executed node uses the saved safety setting. The scheduler runs the remaining path using its normal branch and join rules.
 

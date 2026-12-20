@@ -367,6 +367,12 @@ type EvalScorer = { type: string; config: Record<string, unknown> };
 type EvalScore = { scorer: string; score: number; passed: boolean; reasoning?: string };
 
 type PublishGateRule = { type: 'absolute'; min_pass_rate: number } | { type: 'relative'; max_drop: number };
+type PublishGateSnapshot = {
+  rule: PublishGateRule;
+  baseVersionId: string | null;
+  baselineEvalRunId: string | null;
+  itemCount: number;
+};
 
 export const publishGates = pgTable(
   "publish_gates",
@@ -416,6 +422,7 @@ export const evalRuns = pgTable(
     concurrency: integer("concurrency").default(1).notNull(),
     aggregate: jsonb("aggregate").$type<Record<string, unknown>>(),
     triggeredBy: text("triggered_by", { enum: ["manual", "publish_gate"] }).default("manual").notNull(),
+    publishGate: jsonb("publish_gate").$type<PublishGateSnapshot>(),
     startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { request } from 'node:https';
-import { client, datasetItems, datasets, db, evalResults, evalRuns, stepRuns, workflowRuns, workflowVersions, workflows, workspaces } from '@traceai/db';
+import { client, datasetItems, datasets, db, evalResults, evalRuns, memberships, publishGates, stepRuns,
+  users, workflowRuns, workflowVersions, workflows, workspaces } from '@traceai/db';
 import type { EvalScore, StepJob } from '@traceai/engine';
 import { eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { readRun } from '../../api/src/runs';
+import { app } from '../../api/src/server';
 import type { ScoreEvalJudge } from '../../scheduler/src/eval-judge';
 import { reconcileEvaluation } from '../../scheduler/src/evals';
 import { executeClaimedStep } from './execute-step';
@@ -16,6 +18,7 @@ vi.mock('node:https', { spy: true });
 const workspaceId = randomUUID();
 const workflowId = randomUUID();
 const versionId = randomUUID();
+const ownerId = randomUUID();
 const redis = createGraphRedis(process.env);
 const signal = new AbortController().signal;
 const definition = {
@@ -28,7 +31,9 @@ const definition = {
 
 beforeAll(async () => {
   await db.transaction(async (tx) => {
+    await tx.insert(users).values({ id: ownerId, name: 'Eval owner', email: `${ownerId}@example.test`, passwordHash: 'unused' });
     await tx.insert(workspaces).values({ id: workspaceId, name: 'Evaluation execution tests' });
+    await tx.insert(memberships).values({ workspaceId, userId: ownerId, role: 'owner' });
     await tx.insert(workflows).values({ id: workflowId, workspaceId, name: 'Evaluation workflow', definition });
     await tx.insert(workflowVersions).values({ id: versionId, workflowId, version: 1, definition });
   });
@@ -41,13 +46,17 @@ beforeEach(() => {
 afterAll(async () => {
   const runs = db.select({ id: workflowRuns.id }).from(workflowRuns).where(eq(workflowRuns.workflowId, workflowId));
   try {
+    await app.close();
     await db.transaction(async (tx) => {
+      await tx.delete(publishGates).where(eq(publishGates.workflowId, workflowId));
       await tx.delete(datasets).where(eq(datasets.workspaceId, workspaceId));
       await tx.delete(stepRuns).where(inArray(stepRuns.runId, runs));
       await tx.delete(workflowRuns).where(eq(workflowRuns.workflowId, workflowId));
-      await tx.delete(workflowVersions).where(eq(workflowVersions.id, versionId));
+      await tx.delete(workflowVersions).where(eq(workflowVersions.workflowId, workflowId));
       await tx.delete(workflows).where(eq(workflows.id, workflowId));
+      await tx.delete(memberships).where(eq(memberships.workspaceId, workspaceId));
       await tx.delete(workspaces).where(eq(workspaces.id, workspaceId));
+      await tx.delete(users).where(eq(users.id, ownerId));
     });
   } finally {
     redis.disconnect();
@@ -87,6 +96,47 @@ function jobQueue() {
   const pending: StepJob[] = [];
   return { pending, enqueue: vi.fn(async (jobs: StepJob[]) => { pending.push(...jobs); }) };
 }
+
+it('safely evaluates an unnumbered publish candidate and promotes only the passing version', async () => {
+  await app.ready();
+  const datasetId = randomUUID();
+  await db.insert(datasets).values({ id: datasetId, workspaceId, name: 'Publish cases' });
+  await db.insert(datasetItems).values({ datasetId, input: { ticket: 1 }, expectedOutput: { status: 201 } });
+  await db.insert(publishGates).values({
+    workspaceId, workflowId, datasetId, scorers: [{ type: 'exact', config: {} }],
+    rule: { type: 'absolute', min_pass_rate: 1 },
+  });
+  const headers = { authorization: `Bearer ${app.jwt.sign({ sub: ownerId, email: `${ownerId}@example.test` })}` };
+  const publish = (payload: Record<string, unknown>) => app.inject({ method: 'POST',
+    url: `/api/v1/workflows/${workflowId}/publish`, headers, payload });
+  const draftGraph = {
+    nodes: definition.nodes.map((node) => ({ ...node, position: { x: 0, y: 0 } })),
+    edges: definition.edges,
+  };
+
+  for (const expectedStatus of [422, 201]) {
+    const staged = await publish({ draftGraph });
+    expect(staged.statusCode, staged.body).toBe(202);
+    const { evalRunId, reportUrl } = staged.json();
+    const jobs = jobQueue();
+    await reconcileEvaluation(evalRunId, jobs, signal);
+    const job = jobs.pending.shift();
+    if (!job) throw new Error('Expected a publish evaluation job.');
+    await processStepJob(job, redis, executeClaimedStep, jobs);
+    expect(await readRun(job.runId, { workspaceId })).toMatchObject({ run: { mode: 'eval', status: 'succeeded' } });
+    await reconcileEvaluation(evalRunId, jobs, signal);
+    const completed = await publish({ evalRunId });
+    expect(completed.statusCode, completed.body).toBe(expectedStatus);
+    if (expectedStatus === 422) {
+      expect(completed.json().reportUrl).toBe(reportUrl);
+      await db.update(datasetItems).set({ expectedOutput: { status: 200, headers: {}, body: null } })
+        .where(eq(datasetItems.datasetId, datasetId));
+    } else {
+      expect(completed.json().version).toBe(2);
+    }
+  }
+  expect(request).not.toHaveBeenCalled();
+}, 60_000);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

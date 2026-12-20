@@ -51,7 +51,7 @@ Sign up (email / GitHub / Google)
 2. The API validates and compiles the graph, including node settings, expression syntax and upstream references, and selected OpenAI credentials. If validation fails, the dialog shows the problems and affected nodes. Fix the draft and try again.
 3. On success, the editor shows the new version number. New webhook deliveries use that version, and schedule changes take effect with the publish. Existing runs keep their original version. Later edits stay in the draft until the next publish.
 
-Version notes are planned. The planned publish gate runs an eval on the configured dataset and links to the report when the score blocks publishing. See [Publish Gate Flow](#b16-publish-gate-flow).
+With a publish gate enabled, the dialog shows evaluation progress and links to the report. A blocked publish keeps the current production version in place. See [Publish Gate Flow](#b16-publish-gate-flow).
 
 #### Restore an earlier draft
 
@@ -625,20 +625,18 @@ Use `GET /api/v1/workflows/:workflowId/publish-gate` with a workspace member's a
 
 Use `{"type":"relative","max_drop":0.05}` to save a rule for comparison with the published version. Both rule values are fractions from 0 to 1. `enabled` defaults to `true`. Send the full settings with `enabled: false` to keep the configuration disabled. Send `DELETE` to the same path to remove the settings. A dataset used in any saved gate must be replaced in that gate or released by removing the gate before you delete the dataset.
 
-The API saves settings today. The diagram shows the publish flow planned for Task 150.
-
 ```
 User clicks Publish
   → strict validation
-  → if gate enabled:
-        start eval (B15) for the candidate version on the gate dataset
-        wait for completion (UI shows progress)
-        compare with the rule (and with the latest eval of the current published version, if relative)
-        pass → publish
-        fail → block, show the report and the failing items
-  → publish: version.status = published, previous published → archived, triggers re-pointed
-  → audit log entry
+  → if a gate is enabled, queue a safe-mode evaluation of the candidate snapshot
+  → show progress and a link to the evaluation report
+  → pass: number the evaluated version and update the live schedule
+  → fail: keep the current published version and show the reason and report link
 ```
+
+An absolute rule requires a minimum pass rate. A relative rule limits the drop from the current published version. For example, `max_drop: 0.05` allows a five percentage-point drop. A relative gate needs a published version, so use an absolute gate for the first publish. If the published version has no completed evaluation with the same dataset snapshots and scorers, the gate runs a baseline evaluation. Failed grades count against the pass rate. Missing grades or changed settings or data block the attempt.
+
+API clients start publishing with `POST /api/v1/workflows/:workflowId/publish` and can supply `draftGraph` for the current canvas. When the response is `202`, save `evalRunId` and send `{ "evalRunId": "…" }` to the same endpoint after the `Retry-After` delay. Repeat until the API returns `201` for a publication, `422` for a blocked evaluation, or `409` for a stale attempt. The editor makes these follow-up requests while it remains open. The response includes `reportUrl` for pending and rejected evaluations so clients can open the saved report.
 
 ---
 

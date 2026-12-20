@@ -5,6 +5,7 @@ import type { Graph } from '@traceai/nodes';
 import { and, desc, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { createEvaluation } from './create-evaluation';
 import { readDatasetSources } from './dataset-sources';
 import { evalResultFields, readEvalComparisonItems, readEvalSummary } from './eval-report';
 import { evalScorersSchema } from './eval-scorer-schema';
@@ -181,27 +182,12 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
         if (error instanceof EvalScorerConfigError) return { kind: 'invalid-scorer', detail: error.message } as const;
         throw error;
       }
-      const [evaluation] = await tx.insert(evalRuns).values({
+      const evaluation = await createEvaluation(tx, {
         workspaceId: dataset.workspaceId, datasetId, workflowId: version.workflowId, versionId,
         targetType: nodeId ? 'node' : 'workflow_version', nodeId, concurrency, scorers,
-      }).returning();
-      if (!evaluation) throw new Error('Failed to create evaluation.');
-      const [snapshot] = await tx.execute<{ count: number }>(sql`
-        WITH items AS (
-          INSERT INTO ${evalResults} (eval_run_id, dataset_id, dataset_item_id, input, expected_output)
-          SELECT ${evaluation.id}::uuid, ${datasetItems.datasetId}, ${datasetItems.id},
-            ${datasetItems.input}, ${datasetItems.expectedOutput}
-          FROM ${datasetItems} WHERE ${datasetItems.datasetId} = ${datasetId}::uuid
-          FOR KEY SHARE
-          RETURNING 1
-        ) SELECT count(*)::int AS count FROM items
-      `);
-      const itemCount = snapshot?.count ?? 0;
-      if (itemCount === 0) {
-        await tx.delete(evalRuns).where(eq(evalRuns.id, evaluation.id));
-        return { kind: 'empty' } as const;
-      }
-      return { kind: 'created', evaluation, itemCount } as const;
+      });
+      if (!evaluation) return { kind: 'empty' } as const;
+      return { kind: 'created', ...evaluation } as const;
     });
     switch (outcome.kind) {
       case 'missing-dataset': return sendProblem(reply, 404, 'Dataset not found.', request.url);
@@ -209,7 +195,7 @@ export const datasetRoutes: FastifyPluginAsync<Options> = async (app, { requireW
       case 'invalid-target': return sendProblem(reply, 422, 'The target is missing or its workflow cannot run.', request.url);
       case 'invalid-scorer': return sendProblem(reply, 400, outcome.detail, request.url);
       case 'empty': return sendProblem(reply, 422, 'Add an item before starting an evaluation.', request.url);
-      case 'created': return reply.code(202).send({ evalRun: outcome.evaluation, itemCount: outcome.itemCount });
+      case 'created': return reply.code(202).send({ evalRun: outcome.evalRun, itemCount: outcome.itemCount });
     }
   });
 

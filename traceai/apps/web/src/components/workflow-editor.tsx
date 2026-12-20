@@ -138,7 +138,7 @@ export function WorkflowEditor({ workflowId }: { workflowId: string }) {
           <div className="flex flex-wrap items-center gap-2">
             <VersionHistory key={workflowId} workflowId={workflowId} onRestore={restoreVersion} />
             <TestRunButton workflowId={workflowId} />
-            <PublishButton key={workflowId} workflowId={workflowId} />
+            <PublishButton key={`publish-${workflowId}`} workflowId={workflowId} />
           </div>
         </div>
         <div className="min-h-0 flex-1">

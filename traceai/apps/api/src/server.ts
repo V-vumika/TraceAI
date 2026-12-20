@@ -36,7 +36,6 @@ import {
   readRun,
   readRunStep,
   readRunTraceScope,
-  updatePublishedSchedule,
   type RunAccess,
   type RunOptions,
 } from "./runs";
@@ -50,6 +49,7 @@ import { createRunCostReader, createRunErrorReader, readWorkspaceRuns, workspace
 import { createRunSpanReader, createRunTraceReader, createSpanContentReader, runTraceRoutes } from "./run-trace";
 import { admitWebhook, issueWebhook, redactWebhookUrl, webhookRoute } from "./webhooks";
 import { compareVersionGraphs } from "./version-diff";
+import { finishGatedPublish, latestPublishedVersion, publishVersion, readEnabledGate, startGatedPublish } from "./workflow-publish";
 import argon2 from "argon2";
 import jwt from "jsonwebtoken";
 import fastifyCors from "@fastify/cors";
@@ -159,7 +159,10 @@ const graphSchema = z.object({
 });
 
 const saveDraftSchema = z.object({ graph: graphSchema });
-const publishSchema = z.strictObject({ draftGraph: graphSchema.optional() });
+const publishSchema = z.union([
+  z.strictObject({ draftGraph: graphSchema.optional() }),
+  z.strictObject({ evalRunId: uuidSchema }),
+]);
 const testRunSchema = z.object({ input: z.json(), draftGraph: graphSchema });
 const createRunSchema = z.object({
   versionId: uuidSchema,
@@ -784,11 +787,11 @@ app.post<{ Params: { workflowId: string } }>(
 
     const body = publishSchema.safeParse(request.body === undefined ? {} : request.body);
     if (!body.success) {
-      return sendProblem(reply, 400, "Send a valid draftGraph to publish the current canvas.", request.url);
+      return sendProblem(reply, 400, "Send a valid draftGraph or a publish evaluation ID.", request.url);
     }
 
     try {
-      const version = await db.transaction(async (tx) => {
+      const outcome = await db.transaction(async (tx) => {
         // Serialise publishes while allowing run inserts to reference the workflow.
         const [locked] = await tx
           .select({ draftGraph: workflows.draftGraph })
@@ -796,33 +799,31 @@ app.post<{ Params: { workflowId: string } }>(
           .where(eq(workflows.id, workflow.id))
           .for("no key update");
         if (!locked) return;
+        const latest = await latestPublishedVersion(tx, workflow.id);
+        if ("evalRunId" in body.data) return finishGatedPublish(tx, workflow, body.data.evalRunId, latest);
         const graph = graphSchema.safeParse(body.data.draftGraph ?? locked.draftGraph);
         if (!graph.success) return;
         compileGraphForPublish(graph.data);
         const trigger = selectRunTrigger(graph.data);
         await validatePublishCredentials(tx, workflow.workspaceId, graph.data);
 
-        const [latest] = await tx
-          .select({ version: workflowVersions.version })
-          .from(workflowVersions)
-          .where(and(eq(workflowVersions.workflowId, workflow.id), isNotNull(workflowVersions.version)))
-          .orderBy(desc(workflowVersions.version))
-          .limit(1);
-        const [published] = await tx
-          .insert(workflowVersions)
-          .values({
-            workflowId: workflow.id,
-            version: (latest?.version ?? 0) + 1,
-            definition: graph.data,
-          })
-          .returning({ id: workflowVersions.id, version: workflowVersions.version });
-        if (!published) throw new Error("Failed to publish workflow version.");
-        const nextFireAt = await updatePublishedSchedule(tx, workflow.id, published.id, trigger);
-        return { versionId: published.id, version: published.version, nextFireAt };
+        const gate = await readEnabledGate(tx, workflow);
+        if (gate) return startGatedPublish(tx, gate, graph.data, latest);
+        return publishVersion(tx, workflow.id, graph.data, trigger, latest);
       });
-      if (!version)
+      if (!outcome)
         return sendProblem(reply, 422, "The workflow draft has an invalid graph.", request.url);
-      return reply.status(201).send(version);
+      reply.header("Cache-Control", "no-store");
+      switch (outcome.kind) {
+        case "missing-evaluation": return sendProblem(reply, 404, "Publish evaluation not found.", request.url);
+        case "pending": return reply.header("Retry-After", "3").code(202).send(outcome.data);
+        case "blocked": {
+          const status = "status" in outcome ? outcome.status : 422;
+          return reply.code(status).type("application/problem+json")
+            .send({ ...problem(status, outcome.detail, request.url), ...("data" in outcome ? outcome.data : {}) });
+        }
+        case "published": return reply.code(201).send(outcome.data);
+      }
     } catch (error) {
       if (!(error instanceof GraphCompilationError)) throw error;
       return sendGraphProblem(reply, request.url, error);
