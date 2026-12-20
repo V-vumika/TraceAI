@@ -221,6 +221,7 @@ export const alertSlackDeliveries = pgTable(
   table.workflowId,
   table.version,
   ),
+  uniqueIndex("workflow_versions_workflow_id_id_uidx").on(table.workflowId, table.id),
   ]);
 
 export const webhookTriggers = pgTable("webhook_triggers", {
@@ -332,6 +333,7 @@ export const datasets = pgTable(
       name: "datasets_workspace_workflow_fk",
     }),
     index("datasets_workspace_created_idx").on(table.workspaceId, table.createdAt, table.id),
+    uniqueIndex("datasets_workspace_id_id_uidx").on(table.workspaceId, table.id),
   ],
 );
 
@@ -351,5 +353,93 @@ export const datasetItems = pgTable(
   },
   (table) => [
     index("dataset_items_dataset_created_idx").on(table.datasetId, table.createdAt, table.id),
+    uniqueIndex("dataset_items_dataset_id_id_uidx").on(table.datasetId, table.id),
+  ],
+);
+
+type EvalScorer = { type: string; config: Record<string, unknown> };
+type EvalScore = { scorer: string; score: number; passed: boolean; reasoning?: string };
+
+export const evalRuns = pgTable(
+  "eval_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id").notNull(),
+    datasetId: uuid("dataset_id").notNull(),
+    workflowId: uuid("workflow_id").notNull(),
+    versionId: uuid("version_id").notNull(),
+    targetType: text("target_type", { enum: ["workflow_version", "node"] }).notNull(),
+    nodeId: text("node_id"),
+    scorers: jsonb("scorers").$type<EvalScorer[]>().default([]).notNull(),
+    status: text("status", { enum: ["queued", "running", "succeeded", "failed", "cancelled"] }).default("queued").notNull(),
+    concurrency: integer("concurrency").default(1).notNull(),
+    aggregate: jsonb("aggregate").$type<Record<string, unknown>>(),
+    triggeredBy: text("triggered_by", { enum: ["manual", "publish_gate"] }).default("manual").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.datasetId],
+      foreignColumns: [datasets.workspaceId, datasets.id],
+      name: "eval_runs_workspace_dataset_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.workspaceId, table.workflowId],
+      foreignColumns: [workflows.workspaceId, workflows.id],
+      name: "eval_runs_workspace_workflow_fk",
+    }),
+    foreignKey({
+      columns: [table.workflowId, table.versionId],
+      foreignColumns: [workflowVersions.workflowId, workflowVersions.id],
+      name: "eval_runs_workflow_version_fk",
+    }),
+    uniqueIndex("eval_runs_id_dataset_id_uidx").on(table.id, table.datasetId),
+    index("eval_runs_dataset_created_idx").on(table.datasetId, table.createdAt, table.id),
+    check("eval_runs_target_check", sql`
+      (${table.targetType} = 'workflow_version' AND ${table.nodeId} IS NULL)
+      OR (${table.targetType} = 'node' AND ${table.nodeId} IS NOT NULL AND btrim(${table.nodeId}) <> '')
+    `),
+    check("eval_runs_status_check", sql`${table.status} IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')`),
+    check("eval_runs_trigger_check", sql`${table.triggeredBy} IN ('manual', 'publish_gate')`),
+    check("eval_runs_concurrency_check", sql`${table.concurrency} > 0`),
+    check("eval_runs_scorers_check", sql`jsonb_typeof(${table.scorers}) = 'array'`),
+    check("eval_runs_aggregate_check", sql`jsonb_typeof(${table.aggregate}) = 'object'`),
+  ],
+);
+
+export const evalResults = pgTable(
+  "eval_results",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    evalRunId: uuid("eval_run_id").notNull(),
+    datasetId: uuid("dataset_id").notNull(),
+    datasetItemId: uuid("dataset_item_id").notNull(),
+    runId: uuid("run_id").references(() => workflowRuns.id, { onDelete: "set null" }),
+    output: jsonb("output"),
+    scores: jsonb("scores").$type<EvalScore[]>().default([]).notNull(),
+    passed: boolean("passed"),
+    costUsd: numeric("cost_usd", { precision: 12, scale: 6 }),
+    latencyMs: integer("latency_ms"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.evalRunId, table.datasetId],
+      foreignColumns: [evalRuns.id, evalRuns.datasetId],
+      name: "eval_results_eval_run_dataset_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.datasetId, table.datasetItemId],
+      foreignColumns: [datasetItems.datasetId, datasetItems.id],
+      name: "eval_results_dataset_item_fk",
+    }).onDelete("cascade"),
+    uniqueIndex("eval_results_eval_run_item_uidx").on(table.evalRunId, table.datasetItemId),
+    uniqueIndex("eval_results_run_id_uidx").on(table.runId),
+    index("eval_results_dataset_item_idx").on(table.datasetId, table.datasetItemId),
+    check("eval_results_scores_check", sql`jsonb_typeof(${table.scores}) = 'array'`),
+    check("eval_results_cost_check", sql`${table.costUsd} >= 0 AND ${table.costUsd} < 'Infinity'::numeric`),
+    check("eval_results_latency_check", sql`${table.latencyMs} >= 0`),
   ],
 );

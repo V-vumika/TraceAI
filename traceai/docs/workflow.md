@@ -574,6 +574,8 @@ Applying a successful replay merges its saved overrides into the current draft n
 
 ### B15. Eval Run Flow
 
+PostgreSQL stores the dataset, pinned workflow version, target, and scorer settings in `eval_runs`. `eval_results` holds one entry per dataset item, with space for the execution link, output, and scores. The steps below describe the planned execution and reporting flow.
+
 ```
 POST /datasets/:id/evals { target: {versionId | nodeId}, scorers, concurrency }
   → eval_run created (status = running)

@@ -188,8 +188,10 @@ erDiagram
     runs ||--o{ approvals : may_have
     datasets ||--o{ dataset_items : contains
     datasets ||--o{ eval_runs : evaluated_by
+    workflow_versions ||--o{ eval_runs : targets
     eval_runs ||--o{ eval_results : produces
     dataset_items ||--o{ eval_results : scored_in
+    runs |o--o| eval_results : executes
     knowledge_bases ||--o{ kb_documents : contains
     kb_documents ||--o{ kb_chunks : split_into
     alert_rules ||--o{ alert_events : fires
@@ -275,14 +277,15 @@ datasets(id uuid pk, workspace_id fk, name, description, target_workflow_id fk n
 dataset_items(id uuid pk, dataset_id fk, input jsonb, actual_output jsonb null, expected_output jsonb null,
               source_run_id fk null, source_step_id fk null, tags text[], created_at, updated_at)
 
-eval_runs(id uuid pk, dataset_id fk, target_type text check (target_type in ('workflow_version','node')),
+eval_runs(id uuid pk, workspace_id, dataset_id fk, workflow_id fk,
+          target_type text check (target_type in ('workflow_version','node')),
           version_id fk, node_id text null, scorers jsonb,             -- [{type, config}]
           status text, concurrency int,
           aggregate jsonb null,                                       -- {pass_rate, mean_score, cost, p50_latency,...}
           triggered_by text check (triggered_by in ('manual','publish_gate')),
           started_at, finished_at, created_at)
 
-eval_results(id uuid pk, eval_run_id fk, dataset_item_id fk, run_id fk,
+eval_results(id uuid pk, eval_run_id fk, dataset_id, dataset_item_id fk, run_id fk null,
              output jsonb, scores jsonb,                              -- [{scorer, score, passed, reasoning}]
              passed bool, cost_usd numeric(12,6), latency_ms int, created_at)
 
@@ -776,6 +779,10 @@ The Datasets page parses CSV and JSON files in the browser. The user maps fields
 `POST /api/v1/datasets/:id/items/from-runs` copies up to 100 run IDs or step IDs from the dataset's workspace. Repeated IDs in a request are copied once. Runs must be finished. Steps must have succeeded or failed and have saved inputs. Older steps with an unknown capture flag follow the replay compatibility rule. The API saves the input, any actual output, and the source run ID and step ID when applicable. Set `markExpected: true` to copy each actual output into its expectation as well. The request returns `201 { items }`. If any source is inaccessible or unavailable, or an output is missing when requested as an expectation, the whole request fails.
 
 For a successful run without a saved run output, the API uses the latest results from the executed endpoints of the run's saved graph. It stores a single endpoint output directly and groups multiple endpoint outputs by node ID. With no readable graph, it uses a completed step with an output, preferring higher iterations and later finish times. A failed, cancelled, or timed-out run can be saved with just its input if it has no run output.
+
+Migration `0025_eval_runs_results` adds storage for evaluations. An eval run ties a dataset to a workflow version in the same workspace, with an optional node ID for a node target. It defaults to `queued`, manual triggering, and concurrency `1`. It can hold scorer settings, an aggregate, and execution timestamps.
+
+An eval result belongs to one item in the eval's dataset. The database allows one result per item per eval and one result per linked workflow run. The workflow run link and measurement fields can be filled after execution. Deleting a dataset removes its evals and results. Deleting an item or an eval removes its result rows. Deleting a linked workflow run clears the link and keeps the result.
 
 Downstream replay accepts the same options as step replay. Supply `stepId` to choose the exact step record or omit it to use the latest iteration for that node in the source run. PostgreSQL stores the replay start node, safety setting, copied dependency results, and queued starting step before dispatch. Overrides apply to the starting node, and every executed node uses the saved safety setting. The scheduler runs the remaining path using its normal branch and join rules.
 
