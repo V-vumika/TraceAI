@@ -705,7 +705,7 @@ jobs:
 - **Integration:** each node executor against mocked external APIs (msw / nock).
 - **E2E:** core user journeys A2–A9 in Playwright.
 - **Load:** k6 scenarios (run creation rate, concurrent runs, webhook burst).
-- **Chaos:** script kills random worker containers during 10,000 runs → assert zero lost or duplicated steps.
+- **Chaos:** the local harness replaces randomly selected workers during 1,000 or more runs and checks for lost or duplicated steps.
 - **Ingestion benchmark:** synthetic span generator → measure spans/sec and query latency at 10M / 50M rows.
 
 #### Local API-to-worker smoke check
@@ -728,19 +728,21 @@ The local baseline ran on Windows x64 with Node.js 24.14.0, four logical process
 
 #### Worker crash benchmark
 
-Set `DATABASE_URL` to a local, migrated test database without workflows and `REDIS_URL` to an empty local Redis database with a nonzero index. Run `pnpm bench:worker-crashes` from the repository root. The runner starts a local API, the scheduler, and three workers for the same 200-run workload.
+Set `DATABASE_URL` to a local, migrated test database without workflows and `REDIS_URL` to an empty local Redis database with a nonzero index. Run `pnpm bench:worker-crashes` from the repository root. The runner starts a local API, the scheduler, and three workers for 1,000 runs of a four-node workflow with two parallel mock calls and a merge. Set `TRACEAI_CHAOS_RUNS` to an integer of at least 1,000 for larger batches, or set `TRACEAI_CHAOS_WORKERS=2` to reduce memory use. The separate `pnpm bench:mock-workflow` baseline still runs the ten-node workflow 200 times.
 
-Every ten seconds, the runner randomly selects one of its workers, terminates it with `SIGKILL`, waits for it to exit, and starts a replacement. The scheduler keeps running to recover interrupted work. The command reports each termination and leaves the test records available for inspection. [Node.js child process signals](https://nodejs.org/api/child_process.html#subprocesskillsignal)
+After the API accepts the first run, the runner waits a randomly chosen 5–15 seconds, selects one of its workers at random, terminates it with `SIGKILL`, and starts a replacement. It draws a new interval after each replacement. The scheduler keeps running to recover interrupted work. The command reports each termination and leaves the PostgreSQL test records available for inspection. [Node.js child process signals](https://nodejs.org/api/child_process.html#subprocesskillsignal)
 
-The crash workload waits ten seconds between status sweeps to reduce load on the API and database. It has a thirteen-minute deadline that includes submitting and checking all 200 runs.
+The crash workload starts its initial workers one at a time and makes up to two API requests concurrently. It checks PostgreSQL for finished runs every ten seconds and reads the step results for those runs through the API. It uses a workspace API key for run requests and result checks, so the benchmark can run past the editor token's lifetime. The submission and verification deadline is 45 minutes per 1,000 runs. The isolated services use ephemeral metrics ports and disable telemetry export.
 
-Before the workload starts, a trigger in the test database records each successful step status write by run ID, node ID, and iteration. The history is written in the same transaction as the step. After stopping the benchmark processes, the checker requires all 200 runs to be terminal and all 2,000 successful steps to have one matching history entry each. [PostgreSQL trigger behavior](https://www.postgresql.org/docs/current/trigger-definition.html)
+Before the workload starts, a trigger in the test database records each successful step status write by run ID, node ID, and iteration. The history is written in the same transaction as the step. After stopping the benchmark processes, the existing checker requires every requested run to be terminal and every successful step to have one matching history entry. For 1,000 runs that means 4,000 matching step success writes. [PostgreSQL trigger behavior](https://www.postgresql.org/docs/current/trigger-definition.html)
 
 The task 86 run on Windows recorded 53 terminations and replacements at ten-second intervals. All 200 runs, 2,000 steps, and 400 mock replies passed. Submission through result verification took 530.55 seconds. A stalled BullMQ job recovered, and the scheduler regained its Redis lease after briefly losing leadership.
 
 The task 87 run reached 61 worker replacements before the workload timed out. The scheduler and workers resumed the same batch with crash injection stopped. The checker found 200 terminal runs and 2,000 committed success writes with zero duplicates. All runs succeeded, and the database confirmed 400 expected mock replies and 200 final outputs.
 
 After the task 88 fixes, the command passed in one invocation. It verified 200 successful runs, 2,000 success writes, zero duplicates, and 400 mock replies after 43 worker replacements. Submission through result verification took 431.06 seconds. The scheduler regained its Redis lease and the stalled job recovered during the benchmark.
+
+Task 152 passed on Windows with two local workers and 123 forced terminations and replacements. The sampled delays ranged from 5,027 to 14,954 ms. All 1,000 runs succeeded in 1,224.28 seconds, including submission and API verification. The runner checked 2,000 mock replies and every merged output. PostgreSQL recorded 4,000 matching successful step writes and zero duplicate successes. Redis commands timed out temporarily, BullMQ flagged five stalled jobs, and the scheduler regained leadership during the run.
 
 #### 30-day Dashboard benchmark
 

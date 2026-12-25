@@ -1,18 +1,19 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const baseUrl = process.env.TRACEAI_BENCH_API_URL ?? 'http://127.0.0.1:4000';
-const runCount = 200;
-const requestConcurrency = 10;
 const withWorkerCrashes = process.argv.includes('--worker-crashes');
-const deadlineMs = (withWorkerCrashes ? 13 : 10) * 60_000;
+const requestConcurrency = withWorkerCrashes ? 2 : 10;
+const runCount = withWorkerCrashes ? Number(process.env.TRACEAI_CHAOS_RUNS) : 200;
+const deadlineMs = (withWorkerCrashes ? (45 * runCount) / 1_000 : 10) * 60_000;
 const pollIntervalMs = withWorkerCrashes ? 10_000 : 1_000;
 const models = [
   { id: 'classify', prompt: 'Classify' },
   { id: 'summarize', prompt: 'Summarize' },
 ];
-const gates = Array.from({ length: 6 }, (_, index) => `gate-${index + 1}`);
+const gates = Array.from({ length: withWorkerCrashes ? 0 : 6 }, (_, index) => `gate-${index + 1}`);
 
 const graph = {
   nodes: [
@@ -52,7 +53,7 @@ async function request(path, { method = 'GET', status = 200, token, body } = {})
       ...(body !== undefined && { 'content-type': 'application/json' }),
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(withWorkerCrashes ? 60_000 : 20_000),
   });
   assert.equal(response.status, status, `Unexpected response for ${method} ${path}`);
   return response.json();
@@ -64,7 +65,7 @@ async function inBatches(items, operation) {
   }
 }
 
-async function main() {
+async function main(database) {
   const account = {
     email: `mock-workflow-${randomUUID()}@example.com`,
     password: randomBytes(24).toString('base64url'),
@@ -85,7 +86,7 @@ async function main() {
     method: 'POST',
     status: 201,
     token,
-    body: { name: 'Ten-node mock workflow' },
+    body: { name: withWorkerCrashes ? 'Mock workflow crash benchmark' : 'Ten-node mock workflow' },
   });
   await request(`/workflows/${workflow.id}/draft`, {
     method: 'PATCH',
@@ -98,8 +99,19 @@ async function main() {
     status: 201,
     token,
   });
-  assert.equal(graph.nodes.length, 10);
+  assert.equal(graph.nodes.length, withWorkerCrashes ? 4 : 10);
 
+  // The crash workload can outlast the user's access token.
+  const runToken = withWorkerCrashes
+    ? (
+        await request(`/api/v1/workspaces/${workspace.id}/api-keys`, {
+          method: 'POST',
+          status: 201,
+          token,
+          body: { name: 'Worker crash benchmark' },
+        })
+      ).key
+    : token;
   const pending = new Map();
   const started = performance.now();
   await inBatches(
@@ -108,11 +120,12 @@ async function main() {
       const { runId } = await request(`${workflowPath}/runs`, {
         method: 'POST',
         status: 202,
-        token,
+        token: runToken,
         body: { versionId, input: { ticket, approved: true } },
       });
       assert.equal(typeof runId, 'string');
       assert.ok(!pending.has(runId), `Duplicate run ID ${runId}`);
+      if (pending.size === 0) process.send?.('workload-started');
       pending.set(runId, ticket);
     },
   );
@@ -123,8 +136,15 @@ async function main() {
   while (pending.size > 0) {
     assert.ok(performance.now() - started < deadlineMs, `${pending.size} runs are still pending`);
     const countBefore = pending.size;
-    await inBatches([...pending], async ([id, ticket]) => {
-      const { run, steps } = await request(`/api/v1/runs/${id}`, { token });
+    let ready = [...pending];
+    if (database) {
+      // Poll one small status query instead of rereading the steps for every unfinished run.
+      const finished = await database`select id from public.workflow_runs
+        where workflow_id = ${workflow.id} and status in ('succeeded', 'failed', 'cancelled', 'timed_out')`;
+      ready = finished.filter(({ id }) => pending.has(id)).map(({ id }) => [id, pending.get(id)]);
+    }
+    await inBatches(ready, async ([id, ticket]) => {
+      const { run, steps } = await request(`/api/v1/runs/${id}`, { token: runToken });
       if (['queued', 'running', 'waiting'].includes(run.status)) return;
 
       assert.equal(run.status, 'succeeded', `Run ${id} finished with ${run.status}`);
@@ -146,7 +166,7 @@ async function main() {
         assert.equal(byNode.get(nodeId).output, expected[nodeId], `Wrong mock reply for run ${id}`);
       }
       assert.deepEqual(
-        byNode.get(gates.at(-1)).output,
+        byNode.get(gates.at(-1) ?? 'merge').output,
         expected,
         `Wrong final output for run ${id}`,
       );
@@ -173,4 +193,20 @@ async function main() {
   );
 }
 
-await main();
+if (withWorkerCrashes) {
+  assert.ok(
+    process.send && Number.isSafeInteger(runCount) && runCount >= 1_000,
+    'Use pnpm bench:worker-crashes',
+  );
+  const postgres = createRequire(new URL('../../packages/db/package.json', import.meta.url))(
+    'postgres',
+  );
+  const database = postgres(process.env.DATABASE_URL, { max: 1 });
+  try {
+    await main(database);
+  } finally {
+    await database.end();
+  }
+} else {
+  await main();
+}

@@ -8,8 +8,6 @@ const { installStepSuccessLog, verifyCrashInvariants } = require('./crash-invari
 
 const root = resolve(__dirname, '../..');
 const workerDirectory = resolve(root, 'apps/worker');
-const workerCount = 3;
-const intervalMs = 10_000;
 const children = new Set();
 
 function localUrl(name, protocols) {
@@ -22,24 +20,46 @@ function localUrl(name, protocols) {
   return url;
 }
 
-function launch(name, args, cwd, env = process.env) {
+function launch(name, args, cwd, env = process.env, startMessage) {
   const child = spawn(process.execPath, args, {
     cwd,
     env,
-    stdio: 'inherit',
+    stdio: startMessage ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit',
     windowsHide: true,
   });
   const exited = new Promise((complete) => {
     child.once('error', (error) => complete({ name, error }));
     child.once('close', (code, signal) => complete({ name, code, signal }));
   });
-  const processHandle = { child, exited };
+  const started = startMessage
+    ? new Promise((complete) => {
+        child.once('message', (message) => {
+          if (message === startMessage) complete({ started: true });
+        });
+      })
+    : undefined;
+  const processHandle = { child, exited, started };
   children.add(processHandle);
   void exited.then(() => children.delete(processHandle));
   return processHandle;
 }
 
-function launchWorker(slot) {
+function launchWorker(slot, waitForStart = false) {
+  if (waitForStart) {
+    return launch(
+      `worker ${slot + 1}`,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '--eval',
+        "await import('./src/main.ts'); process.send('worker-started');",
+      ],
+      workerDirectory,
+      process.env,
+      'worker-started',
+    );
+  }
   return launch(`worker ${slot + 1}`, ['--import', 'tsx', 'src/main.ts'], workerDirectory);
 }
 
@@ -52,22 +72,34 @@ async function stopChildProcesses() {
   );
 }
 
-async function runWithCrashes(benchmark, scheduler, workers) {
-  const started = performance.now();
-  let nextCrashAt = started + intervalMs;
+async function runWithCrashes(benchmark, scheduler, workers, runCount) {
+  let started;
+  let intervalMs;
+  let nextCrashAt;
   let crashes = 0;
   const benchmarkFinished = benchmark.exited.then((result) => ({ benchmark: result }));
+  const planCrash = () => {
+    intervalMs = randomInt(5_000, 15_001);
+    nextCrashAt = performance.now() + intervalMs;
+  };
   while (true) {
     const result = await Promise.race([
       benchmarkFinished,
       scheduler.exited,
       ...workers.map(({ exited }) => exited),
-      delay(Math.max(0, nextCrashAt - performance.now()), null, { ref: false }),
+      nextCrashAt === undefined
+        ? benchmark.started
+        : delay(Math.max(0, nextCrashAt - performance.now()), null, { ref: false }),
     ]);
+    if (result?.started) {
+      started = performance.now();
+      planCrash();
+      continue;
+    }
     if (result?.benchmark) {
       const { code, error } = result.benchmark;
       if (error) throw error;
-      assert.equal(code, 0, 'The 200-run workload failed');
+      assert.equal(code, 0, `The ${runCount}-run workload failed`);
       return crashes;
     }
     if (result) {
@@ -85,9 +117,10 @@ async function runWithCrashes(benchmark, scheduler, workers) {
     crashes++;
     workers[slot] = launchWorker(slot);
     console.log(
-      `Worker crash ${crashes} at ${elapsed}s. Replaced PID ${victim.child.pid} with ${workers[slot].child.pid}.`,
+      `Worker crash ${crashes} at ${elapsed}s (scheduled after ${intervalMs} ms). ` +
+        `Replaced PID ${victim.child.pid} with ${workers[slot].child.pid}.`,
     );
-    nextCrashAt += intervalMs;
+    planCrash();
   }
 }
 
@@ -95,8 +128,22 @@ async function main() {
   localUrl('DATABASE_URL', ['postgres:', 'postgresql:']);
   const redisUrl = localUrl('REDIS_URL', ['redis:', 'rediss:']);
   assert.match(redisUrl.pathname, /^\/[1-9]\d*$/, 'Use a dedicated, non-default Redis database');
+  const runCount = Number(process.env.TRACEAI_CHAOS_RUNS ?? 1_000);
+  assert.ok(
+    Number.isSafeInteger(runCount) && runCount >= 1_000,
+    'TRACEAI_CHAOS_RUNS must be an integer of at least 1,000',
+  );
+  const workerCount = Number(process.env.TRACEAI_CHAOS_WORKERS ?? 3);
+  assert.ok(
+    Number.isSafeInteger(workerCount) && workerCount >= 2,
+    'TRACEAI_CHAOS_WORKERS must be an integer of at least two',
+  );
 
   process.env.NODE_ENV = 'test';
+  process.env.OTEL_SDK_DISABLED = 'true';
+  process.env.METRICS_HOST = '127.0.0.1';
+  process.env.WORKER_METRICS_PORT = '0';
+  process.env.SCHEDULER_METRICS_PORT = '0';
   const { client } = require('../../packages/db/src/client.ts');
   const Redis = createRequire(resolve(workerDirectory, 'package.json'))('ioredis');
   const redis = new Redis(redisUrl.toString(), {
@@ -121,20 +168,33 @@ async function main() {
       ['--import', 'tsx', 'src/main.ts'],
       resolve(root, 'apps/scheduler'),
     );
-    const workers = Array.from({ length: workerCount }, (_, slot) => launchWorker(slot));
+    const workers = [];
+    for (let slot = 0; slot < workerCount; slot++) {
+      const worker = launchWorker(slot, true);
+      const ready = await Promise.race([
+        worker.started,
+        worker.exited,
+        scheduler.exited,
+        delay(60_000, null, { ref: false }),
+      ]);
+      if (ready?.error) throw ready.error;
+      assert.ok(ready?.started, `${ready?.name ?? `Worker ${slot + 1}`} did not start`);
+      workers.push(worker);
+    }
     const benchmark = launch(
       'benchmark',
       [resolve(__dirname, 'mock-workflow.mjs'), '--worker-crashes'],
       root,
-      { ...process.env, TRACEAI_BENCH_API_URL: baseUrl },
+      { ...process.env, TRACEAI_BENCH_API_URL: baseUrl, TRACEAI_CHAOS_RUNS: String(runCount) },
+      'workload-started',
     );
 
-    const crashes = await runWithCrashes(benchmark, scheduler, workers);
+    const crashes = await runWithCrashes(benchmark, scheduler, workers, runCount);
     assert.ok(crashes > 0, 'The workload finished before the first worker crash');
     await stopChildProcesses();
     const invariants = await verifyCrashInvariants(client, {
-      expectedRuns: 200,
-      expectedSteps: 2000,
+      expectedRuns: runCount,
+      expectedSteps: runCount * 4,
     });
     console.log('Crash invariants passed', JSON.stringify(invariants));
     console.log(`Worker crash benchmark passed with ${crashes} terminations and replacements.`);
