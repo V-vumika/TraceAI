@@ -5,6 +5,46 @@ const checkSql = resolve(__dirname, 'crash-invariants.sql');
 async function installStepSuccessLog(tx) {
   await tx`create schema traceai_bench`;
   await tx`
+    create table traceai_bench.crashes (
+      worker text not null,
+      killed_at timestamptz not null default clock_timestamp()
+    )
+  `;
+  await tx`
+    create table traceai_bench.claims (
+      step_id uuid not null,
+      worker text not null,
+      claimed_at timestamptz not null default clock_timestamp(),
+      released_at timestamptz,
+      succeeded boolean default false
+    )
+  `;
+  await tx`
+    create unique index active_claim on traceai_bench.claims (step_id) where released_at is null
+  `;
+  await tx`
+    create function traceai_bench.track_claim() returns trigger
+    language plpgsql set search_path = pg_catalog as $$
+    begin
+      if old.status = 'running' then
+        update traceai_bench.claims
+        set released_at = clock_timestamp(), succeeded = new.status = 'succeeded'
+        where step_id = old.id and released_at is null;
+      end if;
+      if new.status = 'running' then
+        insert into traceai_bench.claims (step_id, worker)
+        values (new.id, current_setting('application_name'));
+      end if;
+      return null;
+    end;
+    $$
+  `;
+  await tx`
+    create trigger traceai_bench_claim after update of status on public.step_runs
+    for each row when (old.status is distinct from new.status)
+    execute function traceai_bench.track_claim()
+  `;
+  await tx`
       create table traceai_bench.mock_calls (
         prompt text primary key,
         calls bigint not null check (calls > 0)
@@ -46,11 +86,44 @@ async function saveMockCalls(database, redis) {
   `;
 }
 
+async function recoveryReport(database) {
+  const [state] =
+    await database`select to_regclass('traceai_bench.crashes') is not null as recorded`;
+  if (!state.recorded) return null;
+  const [report] = await database`
+    with interrupted as (
+      select c.killed_at, a.step_id
+      from traceai_bench.crashes c
+      join traceai_bench.claims a on a.worker = c.worker
+        and not a.succeeded
+        and a.claimed_at <= c.killed_at
+        and (a.released_at is null or a.released_at > c.killed_at)
+    ), samples as (
+      select i.step_id, i.killed_at,
+             extract(epoch from min(s.released_at) - i.killed_at) * 1000 as ms
+      from interrupted i
+      left join traceai_bench.claims s on s.step_id = i.step_id
+        and s.succeeded and s.claimed_at > i.killed_at
+      group by i.step_id, i.killed_at
+    )
+    select (select count(*)::int from traceai_bench.crashes) as worker_crashes,
+           count(*)::int as interrupted_steps,
+           count(ms)::int as recovered_steps,
+           count(*) filter (where ms is null)::int as unresolved_steps,
+           round(percentile_cont(0.50) within group (order by ms))::int as recovery_p50_ms,
+           round(percentile_cont(0.95) within group (order by ms))::int as recovery_p95_ms
+    from samples
+  `;
+  return report;
+}
+
 async function verifyCrashInvariants(database, expectedRuns) {
   assert.ok(Number.isSafeInteger(expectedRuns) && expectedRuns > 0, 'Supply a positive run count');
   // A single SQL statement sees the run, step, and history tables at one point in time.
   const [summary] = await database.file(checkSql);
   assert.ok(summary, 'The benchmark database has no runs or step history');
+  const recovery = await recoveryReport(database);
+  const report = { ...summary, recovery };
   const expected = {
     runs: expectedRuns,
     terminal_runs: expectedRuns,
@@ -72,12 +145,11 @@ async function verifyCrashInvariants(database, expectedRuns) {
     excess_calls: 0,
   };
   const violations = Object.keys(expected).filter((key) => summary[key] !== expected[key]);
+  if (recovery?.unresolved_steps) violations.push('unresolved_steps');
   if (violations.length) {
-    throw new Error(
-      `Crash invariants failed: ${violations.join(', ')}. ${JSON.stringify(summary)}`,
-    );
+    throw new Error(`Crash invariants failed: ${violations.join(', ')}. ${JSON.stringify(report)}`);
   }
-  return summary;
+  return report;
 }
 
 module.exports = { installStepSuccessLog, saveMockCalls, verifyCrashInvariants };

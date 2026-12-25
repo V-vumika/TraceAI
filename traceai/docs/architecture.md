@@ -1024,7 +1024,7 @@ The local 200-run baseline uses `pnpm bench:mock-workflow` to exercise the API, 
   - Each run's pinned workflow version supplies the expected nodes. All four nodes are reachable at iteration zero. Missing, extra, unfinished, and retried steps fail the check.
   - Each `(run_id, node_id, iteration)` must have one saved success and one matching success write in the trigger history. The checker detects a lost success even when an extra row keeps the total unchanged.
   - The two mock nodes use distinct operations and a unique ticket per run. SQL reconstructs each expected prompt from the pinned version and saved input. Every mock key must have a counter and its call count must fit the recorded attempt count. An expired lease can cause the same attempt to execute again, so the Redis counter provides independent evidence.
-- Report: lost steps, duplicate completions, p50/p95 recovery time.
+- **Recovery report** (PRD E-04, ?8.2). Only the isolated benchmark tags worker slots with PostgreSQL application names. A trigger records when each step enters and leaves running status. PostgreSQL timestamps both the kill request and the replacement claim?s success write, so all measurements use the same clock. The saved crash and claim tables support offline checks.
 
 **Ingestion (`bench/ingest`):**
 - Synthetic OTLP generator → measure sustained spans/sec at the ingest service and trace-writer lag.

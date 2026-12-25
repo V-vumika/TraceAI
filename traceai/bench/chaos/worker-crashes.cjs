@@ -50,6 +50,7 @@ function launch(name, args, cwd, env = process.env, startMessage) {
 }
 
 function launchWorker(slot, waitForStart = false) {
+  const env = { ...process.env, PGAPPNAME: `chaos-worker-${slot}` };
   const counter = pathToFileURL(resolve(__dirname, 'count-mock-calls.cjs')).href;
   const preload = ['--import', 'tsx', '--import', counter];
   if (waitForStart) {
@@ -62,11 +63,11 @@ function launchWorker(slot, waitForStart = false) {
         "await import('./src/main.ts'); process.send('worker-started');",
       ],
       workerDirectory,
-      process.env,
+      env,
       'worker-started',
     );
   }
-  return launch(`worker ${slot + 1}`, [...preload, 'src/main.ts'], workerDirectory);
+  return launch(`worker ${slot + 1}`, [...preload, 'src/main.ts'], workerDirectory, env);
 }
 
 async function stopChildProcesses() {
@@ -78,7 +79,7 @@ async function stopChildProcesses() {
   );
 }
 
-async function runWithCrashes(benchmark, scheduler, workers, runCount) {
+async function runWithCrashes(benchmark, scheduler, workers, runCount, client) {
   let started;
   let intervalMs;
   let nextCrashAt;
@@ -117,6 +118,7 @@ async function runWithCrashes(benchmark, scheduler, workers, runCount) {
 
     const slot = randomInt(workers.length);
     const victim = workers[slot];
+    await client`insert into traceai_bench.crashes (worker) values (${'chaos-worker-' + slot})`;
     const elapsed = ((performance.now() - started) / 1_000).toFixed(1);
     assert.ok(victim.child.kill('SIGKILL'), `Could not terminate worker ${slot + 1}`);
     await victim.exited;
@@ -197,15 +199,15 @@ async function main() {
 
     let crashes;
     try {
-      crashes = await runWithCrashes(benchmark, scheduler, workers, runCount);
+      crashes = await runWithCrashes(benchmark, scheduler, workers, runCount, client);
     } finally {
       // Preserve evidence even if an API assertion or the workload deadline fails.
       await stopChildProcesses();
       await saveMockCalls(client, redis);
+      const report = await verifyCrashInvariants(client, runCount);
+      console.log('Crash report', JSON.stringify(report));
     }
     assert.ok(crashes > 0, 'The workload finished before the first worker crash');
-    const invariants = await verifyCrashInvariants(client, runCount);
-    console.log('Crash invariants passed', JSON.stringify(invariants));
     console.log(`Worker crash benchmark passed with ${crashes} terminations and replacements.`);
   } finally {
     await stopChildProcesses();

@@ -58,7 +58,37 @@ it.skipIf(!databaseUrl)(
           terminal_runs: 1,
           step_success_writes: 4,
           mock_calls: 2,
+          recovery: {
+            worker_crashes: 0,
+            recovered_steps: 0,
+            recovery_p50_ms: null,
+            recovery_p95_ms: null,
+          },
         });
+        await expect(
+          tx.savepoint(async (fixture) => {
+            await fixture`set local application_name = 'chaos-worker-0'`;
+            await fixture`update step_runs set status = 'running' where node_id in ('classify','summarize')`;
+            await fixture`insert into traceai_bench.crashes (worker) values ('chaos-worker-0'), ('idle')`;
+            await expect(verifyCrashInvariants(fixture, 1)).rejects.toThrow('unresolved_steps');
+            await fixture`update step_runs set status = 'queued' where status = 'running'`;
+            await fixture`set local application_name = 'replacement'`;
+            await fixture`update step_runs set status = 'running' where status = 'queued'`;
+            await fixture`update step_runs set status = 'succeeded' where status = 'running'`;
+            // Put the two recovery writes exactly 1s and 3s after the crash.
+            await fixture`
+            update traceai_bench.claims a set released_at = c.killed_at +
+              case when s.node_id = 'classify' then interval '1 second' else interval '3 seconds' end
+            from step_runs s, traceai_bench.crashes c
+            where a.step_id = s.id and a.succeeded and c.worker = 'chaos-worker-0'
+          `;
+            // Both repeated success writes must fail verification while preserving the timings.
+            await expect(verifyCrashInvariants(fixture, 1)).rejects.toThrow(
+              /duplicate_successes.*"recovery_p50_ms":2000,"recovery_p95_ms":2900/,
+            );
+            throw rollback;
+          }),
+        ).rejects.toBe(rollback);
         await expect(verifyCrashInvariants(tx, 2)).rejects.toThrow(/failed: runs/);
 
         const cases = [
