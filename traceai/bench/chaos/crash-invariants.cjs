@@ -1,16 +1,23 @@
 const assert = require('node:assert/strict');
+const { resolve } = require('node:path');
+const checkSql = resolve(__dirname, 'crash-invariants.sql');
 
-async function installStepSuccessLog(database) {
-  await database.begin(async (tx) => {
-    await tx`create schema traceai_bench`;
-    await tx`
+async function installStepSuccessLog(tx) {
+  await tx`create schema traceai_bench`;
+  await tx`
+      create table traceai_bench.mock_calls (
+        prompt text primary key,
+        calls bigint not null check (calls > 0)
+      )
+    `;
+  await tx`
       create table traceai_bench.step_successes (
         run_id uuid not null,
         node_id text not null,
         iteration integer not null
       )
     `;
-    await tx`
+  await tx`
       create function traceai_bench.record_step_success()
       returns trigger
       language plpgsql
@@ -23,67 +30,68 @@ async function installStepSuccessLog(database) {
       end;
       $$
     `;
-    await tx`
+  await tx`
       create trigger traceai_bench_step_success
       after insert or update of status on public.step_runs
       for each row when (new.status = 'succeeded')
       execute function traceai_bench.record_step_success()
     `;
-  });
 }
 
-async function verifyCrashInvariants(database, { expectedRuns, expectedSteps }) {
-  return database.begin(async (tx) => {
-    // Wait for in-flight writes and hold both run and step state steady during verification.
-    await tx`lock table public.workflow_runs, public.step_runs in share mode`;
-    const [runs] = await tx`
-      select count(*)::int as total,
-             count(*) filter (
-               where status not in ('succeeded', 'failed', 'cancelled', 'timed_out')
-                  or finished_at is null
-             )::int as unfinished
-      from public.workflow_runs
-    `;
-    assert.equal(runs.total, expectedRuns, 'Unexpected number of benchmark runs');
-    assert.equal(runs.unfinished, 0, 'Some benchmark runs never reached a terminal state');
-
-    // Group the append-only history by the same identity used to persist steps.
-    const duplicates = await tx`
-      select run_id, node_id, iteration, count(*)::int as successes
-      from traceai_bench.step_successes
-      group by run_id, node_id, iteration
-      having count(*) > 1
-      limit 10
-    `;
-    assert.deepEqual([...duplicates], [], 'Some steps were recorded as succeeded more than once');
-
-    const [steps] = await tx`
-      select
-        (select count(*)::int from traceai_bench.step_successes) as success_writes,
-        (select count(*)::int from public.step_runs where status = 'succeeded') as succeeded,
-        (select count(*)::int
-           from public.step_runs
-           join traceai_bench.step_successes using (run_id, node_id, iteration)
-          where status = 'succeeded') as matched
-    `;
-    assert.equal(steps.succeeded, expectedSteps, 'Unexpected number of successful steps');
-    assert.equal(
-      steps.success_writes,
-      expectedSteps,
-      'Success history has missing or extra writes',
-    );
-    assert.equal(
-      steps.matched,
-      expectedSteps,
-      'Success history does not match the successful steps',
-    );
-
-    return {
-      terminalRuns: runs.total,
-      stepSuccessWrites: steps.success_writes,
-      duplicateSuccesses: 0,
-    };
-  });
+async function saveMockCalls(database, redis) {
+  const counts = await redis.hgetall('traceai_bench:mock_calls');
+  await database`
+    insert into traceai_bench.mock_calls (prompt, calls)
+    select key, value::bigint from jsonb_each_text(${JSON.stringify(counts)}::text::jsonb)
+  `;
 }
 
-module.exports = { installStepSuccessLog, verifyCrashInvariants };
+async function verifyCrashInvariants(database, expectedRuns) {
+  assert.ok(Number.isSafeInteger(expectedRuns) && expectedRuns > 0, 'Supply a positive run count');
+  // A single SQL statement sees the run, step, and history tables at one point in time.
+  const [summary] = await database.file(checkSql);
+  assert.ok(summary, 'The benchmark database has no runs or step history');
+  const expected = {
+    runs: expectedRuns,
+    terminal_runs: expectedRuns,
+    unsuccessful_runs: 0,
+    invalid_versions: 0,
+    expected_steps: expectedRuns * 4,
+    missing_steps: 0,
+    unexpected_steps: 0,
+    incomplete_steps: 0,
+    unexpected_attempts: 0,
+    step_success_writes: expectedRuns * 4,
+    duplicate_successes: 0,
+    lost_successes: 0,
+    unlogged_successes: 0,
+    mock_keys: expectedRuns * 2,
+    mock_calls: expectedRuns * 2,
+    missing_calls: 0,
+    unexpected_calls: 0,
+    excess_calls: 0,
+  };
+  const violations = Object.keys(expected).filter((key) => summary[key] !== expected[key]);
+  if (violations.length) {
+    throw new Error(
+      `Crash invariants failed: ${violations.join(', ')}. ${JSON.stringify(summary)}`,
+    );
+  }
+  return summary;
+}
+
+module.exports = { installStepSuccessLog, saveMockCalls, verifyCrashInvariants };
+
+if (require.main === module) {
+  const { createRequire } = require('node:module');
+  const postgres = createRequire(resolve(__dirname, '../../packages/db/package.json'))('postgres');
+  assert.ok(process.env.DATABASE_URL, 'Set DATABASE_URL to the completed crash benchmark database');
+  const database = postgres(process.env.DATABASE_URL, { max: 1 });
+  verifyCrashInvariants(database, Number(process.env.TRACEAI_CHAOS_RUNS ?? 1_000))
+    .then((summary) => console.log('Crash invariants passed', JSON.stringify(summary)))
+    .catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    })
+    .finally(() => database.end());
+}

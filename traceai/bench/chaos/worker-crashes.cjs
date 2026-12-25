@@ -4,7 +4,12 @@ const { randomInt } = require('node:crypto');
 const { createRequire } = require('node:module');
 const { resolve } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { installStepSuccessLog, verifyCrashInvariants } = require('./crash-invariants.cjs');
+const { pathToFileURL } = require('node:url');
+const {
+  installStepSuccessLog,
+  saveMockCalls,
+  verifyCrashInvariants,
+} = require('./crash-invariants.cjs');
 
 const root = resolve(__dirname, '../..');
 const workerDirectory = resolve(root, 'apps/worker');
@@ -45,12 +50,13 @@ function launch(name, args, cwd, env = process.env, startMessage) {
 }
 
 function launchWorker(slot, waitForStart = false) {
+  const counter = pathToFileURL(resolve(__dirname, 'count-mock-calls.cjs')).href;
+  const preload = ['--import', 'tsx', '--import', counter];
   if (waitForStart) {
     return launch(
       `worker ${slot + 1}`,
       [
-        '--import',
-        'tsx',
+        ...preload,
         '--input-type=module',
         '--eval',
         "await import('./src/main.ts'); process.send('worker-started');",
@@ -60,7 +66,7 @@ function launchWorker(slot, waitForStart = false) {
       'worker-started',
     );
   }
-  return launch(`worker ${slot + 1}`, ['--import', 'tsx', 'src/main.ts'], workerDirectory);
+  return launch(`worker ${slot + 1}`, [...preload, 'src/main.ts'], workerDirectory);
 }
 
 async function stopChildProcesses() {
@@ -158,7 +164,7 @@ async function main() {
     assert.equal(database.occupied, false, 'Use a migrated PostgreSQL database without workflows');
     await redis.connect();
     assert.equal(await redis.dbsize(), 0, 'Use an empty Redis database');
-    await installStepSuccessLog(client);
+    await client.begin(installStepSuccessLog);
 
     ({ app } = require('../../apps/api/src/server.ts'));
     app.log.level = 'warn';
@@ -189,13 +195,16 @@ async function main() {
       'workload-started',
     );
 
-    const crashes = await runWithCrashes(benchmark, scheduler, workers, runCount);
+    let crashes;
+    try {
+      crashes = await runWithCrashes(benchmark, scheduler, workers, runCount);
+    } finally {
+      // Preserve evidence even if an API assertion or the workload deadline fails.
+      await stopChildProcesses();
+      await saveMockCalls(client, redis);
+    }
     assert.ok(crashes > 0, 'The workload finished before the first worker crash');
-    await stopChildProcesses();
-    const invariants = await verifyCrashInvariants(client, {
-      expectedRuns: runCount,
-      expectedSteps: runCount * 4,
-    });
+    const invariants = await verifyCrashInvariants(client, runCount);
     console.log('Crash invariants passed', JSON.stringify(invariants));
     console.log(`Worker crash benchmark passed with ${crashes} terminations and replacements.`);
   } finally {

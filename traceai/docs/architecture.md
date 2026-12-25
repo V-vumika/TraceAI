@@ -1017,13 +1017,13 @@ The local 200-run baseline uses `pnpm bench:mock-workflow` to exercise the API, 
 
 **Chaos (`bench/chaos`):**
 - `pnpm bench:worker-crashes` runs a four-node workflow 1,000 times by default. A Manual Trigger starts two mock LLM nodes in parallel, then a Merge collects both results. The runner waits for work to be accepted, then replaces a randomly selected benchmark worker after each independently sampled 5–15 second delay. The scheduler keeps running and recovers missed jobs and expired leases. PostgreSQL identifies finished runs in one query per status sweep, and the API verifies the outputs of those runs. [Local setup](./workflow.md#worker-crash-benchmark)
-- The local checker records successful status writes in `traceai_bench.step_successes`. It checks for terminal runs, repeated success writes grouped by run, node, and iteration, and any differences between the history and the final step rows.
+- The local checker records every successful status write in `traceai_bench.step_successes` in the same transaction as the step. Benchmark workers count mock calls in a shared Redis hash. When the workers stop, the runner saves that hash in `traceai_bench.mock_calls` so the SQL check can run again using PostgreSQL alone.
 - For a larger stress run, set `TRACEAI_CHAOS_RUNS=10000`. The local runner terminates and replaces its own Node worker processes.
-- **Invariant checker** (SQL) after completion:
-  - every run is terminal
-  - no `(run_id, node_id, iteration)` reached `succeeded` more than once (verified via `attempt` counts and the mock executor's per-key invocation counter in Redis)
-  - every succeeded run has all reachable nodes terminal
-  - executor invocation count for side-effect mock nodes ≤ attempts recorded
+- **Invariant checker** (PRD §8.2, US-2). `bench/chaos/crash-invariants.sql` reads a single PostgreSQL snapshot and checks the four-node crash workload.
+  - Every requested run must succeed and have a finish time.
+  - Each run's pinned workflow version supplies the expected nodes. All four nodes are reachable at iteration zero. Missing, extra, unfinished, and retried steps fail the check.
+  - Each `(run_id, node_id, iteration)` must have one saved success and one matching success write in the trigger history. The checker detects a lost success even when an extra row keeps the total unchanged.
+  - The two mock nodes use distinct operations and a unique ticket per run. SQL reconstructs each expected prompt from the pinned version and saved input. Every mock key must have a counter and its call count must fit the recorded attempt count. An expired lease can cause the same attempt to execute again, so the Redis counter provides independent evidence.
 - Report: lost steps, duplicate completions, p50/p95 recovery time.
 
 **Ingestion (`bench/ingest`):**

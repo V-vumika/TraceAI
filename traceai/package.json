@@ -15,7 +15,8 @@
     "db:migrate": "pnpm --filter @traceai/db migrate",
     "bench:dashboard": "pnpm --filter @traceai/api exec tsx ../../bench/dashboard.cjs",
     "bench:mock-workflow": "node bench/chaos/mock-workflow.mjs",
-    "bench:worker-crashes": "pnpm --filter @traceai/api exec tsx ../../bench/chaos/worker-crashes.cjs"
+    "bench:worker-crashes": "pnpm --filter @traceai/api exec tsx ../../bench/chaos/worker-crashes.cjs",
+    "bench:check-crashes": "node bench/chaos/crash-invariants.cjs"
   },
   "devDependencies": {
     "prettier": "^3.9.9",

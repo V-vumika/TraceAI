@@ -734,7 +734,15 @@ After the API accepts the first run, the runner waits a randomly chosen 5–15 s
 
 The crash workload starts its initial workers one at a time and makes up to two API requests concurrently. It checks PostgreSQL for finished runs every ten seconds and reads the step results for those runs through the API. It uses a workspace API key for run requests and result checks, so the benchmark can run past the editor token's lifetime. The submission and verification deadline is 45 minutes per 1,000 runs. The isolated services use ephemeral metrics ports and disable telemetry export.
 
-Before the workload starts, a trigger in the test database records each successful step status write by run ID, node ID, and iteration. The history is written in the same transaction as the step. After stopping the benchmark processes, the existing checker requires every requested run to be terminal and every successful step to have one matching history entry. For 1,000 runs that means 4,000 matching step success writes. [PostgreSQL trigger behavior](https://www.postgresql.org/docs/current/trigger-definition.html)
+Before the workload starts, the runner installs a PostgreSQL trigger that records each successful step write by run, node, and iteration. Each benchmark worker increments a Redis counter when the mock provider receives a call. The classifier and summarizer use distinct prompts and every run has a unique ticket. The runner saves those counters in PostgreSQL after the workers stop. [PostgreSQL trigger behavior](https://www.postgresql.org/docs/current/trigger-definition.html)
+
+##### Check a saved crash batch
+
+The crash benchmark checks its results automatically. To repeat the check, set `DATABASE_URL` to the same completed benchmark database and run `pnpm bench:check-crashes` from the repository root. For larger batches, set `TRACEAI_CHAOS_RUNS` to the original requested count. The check reads one PostgreSQL snapshot and needs only the saved database. Batches created before Task 153 lack the mock call history required for a full check.
+
+For 1,000 runs, expect 1,000 successful runs with finish times, 4,000 matching step success writes, and 2,000 mock calls. All four nodes in this workflow must finish on the first attempt. The command exits with a failure and lists the affected checks if any totals or individual step keys disagree. A mock call recorded before a worker dies still counts if a replacement calls the mock again.
+
+To test the checker itself, set `TRACEAI_CHAOS_TEST_DATABASE_URL` to a separate, empty, migrated local test database. Run `pnpm exec vitest run bench/chaos/crash-invariants.integration.test.mjs`. The test verifies a healthy batch and changes one record at a time to check the failure cases. PostgreSQL rolls back the test data and trigger at the end.
 
 The task 86 run on Windows recorded 53 terminations and replacements at ten-second intervals. All 200 runs, 2,000 steps, and 400 mock replies passed. Submission through result verification took 530.55 seconds. A stalled BullMQ job recovered, and the scheduler regained its Redis lease after briefly losing leadership.
 
@@ -743,6 +751,8 @@ The task 87 run reached 61 worker replacements before the workload timed out. Th
 After the task 88 fixes, the command passed in one invocation. It verified 200 successful runs, 2,000 success writes, zero duplicates, and 400 mock replies after 43 worker replacements. Submission through result verification took 431.06 seconds. The scheduler regained its Redis lease and the stalled job recovered during the benchmark.
 
 Task 152 passed on Windows with two local workers and 123 forced terminations and replacements. The sampled delays ranged from 5,027 to 14,954 ms. All 1,000 runs succeeded in 1,224.28 seconds, including submission and API verification. The runner checked 2,000 mock replies and every merged output. PostgreSQL recorded 4,000 matching successful step writes and zero duplicate successes. Redis commands timed out temporarily, BullMQ flagged five stalled jobs, and the scheduler regained leadership during the run.
+
+Task 153 tested the checker with a healthy batch and 17 deliberately broken cases. During a new batch with 199 worker replacements, all 1,000 runs succeeded and each of the 4,000 steps recorded one success. The first counter export failed. After fixing the export, we saved the original Redis counts and ran `pnpm bench:check-crashes`. It failed as expected because 11 prompts were counted twice (2,011 calls for 2,000 prompts).
 
 #### 30-day Dashboard benchmark
 

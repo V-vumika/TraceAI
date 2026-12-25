@@ -484,6 +484,8 @@ Common problems:
 
    Task 151 added `audit_logs` (PL-06). Workspace owners can read the initial owner membership, sensitive credential and API key changes, workflow publishes, gate settings changes, and gate evaluation starts and rejections. The API stores each entry with its action and keeps secrets and evaluation content out of the history. Migration `0030_workspace_audit_log` creates the table. Tests cover owner access, workspace isolation, pagination, and duplicate requests. See [Read the Workspace Audit Log](./workflow.md#b17-read-the-workspace-audit-log).
 
+   Task 153 added a SQL checker for saved crash batches. All 1,000 runs finished with exactly one success per step, but the checker flagged 11 repeated mock calls. See [Check a saved crash batch](./workflow.md#check-a-saved-crash-batch).
+
    Task 152 verified worker recovery under load (PRD §8.2). The benchmark ran 1,000 workflows with two local workers and replaced a randomly chosen worker 123 times at random 5–15 second intervals. All 4,000 steps succeeded and each had exactly one recorded success. See [Worker crash benchmark](./workflow.md#worker-crash-benchmark).
 
    Task 130 added the rerun endpoint. It starts a new run with the original saved workflow input and time limit, using the original version or a published version of the same workflow. API tests verified the saved snapshot, version restrictions, and that queued steps survive a dispatch failure. See [Debug a failed run](./workflow.md#a7-debug-a-failed-run-the-core-loop).

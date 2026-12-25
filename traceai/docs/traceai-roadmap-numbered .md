@@ -153,7 +153,7 @@
 - [x] **150.** Eval on publish, block if below threshold, link to report
 - [x] **151.** Audit log entries
 - [x] **152.** 1,000+ runs with random worker kills every 5-15s
-- [ ] **153.** SQL invariant checker
+- [x] **153.** SQL invariant checker
 - [ ] **154.** Record lost steps, duplicates, recovery p50/p95
 - [ ] **155.** Fix issues and rerun
 - [ ] **156.** k6: steady run creation + webhook burst
