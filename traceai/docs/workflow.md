@@ -735,7 +735,34 @@ Run each command separately with k6. Set `TRACEAI_BENCH_API_URL` to the local AP
 - `k6 run bench/k6/runs_burst.js` schedules 1,000 requests over one minute. Each run starts a manual trigger and nine serial mock nodes.
 - `k6 run bench/k6/webhook_spike.js` climbs from zero to 500 requests/sec in one second, holds for five seconds and returns to zero in one second. Expect 60 accepted runs and HTTP 429 with Retry-After for the rest. The workflow limit stays enabled.
 
-For a small check add `-e TRACEAI_K6_SMOKE=1` after `run`. With Docker Desktop substitute `docker run --rm --mount "type=bind,source=$PWD/bench/k6,target=/bench,readonly" grafana/k6:1.0.0 run -e TRACEAI_BENCH_API_URL=http://host.docker.internal:4000 -e TRACEAI_K6_SMOKE=1 /bench/runs_burst.js` and change the filename for webhooks. Avoid HTTP debug logs because webhook paths carry secrets. Use the scenario tag to exclude setup traffic. The checks cover admission and dropped iterations. Measure completed workflows separately in Task 157.
+For a small check add `-e TRACEAI_K6_SMOKE=1` after `run`. With Docker Desktop substitute `docker run --rm --mount "type=bind,source=$PWD/bench/k6,target=/bench,readonly" grafana/k6:1.0.0 run -e TRACEAI_BENCH_API_URL=http://host.docker.internal:4000 -e TRACEAI_K6_SMOKE=1 /bench/runs_burst.js` and change the filename for webhooks. Avoid HTTP debug logs because webhook paths carry secrets. Use the scenario tag to exclude setup traffic. The checks cover admission and dropped iterations. Use the measurement instructions below for workflow completion.
+
+##### Measure a k6 batch (Task 157)
+
+Use one dedicated worker and a fresh workflow per scenario. Keep the API, Docker and PostgreSQL clocks synchronized to UTC. From PowerShell, capture the worker before sending traffic and after all accepted work finishes. Use the same DATABASE_URL as the API. Set the metrics port to match your worker.
+
+```powershell
+$metrics = 'http://127.0.0.1:9401/metrics'
+(Invoke-WebRequest -UseBasicParsing $metrics).Content | Set-Content -Encoding ascii before.prom
+k6 run bench/k6/runs_burst.js
+# Keep the k6 threshold result. Wait for all accepted runs to finish.
+(Invoke-WebRequest -UseBasicParsing $metrics).Content | Set-Content -Encoding ascii after.prom
+pnpm bench:load-report WORKFLOW_ID ACCEPTED_RUNS LOAD_END_ISO before.prom after.prom
+```
+
+Use the published workflow ID, accepted_runs count and end timestamp printed by k6. Repeat with webhook_spike.js and new snapshots. If the queue is still busy, append the UTC timestamp of the second scrape as the last argument. The bounded report exits 1 for unfinished runs and leaves run latency and drain time null. A failed k6 threshold remains a failed load test even when every accepted workflow finishes.
+
+The accepted and throttled API trends exclude setup. Run latency covers creation through completion in PostgreSQL. Worker steps/sec divides completed queued steps by seconds from first run creation to last finish or cutoff. The API completes the trigger inline. Peak queued steps counts overlapping queue-to-start intervals. Queue wait includes only finished work. Drain measures time from k6 teardown to the last finish. Scheduling is the worker histogram delta from executor return through follow-up enqueue. Upper bounds use the first cumulative bucket covering each percentile. Null means no observations or an unbounded bucket. Keep other workloads off the worker. A restart invalidates the sample.
+
+**Windows local results, one worker, 200 ms mock delay** (PRD ?8.2). Both full profiles failed their arrival thresholds. The first steady graph also failed at the second mock because its input lacked the ticket. The corrected graph uses the ticket only at the first mock. Results below use the corrected graph.
+
+| Scenario | Accepted / dropped | Accepted API p95 | Run p50 / p95 / p99 | Worker steps/sec | Peak queued | Scheduling p95 |
+|---|---:|---:|---|---:|---:|---|
+| Steady smoke | 6 / 0 | 338 ms | 36.972 / 37.217 / 37.239 s | 1.37 | 6 | >500 to 1,000 ms |
+| Steady, 1,000/min requested | 554 / 447 | 11.36 s | 554 unfinished at 221 s | 1.42 | 554 | >500 to 1,000 ms |
+| Webhook, 500 RPS requested | 60 / 2,814 | 8.81 s | 16.069 / 25.584 / 29.215 s | 1.89 | 59 | No follow-up jobs |
+
+Steady load reached the 40-VU cap. Of 314 follow-up enqueues, 129 took at most 50 ms. The PRD p95 target below 50 ms was missed. The smoke batch used a fresh worker with zero prior samples and produced 48 follow-ups. The webhook API also throttled 125 requests (p95 5.65 s). All 60 accepted runs completed. Queue wait p95 was 25.058 s and the last workflow finished 28.749 s after load ended. The mock results do not test the separate three-worker no-op throughput target.
 
 #### Worker crash benchmark
 

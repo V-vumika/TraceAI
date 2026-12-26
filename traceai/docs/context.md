@@ -484,7 +484,7 @@ Common problems:
 
    Task 151 added `audit_logs` (PL-06). Workspace owners can read the initial owner membership, sensitive credential and API key changes, workflow publishes, gate settings changes, and gate evaluation starts and rejections. The API stores each entry with its action and keeps secrets and evaluation content out of the history. Migration `0030_workspace_audit_log` creates the table. Tests cover owner access, workspace isolation, pagination, and duplicate requests. See [Read the Workspace Audit Log](./workflow.md#b17-read-the-workspace-audit-log).
 
-   Task 156 added [k6 load scenarios](./workflow.md#k6-load-scenarios). Local smoke tests accepted seven manual runs and six webhook deliveries with zero dropped iterations. Full-rate execution and measurements remain pending.
+   Task 156 added [k6 load scenarios](./workflow.md#k6-load-scenarios). Local smoke tests accepted seven manual runs and six webhook deliveries with zero dropped iterations. Task 157 measured both profiles. Both missed offered load. Steady scheduling p95 exceeded 500 ms. All 60 admitted webhooks drained in 28.749 s after load ended. See [measurements and limits](./workflow.md#measure-a-k6-batch-task-157).
 
    Task 154 measured 143 interrupted steps across 120 worker kills. All recovered. Median recovery took 488,493 ms and p95 took 736,228 ms. No completed step was lost or duplicated. Nine extra mock calls failed the check. Task 155 fixed mock replay and prioritized expired leases. The new batch passed with 2,000 calls and all 117 interrupted steps recovered. See [Check a saved crash batch](./workflow.md#check-a-saved-crash-batch).
 

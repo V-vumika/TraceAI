@@ -1,6 +1,6 @@
 import http from 'k6/http';
 import { check, fail } from 'k6';
-import { Counter } from 'k6/metrics';
+import { Counter, Trend } from 'k6/metrics';
 import crypto from 'k6/crypto';
 
 const origin = __ENV.TRACEAI_BENCH_API_URL || 'http://127.0.0.1:4000';
@@ -10,6 +10,12 @@ if (!/^http:\/\/(127\.0\.0\.1|localhost|host\.docker\.internal)(:\d+)?$/.test(or
 
 const accepted = new Counter('accepted_runs');
 const throttled = new Counter('throttled_hooks');
+const admission = new Trend('accepted_api_ms', true);
+const throttle = new Trend('throttled_api_ms', true);
+
+export function teardown() {
+  console.log('Load ended at ' + new Date().toISOString());
+}
 
 export function loadOptions(webhook) {
   const smoke = __ENV.TRACEAI_K6_SMOKE === '1';
@@ -40,6 +46,7 @@ export function loadOptions(webhook) {
         maxVUs: vus * 2,
       },
     },
+    summaryTrendStats: ['avg', 'med', 'p(95)', 'p(99)', 'max'],
     // Webhook URLs contain bearer secrets. Omit raw URL and error tags.
     systemTags: ['name', 'method', 'status', 'scenario', 'expected_response', 'check'],
     thresholds: {
@@ -89,7 +96,11 @@ export function setupWorkflow(webhook) {
         ? { nodeType: webhook ? 'webhook-trigger' : 'manual-trigger' }
         : {
             nodeType: 'llm',
-            config: { provider: 'mock', prompt: 'Step ' + i + ' {{ input.ticket }}' },
+            // Only the first mock receives the trigger payload. Later steps receive a reply.
+            config: {
+              provider: 'mock',
+              prompt: i === 1 ? 'Ticket {{ input.ticket }}' : 'Step ' + i,
+            },
           },
   }));
   const edges = nodes
@@ -132,6 +143,7 @@ export function submit(data, index) {
     },
   );
   if (webhook && response.status === 429) {
+    throttle.add(response.timings.duration);
     throttled.add(1);
     check(response, { 'valid throttle': (r) => Number(r.headers['Retry-After']) > 0 });
     return;
@@ -139,5 +151,8 @@ export function submit(data, index) {
   const ok = check(response, {
     'accepted with run ID': (r) => r.status === 202 && /^[a-f0-9-]{36}$/.test(r.json('runId')),
   });
-  if (ok) accepted.add(1);
+  if (ok) {
+    accepted.add(1);
+    admission.add(response.timings.duration);
+  }
 }
