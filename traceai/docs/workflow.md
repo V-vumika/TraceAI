@@ -726,6 +726,17 @@ The command creates a test workspace, publishes one workflow, and submits 200 ru
 
 The local baseline ran on Windows x64 with Node.js 24.14.0, four logical processors, and one worker processing one job at a time. All 200 runs and 2,000 steps succeeded, all 400 mock replies matched, and all 1,800 worker jobs completed. Submission through result verification took 448.59 seconds.
 
+#### k6 load scenarios
+
+Use an isolated, migrated local PostgreSQL database and an empty Redis database. Start the API and scheduler with those settings. From the repository root start each benchmark worker with `pnpm --filter @traceai/worker exec node --import tsx --import ../../bench/k6/mock-latency.cjs src/main.ts`. The preload sets mock chat latency to 200 ms. Keep it limited to disposable workers.
+
+Run each command separately with k6. Set `TRACEAI_BENCH_API_URL` to the local API origin if it differs from http://127.0.0.1:4000. Each setup creates a fresh account, workspace and published workflow. Use disposable storage because fixtures and queued work persist.
+
+- `k6 run bench/k6/runs_burst.js` schedules 1,000 requests over one minute. Each run starts a manual trigger and nine serial mock nodes.
+- `k6 run bench/k6/webhook_spike.js` climbs from zero to 500 requests/sec in one second, holds for five seconds and returns to zero in one second. Expect 60 accepted runs and HTTP 429 with Retry-After for the rest. The workflow limit stays enabled.
+
+For a small check add `-e TRACEAI_K6_SMOKE=1` after `run`. With Docker Desktop substitute `docker run --rm --mount "type=bind,source=$PWD/bench/k6,target=/bench,readonly" grafana/k6:1.0.0 run -e TRACEAI_BENCH_API_URL=http://host.docker.internal:4000 -e TRACEAI_K6_SMOKE=1 /bench/runs_burst.js` and change the filename for webhooks. Avoid HTTP debug logs because webhook paths carry secrets. Use the scenario tag to exclude setup traffic. The checks cover admission and dropped iterations. Measure completed workflows separately in Task 157.
+
 #### Worker crash benchmark
 
 Set `DATABASE_URL` to a local, migrated test database without workflows and `REDIS_URL` to an empty local Redis database with a nonzero index. Run `pnpm bench:worker-crashes` from the repository root. The runner starts a local API, the scheduler, and three workers for 1,000 runs of a four-node workflow with two parallel mock calls and a merge. Set `TRACEAI_CHAOS_RUNS` to an integer of at least 1,000 for larger batches, or set `TRACEAI_CHAOS_WORKERS=2` to reduce memory use. The separate `pnpm bench:mock-workflow` baseline still runs the ten-node workflow 200 times.

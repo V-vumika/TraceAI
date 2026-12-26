@@ -1012,6 +1012,7 @@ DEFAULT_RETENTION_DAYS=30
 The local 200-run baseline uses `pnpm bench:mock-workflow` to exercise the API, PostgreSQL, Redis, and a worker with a ten-node mock workflow. [Baseline setup and result](./workflow.md#ten-node-mock-workflow-baseline)
 
 **Load (k6, `bench/k6`):**
+Both arrival-rate scenarios provision a separate published workflow per invocation. The shared harness checks run IDs and reports webhook throttling separately from accepted work. [Setup and smoke tests](./workflow.md#k6-load-scenarios)
 - `runs_burst.js`: create 1,000 runs/min of a 10-node workflow with the mock LLM (200 ms latency) → measure end-to-end run latency, scheduling overhead, steps/sec.
 - `webhook_spike.js`: 0 → 500 RPS spike on a webhook → API latency, queue growth, drain time.
 
