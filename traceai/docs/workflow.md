@@ -706,7 +706,35 @@ jobs:
 - **E2E:** core user journeys A2–A9 in Playwright.
 - **Load:** k6 scenarios (run creation rate, concurrent runs, webhook burst).
 - **Chaos:** the local harness replaces randomly selected workers during 1,000 or more runs and checks for lost or duplicated steps.
-- **Ingestion benchmark:** synthetic span generator → measure spans/sec and query latency at 10M / 50M rows.
+- **Ingestion benchmark:** [Task 158 span benchmark](#span-benchmark) measures OTLP ingestion and reads at 1M and 10M rows. The PRD also calls for a separate 50M scale test.
+
+#### Span benchmark
+
+Run from the repository root with a local ClickHouse server and an empty, dedicated Redis instance. The benchmark uses a random ClickHouse database and drops only that database in its final cleanup. Redis keeps the writer group, so use a fresh disposable instance for each invocation. Avoid running other benchmarks at the same time.
+
+PowerShell example with an existing ClickHouse instance and the project's local defaults. Set CLICKHOUSE_URL, CLICKHOUSE_USER and CLICKHOUSE_PASSWORD for other local credentials. Each invocation needs an unused port and container name.
+
+```powershell
+docker run --rm -d --name traceai-span-test -p 127.0.0.1:61548:6379 redis:7-alpine redis-server --appendonly no --maxmemory 96mb --maxmemory-policy noeviction
+$env:TRACEAI_BENCH_REDIS_URL = 'redis://127.0.0.1:61548/15'
+pnpm bench:ingest
+docker stop traceai-span-test
+```
+
+For a quick check use `pnpm bench:ingest --smoke` instead. That sends 1,000 spans and measures 10,000 and 100,000 rows. The full command sends 100,000 spans as ten concurrent requests of 100 spans per round. Each trace has one root and nine children. The acceptance clock includes request generation and loopback HTTP. The persistence clock also includes the time to empty the stream, polled every 50 ms. The reported peak is the highest stream length sampled between rounds. Check the dead-letter count and exact stored row total before using the rates.
+
+The benchmark then clears its trial tables and generates ten-span workflow traces directly in ClickHouse in batches of 50,000. These inserts are excluded from ingestion speed. Each checkpoint verifies the table size, warms each reader once and times 20 trace lookups across the dataset and 20 hourly run-count queries for the past 24 hours. Each trace must return ten spans. The hourly counts must total one run per ten rows. Latency includes the local ClickHouse HTTP round trip and API reader parsing. The nearest-rank p99 is the slowest of 20 samples.
+
+**Task 158 local measurements** on Windows, AMD Ryzen 3 2200U, 3,732 MiB host RAM and Node 24.14.0. The 100,000-span trial accepted 4,405 spans/s and persisted 2,179 spans/s over 45.903 seconds. The highest sampled backlog was 776 batches. Drain took 23,203 ms. The PRD target of 10,000 spans/s sustained was missed. These rates include the generator sharing one Node process with ingest and the writer. The fixture uses a local key resolver and inline payloads, so PostgreSQL authentication and object storage are excluded.
+
+| Rows | Query | p50 ms | p95 ms | p99 ms |
+|---:|---|---:|---:|---:|
+| 1,000,000 | Trace | 58.71 | 133.85 | 235.83 |
+| 1,000,000 | Hourly run count | 30.24 | 38.36 | 46.66 |
+| 10,000,000 | Trace | 79.77 | 136.59 | 146.17 |
+| 10,000,000 | Hourly run count | 42.37 | 76.64 | 80.52 |
+
+The separate smoke check had a 7,750.86 ms maximum for the hourly query at 100,000 rows. Small local samples can vary widely. These figures cover individual reads with background merges enabled. They do not measure a full page load.
 
 #### Local API-to-worker smoke check
 

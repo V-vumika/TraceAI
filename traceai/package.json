@@ -17,7 +17,8 @@
     "bench:mock-workflow": "node bench/chaos/mock-workflow.mjs",
     "bench:worker-crashes": "pnpm --filter @traceai/api exec tsx ../../bench/chaos/worker-crashes.cjs",
     "bench:check-crashes": "node bench/chaos/crash-invariants.cjs",
-    "bench:load-report": "node bench/k6/report.cjs"
+    "bench:load-report": "node bench/k6/report.cjs",
+    "bench:ingest": "pnpm --filter @traceai/ingest exec tsx ../../bench/ingest/spans.cjs"
   },
   "devDependencies": {
     "prettier": "^3.9.9",

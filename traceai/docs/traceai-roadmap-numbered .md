@@ -158,7 +158,7 @@
 - [x] **155.** Fix issues and rerun
 - [x] **156.** k6: steady run creation + webhook burst
 - [x] **157.** Measure latency, steps/sec, scheduling overhead
-- [ ] **158.** Span generator: ingest spans/sec + query latency at 1M and 10M rows
+- [x] **158.** Span generator: ingest spans/sec + query latency at 1M and 10M rows
 - [ ] **159.** Save raw results + hardware
 - [ ] **160.** 3 templates (ticket triage, Q&A bot, daily report)
 - [ ] **161.** Seed: demo workspace, templates, mock credential, dataset

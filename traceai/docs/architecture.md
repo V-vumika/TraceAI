@@ -1030,6 +1030,6 @@ Both arrival-rate scenarios provision a separate published workflow per invocati
 
 **Ingestion (`bench/ingest`):**
 - Synthetic OTLP generator → measure sustained spans/sec at the ingest service and trace-writer lag.
-- Load 10M / 50M spans → measure trace fetch and dashboard query latency.
+- [Task 158](./workflow.md#span-benchmark) uses the ingest HTTP route, Redis Stream and trace writer for throughput. It measures the API trace and dashboard readers with separate 1M and 10M ClickHouse fixtures. The PRD also lists 50M as a larger checkpoint.
 
 All results are written to `docs/benchmarks/*.md` with hardware specs and commands to reproduce them.
