@@ -100,7 +100,13 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
 
     const recoverJob = vi.fn().mockResolvedValue(true).mockResolvedValueOnce(false);
     const metrics = createSchedulerMetrics(async () => ({ wait: 0, active: 0 }));
-    await reconcileOnce({ recoverJob }, new AbortController().signal, tx, undefined, metrics.repairs);
+    await reconcileOnce(
+      { recoverJob },
+      new AbortController().signal,
+      tx,
+      undefined,
+      metrics.repairs,
+    );
     expect(recoverJob.mock.calls.map(([job]) => job)).toMatchObject(
       expect.arrayContaining([
         { runId: active, nodeId: 'lost', iteration: 0, attempt: 1 },
@@ -111,6 +117,12 @@ it('recovers due work, fences expired leases, and cancels runs past their deadli
       ]),
     );
     expect(recoverJob).toHaveBeenCalledTimes(5);
+    expect(
+      recoverJob.mock.calls
+        .filter(([, , expired]) => expired)
+        .map(([job]) => job.nodeId)
+        .sort(),
+    ).toEqual(['expired', 'expired-retry']);
     const text = await metrics.registry.metrics();
     expect(text).toContain('reconciler_repairs_total{kind="re_enqueued"} 4');
     expect(text).toContain('reconciler_repairs_total{kind="lease_expired"} 3');

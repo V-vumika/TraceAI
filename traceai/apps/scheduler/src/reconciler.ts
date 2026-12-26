@@ -165,7 +165,9 @@ export async function reconcileOnce(
       signal.throwIfAborted();
       if (job) {
         try {
-          if (await dispatcher.recoverJob(job, signal)) repairs?.inc({ kind: 're_enqueued' });
+          if (await dispatcher.recoverJob(job, signal, prepared.repair === 'lease_expired')) {
+            repairs?.inc({ kind: 're_enqueued' });
+          }
         } catch (error) {
           signal.throwIfAborted();
           console.warn('Scheduler could not recover step job', job, error);

@@ -64,7 +64,7 @@ export class StepDispatcher {
     }
   }
 
-  async enqueue(steps: StepDispatch[]): Promise<void> {
+  async enqueue(steps: StepDispatch[], front = false): Promise<void> {
     if (steps.length === 0) return;
     const timestamp = Date.now();
     const jobs = steps.map(({ retryAt, resumeAt, ...data }) => {
@@ -74,6 +74,7 @@ export class StepDispatcher {
         data,
         opts: {
           jobId: stepJobId(data),
+          ...(front && { lifo: true }),
           ...(scheduledAt && { timestamp, delay: Math.max(0, scheduledAt.getTime() - timestamp) }),
         },
       };
@@ -110,7 +111,7 @@ export class StepDispatcher {
     }
   }
 
-  async recoverJob(step: StepJob, signal: AbortSignal): Promise<boolean> {
+  async recoverJob(step: StepJob, signal: AbortSignal, expiredLease = false): Promise<boolean> {
     signal.throwIfAborted();
     const queue = this.getQueue();
     try {
@@ -118,19 +119,26 @@ export class StepDispatcher {
       const state = await job?.getState();
       signal.throwIfAborted();
       if (!job || state === 'unknown') {
-        await this.enqueue([step]);
+        await this.enqueue([step], expiredLease);
+        return true;
+      }
+      // Only a confirmed expired lease should jump the backlog. Ordinary reconciliation
+      // also visits healthy queued jobs and must preserve their FIFO order.
+      if (expiredLease && state === 'waiting') {
+        await job.changePriority({ priority: 0, lifo: true });
         return true;
       }
       if (state === 'failed' || state === 'completed') {
         try {
           await job.retry(state, { resetAttemptsMade: true, resetAttemptsStarted: true });
+          if (expiredLease) await job.changePriority({ priority: 0, lifo: true });
           return true;
         } catch (error) {
           const current = await job.getState();
           signal.throwIfAborted();
           if (current === state) throw error;
           if (current === 'unknown') {
-            await this.enqueue([step]);
+            await this.enqueue([step], expiredLease);
             return true;
           }
         }

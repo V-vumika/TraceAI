@@ -4,6 +4,7 @@ import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
 import type { ExecContext } from '@traceai/engine';
+import { MockProvider } from '@traceai/llm';
 import * as nodes from '@traceai/nodes';
 import * as telemetry from '@traceai/telemetry/spans';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -89,6 +90,18 @@ function captureSpanAttributes() {
     );
   return { span, ...attributes };
 }
+
+it('preserves the step key across mock provider retries', async () => {
+  const chat = vi.spyOn(MockProvider.prototype, 'chat');
+  const node = context('llm', { provider: 'mock', model: 'mock', prompt: 'Hello' });
+  for (const attempt of [1, 2]) {
+    await executeNode({ ...node, attempt });
+  }
+  expect(chat.mock.calls.map(([, options]) => options.idempotencyKey)).toEqual([
+    node.idempotencyKey,
+    node.idempotencyKey,
+  ]);
+});
 
 it('records model, token counts, and finish reason for OpenAI and safe mode', async () => {
   vi.stubEnv('TRACE_CAPTURE_LLM_CONTENT', 'false');

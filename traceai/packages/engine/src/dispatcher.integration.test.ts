@@ -54,6 +54,13 @@ it('delivers each ready step attempt once across repeated Redis publishes', asyn
     expect(await dispatcher.recoverJob(missingResume, signal)).toBe(true);
     expect(await queue.getWaitingCount()).toBe(2);
     expect(await queue.getJob(stepJobId(missingResume))).toMatchObject({ data: missingResume });
+    // A stalled job can already be waiting when PostgreSQL releases the expired lease.
+    expect(await dispatcher.recoverJob(missingResume, signal)).toBe(false);
+    expect((await queue.getWaiting())[0]?.id).toBe(stepJobId(completed));
+    expect(await dispatcher.recoverJob(missingResume, signal, true)).toBe(true);
+    const recovered = await worker.getNextJob(randomUUID(), { block: false });
+    expect(recovered?.id).toBe(stepJobId(missingResume));
+    expect(await queue.getWaitingCount()).toBe(1);
   } finally {
     await worker.close();
     await dispatcher.close();

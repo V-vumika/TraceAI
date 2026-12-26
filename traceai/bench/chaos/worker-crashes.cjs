@@ -5,6 +5,7 @@ const { createRequire } = require('node:module');
 const { resolve } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
+const { createMockService } = require('./mock-service.cjs');
 const {
   installStepSuccessLog,
   saveMockCalls,
@@ -49,25 +50,35 @@ function launch(name, args, cwd, env = process.env, startMessage) {
   return processHandle;
 }
 
-function launchWorker(slot, waitForStart = false) {
+function launchWorker(slot, chat) {
   const env = { ...process.env, PGAPPNAME: `chaos-worker-${slot}` };
   const counter = pathToFileURL(resolve(__dirname, 'count-mock-calls.cjs')).href;
   const preload = ['--import', 'tsx', '--import', counter];
-  if (waitForStart) {
-    return launch(
-      `worker ${slot + 1}`,
-      [
-        ...preload,
-        '--input-type=module',
-        '--eval',
-        "await import('./src/main.ts'); process.send('worker-started');",
-      ],
-      workerDirectory,
-      env,
-      'worker-started',
-    );
-  }
-  return launch(`worker ${slot + 1}`, [...preload, 'src/main.ts'], workerDirectory, env);
+  const worker = launch(
+    `worker ${slot + 1}`,
+    [
+      ...preload,
+      '--input-type=module',
+      '--eval',
+      "await import('./src/main.ts'); process.send('worker-started');",
+    ],
+    workerDirectory,
+    env,
+    'worker-started',
+  );
+  worker.child.on('message', async (message) => {
+    if (message === 'worker-started') return;
+    const { id, request, idempotencyKey } = message;
+    let response;
+    try {
+      response = { id, result: await chat(request, idempotencyKey) };
+    } catch (error) {
+      response = { id, error: error.message };
+    }
+    // The caller may have been killed while the provider was working.
+    if (worker.child.connected) worker.child.send(response, () => {});
+  });
+  return worker;
 }
 
 async function stopChildProcesses() {
@@ -79,7 +90,7 @@ async function stopChildProcesses() {
   );
 }
 
-async function runWithCrashes(benchmark, scheduler, workers, runCount, client) {
+async function runWithCrashes(benchmark, scheduler, workers, runCount, client, chat) {
   let started;
   let intervalMs;
   let nextCrashAt;
@@ -123,7 +134,7 @@ async function runWithCrashes(benchmark, scheduler, workers, runCount, client) {
     assert.ok(victim.child.kill('SIGKILL'), `Could not terminate worker ${slot + 1}`);
     await victim.exited;
     crashes++;
-    workers[slot] = launchWorker(slot);
+    workers[slot] = launchWorker(slot, chat);
     console.log(
       `Worker crash ${crashes} at ${elapsed}s (scheduled after ${intervalMs} ms). ` +
         `Replaced PID ${victim.child.pid} with ${workers[slot].child.pid}.`,
@@ -176,9 +187,13 @@ async function main() {
       ['--import', 'tsx', 'src/main.ts'],
       resolve(root, 'apps/scheduler'),
     );
+    const { MockProvider } = createRequire(resolve(workerDirectory, 'package.json'))(
+      '@traceai/llm',
+    );
+    const chat = createMockService(new MockProvider(), redis);
     const workers = [];
     for (let slot = 0; slot < workerCount; slot++) {
-      const worker = launchWorker(slot, true);
+      const worker = launchWorker(slot, chat);
       const ready = await Promise.race([
         worker.started,
         worker.exited,
@@ -199,7 +214,7 @@ async function main() {
 
     let crashes;
     try {
-      crashes = await runWithCrashes(benchmark, scheduler, workers, runCount, client);
+      crashes = await runWithCrashes(benchmark, scheduler, workers, runCount, client, chat);
     } finally {
       // Preserve evidence even if an API assertion or the workload deadline fails.
       await stopChildProcesses();

@@ -33,6 +33,7 @@ export type ChatRequest = {
 export type ChatOptions = {
   signal: AbortSignal;
   apiKey?: string;
+  idempotencyKey?: string;
 };
 
 export type ChatUsage = { inputTokens: number; outputTokens: number };

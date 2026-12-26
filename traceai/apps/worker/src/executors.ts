@@ -176,7 +176,7 @@ async function chat(
             temperature: config.temperature,
             maxTokens: config.maxTokens,
           },
-          { signal: context.signal, apiKey: token },
+          { signal: context.signal, apiKey: token, idempotencyKey: context.idempotencyKey },
         );
         if (result.model && !(token && result.model.includes(token))) {
           span.setAttribute('gen_ai.response.model', result.model);

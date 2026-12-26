@@ -3,17 +3,32 @@ const { resolve } = require('node:path');
 
 // This preload runs only in the crash harness's worker processes, including replacements.
 const fromWorker = createRequire(resolve(__dirname, '../../apps/worker/package.json'));
-const Redis = fromWorker('ioredis');
 const { MockProvider } = fromWorker('@traceai/llm');
-const redis = new Redis(process.env.REDIS_URL, {
-  maxRetriesPerRequest: 0,
-  autoResendUnfulfilledCommands: false,
-  commandTimeout: 5_000,
+const pending = new Map();
+let sequence = 0;
+process.on('message', ({ id, result, error }) => {
+  const call = pending.get(id);
+  if (!call) return;
+  pending.delete(id);
+  if (error) call.reject(new Error(error));
+  else call.resolve(result);
 });
-const chat = MockProvider.prototype.chat;
-MockProvider.prototype.chat = async function (request, options) {
-  // The two prompts include the node's operation and the run's unique ticket.
-  // Count at the mock boundary, independently of the later step completion transaction.
-  await redis.hincrby('traceai_bench:mock_calls', request.messages[0].content, 1);
-  return chat.call(this, request, options);
+
+// The provider lives in the parent, so killing a worker cannot erase its reply.
+MockProvider.prototype.chat = async function (request, { signal, idempotencyKey }) {
+  signal.throwIfAborted();
+  const id = ++sequence;
+  const abort = () => pending.get(id)?.reject(signal.reason);
+  try {
+    return await new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      signal.addEventListener('abort', abort, { once: true });
+      process.send({ id, request, idempotencyKey }, (error) => {
+        if (error) reject(error);
+      });
+    });
+  } finally {
+    signal.removeEventListener('abort', abort);
+    pending.delete(id);
+  }
 };
