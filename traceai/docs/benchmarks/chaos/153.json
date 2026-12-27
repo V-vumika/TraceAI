@@ -1,0 +1,31 @@
+{
+  "workload": {
+    "workflowId": "a339df35-1255-46e5-8ea6-5c5a92543359",
+    "versionId": "338a7e42-899e-4d9b-aeee-36364e3edd2b",
+    "runs": 1000,
+    "successfulSteps": 4000,
+    "mockOutputs": 2000,
+    "elapsedSeconds": 1989.1
+  },
+  "checks": {
+    "runs": 1000,
+    "terminal_runs": 1000,
+    "unsuccessful_runs": 0,
+    "invalid_versions": 0,
+    "expected_steps": 4000,
+    "missing_steps": 0,
+    "unexpected_steps": 0,
+    "incomplete_steps": 0,
+    "unexpected_attempts": 0,
+    "step_success_writes": 4000,
+    "duplicate_successes": 0,
+    "lost_successes": 0,
+    "unlogged_successes": 0,
+    "mock_keys": 2000,
+    "mock_calls": 2011,
+    "missing_calls": 0,
+    "unexpected_calls": 0,
+    "excess_calls": 11,
+    "recovery": null
+  }
+}

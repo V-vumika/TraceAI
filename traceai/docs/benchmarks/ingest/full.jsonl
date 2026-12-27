@@ -1,0 +1,3 @@
+{"spans":100000,"acceptedPerSec":4405,"persistedPerSec":2179,"drainMs":23203,"peakStreamBatches":776,"elapsedMs":45903}
+{"rows":1000000,"trace":{"samples":20,"p50Ms":58.71,"p95Ms":133.85,"p99Ms":235.83},"dashboard":{"samples":20,"p50Ms":30.24,"p95Ms":38.36,"p99Ms":46.66}}
+{"rows":10000000,"trace":{"samples":20,"p50Ms":79.77,"p95Ms":136.59,"p99Ms":146.17},"dashboard":{"samples":20,"p50Ms":42.37,"p95Ms":76.64,"p99Ms":80.52}}

@@ -1,0 +1,25 @@
+{
+  "runs": 554,
+  "completed": 0,
+  "unfinished": 554,
+  "workerSteps": 314,
+  "peakActiveRuns": 554,
+  "runLatencyMs": null,
+  "queueWaitMs": {
+    "p50": 117432,
+    "p95": 160922,
+    "p99": 172179
+  },
+  "windowSeconds": 221,
+  "stepsPerSecond": 1.42,
+  "peakQueuedSteps": 554,
+  "drainMs": null,
+  "scheduling": {
+    "samples": 314,
+    "upperMs": {
+      "p50": 100,
+      "p95": 1000,
+      "p99": 2500
+    }
+  }
+}

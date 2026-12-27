@@ -1,0 +1,15 @@
+{
+  "workload": {
+    "workflowId": "23c24158-d643-48b4-bf5b-112a25d9458a",
+    "versionId": "3d7a17e9-54ef-40d6-b234-ad033aa00eb7",
+    "runs": 1000,
+    "successfulSteps": 4000,
+    "mockOutputs": 2000,
+    "elapsedSeconds": 1224.28
+  },
+  "checks": {
+    "terminalRuns": 1000,
+    "stepSuccessWrites": 4000,
+    "duplicateSuccesses": 0
+  }
+}

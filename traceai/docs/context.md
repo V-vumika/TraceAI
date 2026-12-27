@@ -484,6 +484,8 @@ Common problems:
 
    Task 151 added `audit_logs` (PL-06). Workspace owners can read the initial owner membership, sensitive credential and API key changes, workflow publishes, gate settings changes, and gate evaluation starts and rejections. The API stores each entry with its action and keeps secrets and evaluation content out of the history. Migration `0030_workspace_audit_log` creates the table. Tests cover owner access, workspace isolation, pagination, and duplicate requests. See [Read the Workspace Audit Log](./workflow.md#b17-read-the-workspace-audit-log).
 
+   Task 159 archived [Week 8 benchmark evidence and hardware](./benchmarks/README.md). Keep the failed thresholds and incomplete batches visible. The saved load reports can be checked against the timing CSVs and histogram snapshots. Span latency records contain aggregate percentiles only.
+
    Task 158 added [pnpm bench:ingest](./workflow.md#span-benchmark). The local writer persisted 2,179 spans/s, below the 10,000 sustained target. Trace p95 was 133.85 ms at 1M rows and 136.59 ms at 10M. Hourly run-count p95 was 38.36 ms and 76.64 ms respectively. The larger PRD 50M checkpoint remains untested.
 
    Task 156 added [k6 load scenarios](./workflow.md#k6-load-scenarios). Local smoke tests accepted seven manual runs and six webhook deliveries with zero dropped iterations. Task 157 measured both profiles. Both missed offered load. Steady scheduling p95 exceeded 500 ms. All 60 admitted webhooks drained in 28.749 s after load ended. See [measurements and limits](./workflow.md#measure-a-k6-batch-task-157).
