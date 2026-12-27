@@ -646,6 +646,18 @@ Look up `workflow.published` by its version ID. Gate evaluation starts and rejec
 
 ---
 
+## Starter workflows
+
+Task 160 provides three editable examples in [workflowTemplates](../packages/nodes/src/templates.ts). Each entry has a stable slug, name, description, sampleInput and graph. Copy the graph into a new workflow draft and use its sampleInput as the test input. The editor test run uses the supplied input, even for webhook and schedule triggers. The last node previews a mock reply. No provider key or outbound action is required.
+
+| Slug | Example JSON input | What to inspect in the run |
+| --- | --- | --- |
+| ticket-triage | `{"ticket":"Checkout crashes on mobile"}` | The bug branch prepares an engineering draft. Try "Please refund this invoice" to see the billing reply. |
+| qa-bot | `{"question":"How do I replay a run?"}` | The built-in guide covers publishing, replay and webhooks. Unknown topics ask a teammate and show no citation. |
+| daily-report | `{"teams":[{"opened":1,"closed":3}]}` | The backlog changes by -2. With no teams field, the scheduled example uses 17 opened and 16 closed. |
+
+The first two graphs accept webhook payloads once published and configured. The Q&A result is visible on the run. Webhook delivery returns a run ID. The daily schedule fires at 09:00 UTC after publication. Edit the JavaScript nodes to change the keyword rules, local guide or example data. Keep the mock provider for offline previews. Seeding the demo workspace belongs to Task 161.
+
 ## Part C — End-to-End Example: Support Ticket Triage
 
 **Graph:**
