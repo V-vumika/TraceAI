@@ -17,7 +17,10 @@
     "postgres": "^3.4.7"
   },
   "devDependencies": {
+    "@traceai/crypto": "workspace:*",
+    "@traceai/nodes": "workspace:*",
     "@types/node": "^26.6.5",
+    "argon2": "^0.45.1",
     "dotenv": "^18.0.6",
     "drizzle-kit": "^0.31.4",
     "tsx": "^4.20.6",

@@ -938,7 +938,7 @@ services:
   prometheus / grafana:  (optional profile "monitoring")
 ```
 
-`pnpm dev` runs the apps natively with hot reload against the Compose data services. `pnpm db:migrate`, `pnpm ch:migrate`, and `pnpm seed` (demo workspace, templates, mock LLM credential) set up data.
+`pnpm dev` runs the apps natively with hot reload against the Compose data services. `pnpm db:migrate`, `pnpm ch:migrate`, and [`pnpm seed`](./workflow.md#seed-the-local-demo) (owner, workspace, template drafts, encrypted mock credential and Q&A dataset in a single database transaction) set up data.
 
 ### 13.2 Production (AWS reference)
 

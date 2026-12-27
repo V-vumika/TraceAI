@@ -646,6 +646,17 @@ Look up `workflow.published` by its version ID. Gate evaluation starts and rejec
 
 ---
 
+## Seed the local demo
+
+Use a migrated, disposable PostgreSQL database. Set `DATABASE_URL` and the same `MASTER_KEY` as the API and worker in the root `.env`. For a fresh installation, generate a key once with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` and keep it private. Preserve the existing key on an installed system.
+
+1. Run `pnpm db:migrate` and then `pnpm seed` from the project root. The package command `pnpm --filter @traceai/db seed` also works.
+2. To sign in locally as `demo@traceai.dev`, set a private `TRACEAI_DEMO_PASSWORD` (8–128 characters) before seeding. Leaving it blank creates a disabled login. Setting it later enables the original disabled demo account. Rerunning the seed preserves an active password.
+3. Open **TraceAI Demo Workspace** and choose a [starter workflow](#starter-workflows). All three are drafts. Test a draft with the JSON below. Publishing the daily report enables its schedule.
+4. **Demo mock LLM** is an encrypted placeholder in Credentials. Mock steps run locally without fetching a key. **Q&A guide checks** targets the Q&A bot and contains three expected replies for replay, publishing and an unknown question. Publish the Q&A draft before choosing a version for an evaluation.
+
+The command runs in one transaction and reuses the demo owner's existing workspace. It preserves edited drafts, credentials and dataset contents. A workspace name alone never grants access. Use an empty migrated test database for `TRACEAI_SEED_TEST_DATABASE_URL` and run `pnpm exec vitest run packages/db/src/demo-seed.integration.test.ts` to verify the seed inside a rolled-back transaction.
+
 ## Starter workflows
 
 Task 160 provides three editable examples in [workflowTemplates](../packages/nodes/src/templates.ts). Each entry has a stable slug, name, description, sampleInput and graph. Copy the graph into a new workflow draft and use its sampleInput as the test input. The editor test run uses the supplied input, even for webhook and schedule triggers. The last node previews a mock reply. No provider key or outbound action is required.
@@ -656,7 +667,7 @@ Task 160 provides three editable examples in [workflowTemplates](../packages/nod
 | qa-bot | `{"question":"How do I replay a run?"}` | The built-in guide covers publishing, replay and webhooks. Unknown topics ask a teammate and show no citation. |
 | daily-report | `{"teams":[{"opened":1,"closed":3}]}` | The backlog changes by -2. With no teams field, the scheduled example uses 17 opened and 16 closed. |
 
-The first two graphs accept webhook payloads once published and configured. The Q&A result is visible on the run. Webhook delivery returns a run ID. The daily schedule fires at 09:00 UTC after publication. Edit the JavaScript nodes to change the keyword rules, local guide or example data. Keep the mock provider for offline previews. Seeding the demo workspace belongs to Task 161.
+The first two graphs accept webhook payloads once published and configured. The Q&A result is visible on the run. Webhook delivery returns a run ID. The daily schedule fires at 09:00 UTC after publication. Edit the JavaScript nodes to change the keyword rules, local guide or example data. Keep the mock provider for offline previews. Run [the demo seed](#seed-the-local-demo) to create these drafts in PostgreSQL.
 
 ## Part C — End-to-End Example: Support Ticket Triage
 

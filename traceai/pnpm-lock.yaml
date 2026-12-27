@@ -508,14 +508,23 @@ importers:
         version: link:../telemetry
       drizzle-orm:
         specifier: ^0.44.5
-        version: 0.44.7(postgres@3.4.9)
+        version: 0.44.7(@opentelemetry/api@1.10.0)(postgres@3.4.9)
       postgres:
         specifier: ^3.4.7
         version: 3.4.9
     devDependencies:
+      '@traceai/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@traceai/nodes':
+        specifier: workspace:*
+        version: link:../nodes
       '@types/node':
         specifier: ^26.6.5
         version: 26.6.5
+      argon2:
+        specifier: ^0.45.1
+        version: 0.45.1
       dotenv:
         specifier: ^18.0.6
         version: 18.0.6
@@ -9642,6 +9651,11 @@ snapshots:
       '@esbuild-kit/esm-loader': 2.6.5
       esbuild: 0.25.12
       tsx: 4.23.15
+
+  drizzle-orm@0.44.7(@opentelemetry/api@1.10.0)(postgres@3.4.9):
+    optionalDependencies:
+      '@opentelemetry/api': 1.10.0
+      postgres: 3.4.9
 
   drizzle-orm@0.44.7(postgres@3.4.9):
     optionalDependencies:
