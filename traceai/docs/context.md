@@ -308,7 +308,7 @@ CORS allows `http://localhost:3000` with credentials and methods GET, POST, PUT,
 | `/runs` | Workspace run table with filters and Previous / Next controls. Run IDs open the existing run detail view. |
 
 Editor details:
-- **Canvas:** pan, zoom, minimap, snap-to-grid (16 px), shortcuts (Delete, Ctrl+A, Ctrl+D), drag from palette, connection rules, problems list with click-to-focus.
+- **Canvas:** pan, zoom, minimap, snap-to-grid (16 px), drag from palette, connection rules, problems list with click-to-focus. Delete or Backspace removes the selection. Ctrl+A selects all nodes and Ctrl+D duplicates selected nodes and their internal connections. On macOS, Command also works for both shortcuts.
 - **Graph store (Zustand):** nodes, edges, selection, `addNode`, `duplicateSelected`, `updateNodeConfig`, `updateNodeSettings`, `loadGraph`.
 - **Settings panel:** forms are generated from each node's Zod schema (`z.toJSONSchema` into `lib/config-fields.ts`). Monaco for `code` and `headers`. A Monaco-based expression editor with `{{ }}` autocomplete for `prompt`, `url`, `body`, `expression`. A "Common settings" section (timeout, retries, continue on error) for non-trigger nodes. Invalid values are still saved so the validator can flag them.
 - **Autosave:** the store is watched, the graph is serialized without UI-only fields and without run status, saved with `PATCH` after 1 s of quiet, retried after 5 s on failure, and flushed on leaving the page. Save status shows in the editor.

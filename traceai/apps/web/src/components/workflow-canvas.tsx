@@ -21,6 +21,7 @@ import { NODE_DRAG_TYPE, nodeCatalog } from '@/lib/node-catalog';
 import { useGraphStore } from '@/stores/graph-store';
 
 const GRID = 16;
+const deleteKeys = ['Delete', 'Backspace'];
 
 const nodeTypes = { workflow: WorkflowNode };
 
@@ -110,6 +111,7 @@ function Canvas() {
   return (
     <div className="h-full w-full">
       <ReactFlow
+        deleteKeyCode={deleteKeys}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}

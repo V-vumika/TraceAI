@@ -24,7 +24,7 @@
 - [x] **21.** Catch up on slipped work
 - [x] **22.** React Flow canvas: pan, zoom, minimap, snap-to-grid
 - [x] **23.** Zustand graph store (nodes, edges, selection)
-- [x]**24.** Delete / select-all / duplicate shortcuts
+- [x] **24.** Delete / select-all / duplicate shortcuts
 - [x] **25.** Node palette grouped by category
 - [x] **26.** Drag node from palette to canvas
 - [x] **27.** Custom node component with handles and status badge
