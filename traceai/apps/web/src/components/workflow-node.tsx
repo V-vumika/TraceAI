@@ -98,12 +98,26 @@ export function WorkflowNodeCard({
         </span>
       </div>
 
-      <Handle
-        type="source"
-        position={Position.Right}
-        style={handleStyle}
-        isConnectable={connectable}
-      />
+      {data.nodeType === 'condition' ? (
+        (['true', 'false'] as const).map((branch) => (
+          <Handle
+            key={branch}
+            id={branch}
+            type="source"
+            position={Position.Right}
+            style={{ ...handleStyle, top: branch === 'true' ? '25%' : '75%' }}
+            title={branch}
+            isConnectable={connectable}
+          />
+        ))
+      ) : (
+        <Handle
+          type="source"
+          position={Position.Right}
+          style={handleStyle}
+          isConnectable={connectable}
+        />
+      )}
     </div>
   );
 }

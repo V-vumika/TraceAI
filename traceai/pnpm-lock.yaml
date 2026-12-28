@@ -508,7 +508,7 @@ importers:
         version: link:../telemetry
       drizzle-orm:
         specifier: ^0.44.5
-        version: 0.44.7(@opentelemetry/api@1.10.0)(postgres@3.4.9)
+        version: 0.44.7(postgres@3.4.9)
       postgres:
         specifier: ^3.4.7
         version: 3.4.9
@@ -9651,11 +9651,6 @@ snapshots:
       '@esbuild-kit/esm-loader': 2.6.5
       esbuild: 0.25.12
       tsx: 4.23.15
-
-  drizzle-orm@0.44.7(@opentelemetry/api@1.10.0)(postgres@3.4.9):
-    optionalDependencies:
-      '@opentelemetry/api': 1.10.0
-      postgres: 3.4.9
 
   drizzle-orm@0.44.7(postgres@3.4.9):
     optionalDependencies:

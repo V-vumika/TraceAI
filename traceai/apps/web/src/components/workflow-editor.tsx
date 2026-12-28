@@ -8,6 +8,7 @@ import { NodePalette } from '@/components/node-palette';
 import { PublishButton } from '@/components/publish-button';
 import { VersionHistory } from '@/components/version-history';
 import { WorkflowCanvas } from '@/components/workflow-canvas';
+import { workflowTemplates } from '@traceai/nodes';
 import { TestRunButton } from '@/components/test-run-button';
 import {
   ApiError,
@@ -41,7 +42,14 @@ function CenteredMessage({ text }: { text: string }) {
   );
 }
 
-export function WorkflowEditor({ workflowId }: { workflowId: string }) {
+export function WorkflowEditor({
+  workflowId,
+  templateSlug,
+}: {
+  workflowId: string;
+  templateSlug?: string | undefined;
+}) {
+  const template = workflowTemplates.find((item) => item.slug === templateSlug);
   const router = useRouter();
   const loadGraph = useGraphStore((state) => state.loadGraph);
 
@@ -137,7 +145,7 @@ export function WorkflowEditor({ workflowId }: { workflowId: string }) {
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <VersionHistory key={workflowId} workflowId={workflowId} onRestore={restoreVersion} />
-            <TestRunButton workflowId={workflowId} />
+            <TestRunButton workflowId={workflowId} sampleInput={template?.sampleInput} />
             <PublishButton key={`publish-${workflowId}`} workflowId={workflowId} />
           </div>
         </div>

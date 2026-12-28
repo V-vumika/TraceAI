@@ -162,7 +162,7 @@
 - [x] **159.** Save raw results + hardware
 - [x] **160.** 3 templates (ticket triage, Q&A bot, daily report)
 - [x] **161.** Seed: demo workspace, templates, mock credential, dataset
-- [ ] **162.** New user runs a template in under 5 min
+- [x] **162.** New user runs a template in under 5 min
 - [ ] **163.** README: pitch, GIFs, architecture diagram, quick start, benchmarks
 - [ ] **164.** docs/benchmarks with reproduce commands
 - [ ] **165.** Deploy on VPS (Compose + Caddy) or AWS

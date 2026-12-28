@@ -7,13 +7,19 @@ import { ApiError, apiFetch } from '@/lib/api';
 import { serializeGraph } from '@/lib/graph-serialize';
 import { useGraphStore } from '@/stores/graph-store';
 
-export function TestRunButton({ workflowId }: { workflowId: string }) {
+export function TestRunButton({
+  workflowId,
+  sampleInput,
+}: {
+  workflowId: string;
+  sampleInput?: Record<string, unknown> | undefined;
+}) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef(false);
   const titleId = useId();
   const inputId = useId();
-  const [sample, setSample] = useState('{}');
+  const [sample, setSample] = useState(() => JSON.stringify(sampleInput ?? {}, null, 2));
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
 
@@ -67,7 +73,10 @@ export function TestRunButton({ workflowId }: { workflowId: string }) {
           <div className="space-y-1">
             <h2 id={titleId} className="text-lg font-semibold">Test run</h2>
             <p className="text-sm text-muted-foreground">
-              Run the current draft with sample input. Configured nodes can call external services.
+              {sampleInput
+                ? 'Edit the example or run it as shown.'
+                : 'Run the current draft with sample input.'}{' '}
+              Configured nodes can call external services.
             </p>
           </div>
           <div className="space-y-2">

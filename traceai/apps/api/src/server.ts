@@ -54,7 +54,7 @@ import { finishGatedPublish, latestPublishedVersion, publishVersion, readEnabled
 import argon2 from "argon2";
 import jwt from "jsonwebtoken";
 import fastifyCors from "@fastify/cors";
-import { nodeDefinitions } from "@traceai/nodes";
+import { nodeDefinitions, workflowTemplates } from "@traceai/nodes";
 
 // ---------------------------------------------------------------------------
 // Type augmentation (fixes TS2339 for `app.authenticate` and `request.user.sub`)
@@ -133,6 +133,7 @@ const uuidSchema = z.uuid();
 const versionDiffParams = z.object({ a: uuidSchema, b: uuidSchema });
 
 const createWorkflowSchema = z.object({
+  templateSlug: z.enum(workflowTemplates.map((item) => item.slug)).optional(),
   name: z.string().trim().min(2).max(100),
   description: z.string().trim().max(500).optional(),
 });
@@ -1152,14 +1153,15 @@ app.post(
       });
     }
 
+    const template = workflowTemplates.find((item) => item.slug === parsed.data.templateSlug);
     const [workflow] = await db
       .insert(workflows)
       .values({
         workspaceId,
         name: parsed.data.name,
-        description: parsed.data.description,
+        description: parsed.data.description ?? template?.description,
         definition: emptyGraph,
-        draftGraph: emptyGraph,
+        draftGraph: template?.graph ?? emptyGraph,
       })
       .returning();
 

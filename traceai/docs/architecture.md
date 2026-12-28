@@ -940,6 +940,8 @@ services:
 
 `pnpm dev` runs the apps natively with hot reload against the Compose data services. `pnpm db:migrate`, `pnpm ch:migrate`, and [`pnpm seed`](./workflow.md#seed-the-local-demo) (owner, workspace, template drafts, encrypted mock credential and Q&A dataset in a single database transaction) set up data.
 
+[First template run](./workflow.md#a1-onboarding) uses the authenticated workflow creation route. POST /workspaces/:workspaceId/workflows accepts an optional templateSlug from @traceai/nodes. After the owner or member check, a single insert copies the selected graph into draftGraph and keeps the published definition empty. An unknown slug returns 400. Without a slug the draft is blank. The editor reads the matching sample from the shared catalog and submits the current graph through the existing test-run endpoint.
+
 ### 13.2 Production (AWS reference)
 
 ```

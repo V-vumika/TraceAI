@@ -15,6 +15,7 @@ import {
   withRunEvents,
 } from "@traceai/db";
 import * as telemetry from "@traceai/telemetry/spans";
+import { workflowTemplates } from "@traceai/nodes";
 import { app } from "./server";
 import { persistRun } from "./runs";
 import { StepDispatcher } from "@traceai/engine";
@@ -136,6 +137,31 @@ describe("Workflow routes", () => {
 
     // Read it back from the database instead of trusting the create response.
     expect(await readDraft()).toEqual({ nodes: [], edges: [] });
+  });
+
+  it("copies a starter into a private draft and rejects unknown templates", async () => {
+    const create = (headers: AuthHeaders, templateSlug: string) => app.inject({
+      method: "POST",
+      url: `/workspaces/${workspaceId}/workflows`,
+      headers,
+      payload: { name: "Starter test", templateSlug },
+    });
+    expect((await create(stranger, "qa-bot")).statusCode).toBe(403);
+    expect((await create(owner, "unknown")).statusCode).toBe(400);
+    const saved = await create(owner, "qa-bot");
+    expect(saved.statusCode).toBe(201);
+    const { workflow } = saved.json();
+    expect(workflow.workspaceId).toBe(workspaceId);
+    expect(workflow.definition).toEqual({ nodes: [], edges: [] });
+    const read = await app.inject({
+      method: "GET",
+      url: `/workflows/${workflow.id}`,
+      headers: owner,
+    });
+    expect(read.statusCode).toBe(200);
+    const template = workflowTemplates.find((item) => item.slug === "qa-bot");
+    expect(template).toBeDefined();
+    expect(read.json().workflow.draftGraph).toEqual(template?.graph);
   });
 
   it("lists the workspaces of the user", async () => {

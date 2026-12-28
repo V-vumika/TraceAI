@@ -36,10 +36,10 @@ export function fetchWorkflows(workspaceId: string) {
   );
 }
 
-export function createWorkflow(workspaceId: string, name: string) {
+export function createWorkflow(workspaceId: string, name: string, templateSlug?: string) {
   return apiFetch<WorkflowResponse>(`/workspaces/${workspaceId}/workflows`, {
     method: 'POST',
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, templateSlug }),
   });
 }
 

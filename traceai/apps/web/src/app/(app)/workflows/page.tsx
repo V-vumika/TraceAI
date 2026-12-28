@@ -1,5 +1,6 @@
 'use client';
 
+import { workflowTemplates } from '@traceai/nodes';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
@@ -63,10 +64,14 @@ export default function WorkflowsPage() {
   });
 
   const createMutation = useMutation({
-    mutationFn: () => createWorkflow(workspaceId, 'Untitled workflow'),
-    onSuccess: (data) => {
+    mutationFn: (slug?: string) => {
+      const template = workflowTemplates.find((item) => item.slug === slug);
+      return createWorkflow(workspaceId, template?.name ?? 'Untitled workflow', slug);
+    },
+    onSuccess: (data, slug) => {
       void queryClient.invalidateQueries({ queryKey: ['workflows'] });
-      router.push(`/workflows/${data.workflow.id}`);
+      const sample = slug ? '?template=' + encodeURIComponent(slug) : '';
+      router.push(`/workflows/${data.workflow.id}${sample}`);
     },
   });
 
@@ -93,6 +98,7 @@ export default function WorkflowsPage() {
   }
 
   const workflows = workflowsQuery.data.workflows;
+  const blankLabel = workflows.length ? 'New workflow' : 'Blank workflow';
 
   return (
     <main className="mx-auto w-full max-w-4xl space-y-6 p-6">
@@ -108,26 +114,45 @@ export default function WorkflowsPage() {
           <Button asChild variant="outline"><Link href="/runs">Runs</Link></Button>
           <Button asChild variant="outline"><Link href="/datasets">Datasets</Link></Button>
           <Button onClick={() => createMutation.mutate()} disabled={createMutation.isPending}>
-            {createMutation.isPending ? 'Creating...' : 'New workflow'}
+            {createMutation.isPending && !createMutation.variables ? 'Creating...' : blankLabel}
           </Button>
         </div>
       </div>
 
       {createMutation.isError && (
-        <p className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive">
           {createMutation.error.message}
         </p>
       )}
 
       {workflows.length === 0 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>No workflows yet</CardTitle>
-            <CardDescription>
-              Click New workflow to build your first one.
-            </CardDescription>
-          </CardHeader>
-        </Card>
+        <section aria-labelledby="starter-title" className="space-y-4">
+          <div>
+            <h2 id="starter-title" className="text-lg font-semibold">Start from a template</h2>
+            <p className="text-sm text-muted-foreground">
+              Open an editable draft, then choose Test run. Sample data and a mock model are ready. No API key needed.
+            </p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-3">
+            {workflowTemplates.map(({ slug, name, description }) => (
+              <Card key={slug} className="flex flex-col justify-between">
+                <CardHeader>
+                  <CardTitle>{name}</CardTitle>
+                  <CardDescription>{description}</CardDescription>
+                </CardHeader>
+                <Button
+                  className="mx-6"
+                  disabled={createMutation.isPending}
+                  onClick={() => createMutation.mutate(slug)}
+                >
+                  {createMutation.isPending && createMutation.variables === slug
+                    ? 'Creating...'
+                    : 'Use ' + name}
+                </Button>
+              </Card>
+            ))}
+          </div>
+        </section>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
           {workflows.map((workflow) => (
