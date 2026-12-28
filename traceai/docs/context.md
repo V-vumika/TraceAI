@@ -490,6 +490,8 @@ Common problems:
 
    Task 164 added [benchmark reproduction commands](./benchmarks/README.md#reproduce-the-measurements) for worker recovery, k6, span ingestion and dashboard reads. The offline check verifies saved results without starting services.
 
+   Task 165 is open. The [single VPS setup](./workflow.md#single-vps-with-caddy-task-165) uses Compose and Caddy. A live deployment and HTTPS workflow check are pending.
+
    Task 160 added [three starter workflows](./workflow.md#starter-workflows) in @traceai/nodes. Use workflowTemplates and copy each graph for an independent draft. The webhook examples use ticket and question inputs. The daily schedule uses sample counts at 09:00 UTC. All three use the mock provider. Task 161 added [pnpm seed](./workflow.md#seed-the-local-demo) for the demo owner, three drafts, one encrypted mock credential and three Q&A checks. Set MASTER_KEY for encryption and TRACEAI_DEMO_PASSWORD to enable local login. Repeated seeds preserve existing drafts, passwords and dataset edits.
 
    Task 159 archived [Week 8 benchmark evidence and hardware](./benchmarks/README.md). Keep the failed thresholds and incomplete batches visible. The saved load reports can be checked against the timing CSVs and histogram snapshots. Span latency records contain aggregate percentiles only.

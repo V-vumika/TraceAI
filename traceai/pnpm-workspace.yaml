@@ -9,3 +9,9 @@ allowBuilds:
   msgpackr-extract: false
   # ProtobufJS ships its runtime. Its postinstall only checks version ranges.
   protobufjs: false
+
+# Keep Drizzle SQL types identical across workspaces regardless of optional peer visibility.
+packageExtensions:
+  'drizzle-orm@0.44.7':
+    dependencies:
+      '@opentelemetry/api': '1.10.0'

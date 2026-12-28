@@ -162,6 +162,8 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+packageExtensionsChecksum: sha256-76XZep5cJSEz/mSDj8KHIAKpJgZdHkT24ryj3z56K3g=
+
 importers:
 
   .:
@@ -9653,6 +9655,8 @@ snapshots:
       tsx: 4.23.15
 
   drizzle-orm@0.44.7(postgres@3.4.9):
+    dependencies:
+      '@opentelemetry/api': 1.10.0
     optionalDependencies:
       postgres: 3.4.9
 

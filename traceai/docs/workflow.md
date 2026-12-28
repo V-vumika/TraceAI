@@ -859,6 +859,51 @@ The benchmark uses the app migrations and loads 1,555,200 synthetic spans into a
 
 ### D4. Release & Environments
 
+#### Single VPS with Caddy (Task 165)
+
+Use a dedicated Linux VPS with Docker Engine, Compose v2 and OpenSSL. Work in `traceai/` on the server. Point both your web hostname and its `api.` subdomain to this server. For example, use `demo.example.org` and `api.demo.example.org`. Allow inbound TCP 80 and 443 for Caddy and restrict SSH to the operator. Keep the demo private to testers until Task 166.
+
+In Bash, replace the sample hostname. Run this once for a new installation. Store an encrypted backup of the file separately. Losing the master key prevents access to stored credentials.
+
+```bash
+(
+  set -eu
+  umask 077
+  set -C
+  {
+    echo 'DOMAIN=demo.example.org'
+    for name in POSTGRES_PASSWORD CLICKHOUSE_PASSWORD MINIO_ROOT_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET INGEST_INTERNAL_TOKEN
+    do
+      echo "$name=$(openssl rand -hex 32)"
+    done
+    echo "MASTER_KEY=$(openssl rand -base64 32)"
+  } > deploy/.env
+)
+```
+
+Keep the same secrets on upgrades. The web build embeds the API hostname, so rebuild when the domain changes. Validate the file before starting. The migration service runs once before the backend starts.
+
+```bash
+dc() { docker compose --env-file deploy/.env -f deploy/compose.yml "$@"; }
+dc config --quiet
+dc build migrate web
+dc up -d
+dc ps -a
+dc logs --tail=30 migrate caddy
+```
+
+Expect migration exit 0 and a healthy API. ClickHouse runs the SQL directory only when its volume is new. For upgrades, back up the databases and apply any new ClickHouse migrations in filename order before switching workloads. Keep the previous release and matching backups available for rollback. Use `dc down` to stop the stack while retaining volumes.
+
+After DNS and certificate issuance, set the hostname below to the same value as above.
+
+```bash
+domain=demo.example.org
+curl -fsS "https://api.$domain/health"
+curl -fsS -o /dev/null "https://$domain/login"
+```
+
+Open the web address, sign up, log in and test Ticket triage. Confirm live progress, a successful run and a readable trace. Reload to check session refresh. Check `dc logs --tail=50 api worker scheduler ingest writer` if a run stalls or spans are missing. Record the deployed revision, URLs and smoke results before marking Task 165 complete.
+
 | Env | Purpose | Data |
 |-----|---------|------|
 | local | Docker Compose full stack | seed data, mock LLM |

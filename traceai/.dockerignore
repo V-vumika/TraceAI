@@ -1,0 +1,13 @@
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+**/coverage
+**/.env*
+**/*.pem
+**/*.key
+**/.npmrc
+**/.git
+docs
+bench
+deploy

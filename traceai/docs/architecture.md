@@ -944,6 +944,8 @@ services:
 
 ### 13.2 Production (AWS reference)
 
+The [single VPS option](./workflow.md#single-vps-with-caddy-task-165) uses [Compose](../deploy/compose.yml) and [Caddy](../deploy/Caddyfile). Caddy routes the web hostname to Next.js and its API subdomain to Fastify, including live WebSocket connections. Only Caddy publishes ports. PostgreSQL, Redis, ClickHouse, MinIO and TLS certificates use named volumes on the host.
+
 ```
 Route 53 → CloudFront (web static) → ALB
 ALB → ECS Fargate services: web, api, ingest

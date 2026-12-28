@@ -1,0 +1,171 @@
+name: traceai-vps
+
+x-db: &db
+  DATABASE_URL: postgresql://traceai:${POSTGRES_PASSWORD:?required}@postgres:5432/traceai
+
+x-runtime: &runtime
+  <<: *db
+  REDIS_HOST: redis
+  WEB_ORIGIN: https://${DOMAIN:?required}
+  INGEST_INTERNAL_TOKEN: ${INGEST_INTERNAL_TOKEN:?required}
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://ingest:4318/v1/traces
+
+x-analytics: &analytics
+  CLICKHOUSE_HOST: clickhouse
+  CLICKHOUSE_USER: traceai
+  CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?required}
+
+x-storage: &storage
+  <<: *db
+  REDIS_HOST: redis
+  MINIO_ENDPOINT: http://minio:9000
+  MINIO_ROOT_USER: traceai
+  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
+
+x-service: &service
+  image: traceai-runtime:local
+  restart: unless-stopped
+  init: true
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: traceai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "traceai"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes: [queue:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    restart: unless-stopped
+    mem_limit: 1536m
+    command: ["--", "--max_server_memory_usage=1342177280", "--memory_worker_period_ms=100", "--memory_worker_correct_memory_tracker=1"]
+    environment:
+      CLICKHOUSE_USER: traceai
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?required}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - analytics:/var/lib/clickhouse
+      - ../packages/clickhouse/migrations:/docker-entrypoint-initdb.d:ro
+
+  minio:
+    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
+    restart: unless-stopped
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: traceai
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
+    volumes: [objects:/data]
+
+  migrate:
+    image: traceai-runtime:local
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: workspace
+    environment: *db
+    command: ["pnpm", "db:migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *service
+    working_dir: /workspace/apps/api
+    command: ["pnpm", "exec", "tsx", "src/server.ts"]
+    environment:
+      <<: [*runtime, *analytics]
+      HOST: 0.0.0.0
+      INGEST_INTERNAL_URL: http://ingest:4318
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?required}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?required}
+      MASTER_KEY: ${MASTER_KEY:?required}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      retries: 12
+
+  worker:
+    <<: *service
+    working_dir: /workspace/apps/worker
+    command: ["pnpm", "start"]
+    environment:
+      <<: *runtime
+      MASTER_KEY: ${MASTER_KEY:?required}
+
+  scheduler:
+    <<: *service
+    working_dir: /workspace/apps/scheduler
+    command: ["pnpm", "start"]
+    environment:
+      <<: [*runtime, *analytics]
+
+  ingest:
+    <<: *service
+    working_dir: /workspace/apps/ingest
+    command: ["pnpm", "start"]
+    environment:
+      <<: *storage
+      INGEST_HOST: 0.0.0.0
+      INGEST_INTERNAL_TOKEN: ${INGEST_INTERNAL_TOKEN:?required}
+
+  writer:
+    <<: *service
+    working_dir: /workspace/apps/ingest
+    command: ["pnpm", "start:writer"]
+    environment:
+      <<: [*storage, *analytics]
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: frontend
+      args:
+        NEXT_PUBLIC_API_URL: https://api.${DOMAIN:?required}
+    restart: unless-stopped
+    init: true
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?required}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_started
+
+volumes:
+  pg:
+  queue:
+  analytics:
+  objects:
+  certificates:
+  config:
