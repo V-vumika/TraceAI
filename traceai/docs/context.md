@@ -486,6 +486,8 @@ Common problems:
 
    Task 162 verified the [first template run](./workflow.md#a1-onboarding) in a new owner workspace in 14.3 seconds with Playwright and a warm local server. The empty list offers all three mock starters and blank creation. The editor uses the template slug to prefill editable test JSON. No seed or real credential is required.
 
+   Task 163 updated the [repository README](../../README.md) with two Ticket triage GIFs, local setup, an architecture diagram and [benchmark results](../../README.md#benchmarks). The workspace README links to the same guide. The results include missed load targets and link to the saved measurements.
+
    Task 160 added [three starter workflows](./workflow.md#starter-workflows) in @traceai/nodes. Use workflowTemplates and copy each graph for an independent draft. The webhook examples use ticket and question inputs. The daily schedule uses sample counts at 09:00 UTC. All three use the mock provider. Task 161 added [pnpm seed](./workflow.md#seed-the-local-demo) for the demo owner, three drafts, one encrypted mock credential and three Q&A checks. Set MASTER_KEY for encryption and TRACEAI_DEMO_PASSWORD to enable local login. Repeated seeds preserve existing drafts, passwords and dataset edits.
 
    Task 159 archived [Week 8 benchmark evidence and hardware](./benchmarks/README.md). Keep the failed thresholds and incomplete batches visible. The saved load reports can be checked against the timing CSVs and histogram snapshots. Span latency records contain aggregate percentiles only.

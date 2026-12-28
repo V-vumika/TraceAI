@@ -163,7 +163,7 @@
 - [x] **160.** 3 templates (ticket triage, Q&A bot, daily report)
 - [x] **161.** Seed: demo workspace, templates, mock credential, dataset
 - [x] **162.** New user runs a template in under 5 min
-- [ ] **163.** README: pitch, GIFs, architecture diagram, quick start, benchmarks
+- [x] **163.** README: pitch, GIFs, architecture diagram, quick start, benchmarks
 - [ ] **164.** docs/benchmarks with reproduce commands
 - [ ] **165.** Deploy on VPS (Compose + Caddy) or AWS
 - [ ] **166.** Protect demo: invite-only or rate limits, mock LLM default
