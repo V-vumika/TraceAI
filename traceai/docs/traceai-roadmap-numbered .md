@@ -164,7 +164,7 @@
 - [x] **161.** Seed: demo workspace, templates, mock credential, dataset
 - [x] **162.** New user runs a template in under 5 min
 - [x] **163.** README: pitch, GIFs, architecture diagram, quick start, benchmarks
-- [ ] **164.** docs/benchmarks with reproduce commands
+- [x] **164.** docs/benchmarks with reproduce commands
 - [ ] **165.** Deploy on VPS (Compose + Caddy) or AWS
 - [ ] **166.** Protect demo: invite-only or rate limits, mock LLM default
 - [ ] **167.** 3-5 min demo: build, fail, trace, replay, eval, gated publish

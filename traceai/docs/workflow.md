@@ -725,7 +725,7 @@ jobs:
 - **Integration:** each node executor against mocked external APIs (msw / nock).
 - **E2E:** core user journeys A2–A9 in Playwright.
 - **Load:** k6 scenarios (run creation rate, concurrent runs, webhook burst).
-- **Saved evidence:** [Week 8 results and hardware](./benchmarks/README.md) includes the failed arrival thresholds, partial steady run, crash recovery samples and span measurements.
+- **Saved evidence:** [Week 8 results and hardware](./benchmarks/README.md) includes the failed arrival thresholds, partial steady run, crash recovery samples and span measurements. Use the [reproduction commands](./benchmarks/README.md#reproduce-the-measurements) for isolated runs or offline checks.
 - **Chaos:** the local harness replaces randomly selected workers during 1,000 or more runs and checks for lost or duplicated steps.
 - **Ingestion benchmark:** [Task 158 span benchmark](#span-benchmark) measures OTLP ingestion and reads at 1M and 10M rows. The PRD also calls for a separate 50M scale test.
 
