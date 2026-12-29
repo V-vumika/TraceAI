@@ -23,6 +23,7 @@ This document describes **how things flow**: what users do step by step, and wha
 1. User opens the canvas (blank or template).
 2. Drags a **Trigger** node (Manual / Webhook / Schedule) onto the canvas.
 3. Drags further nodes from the library (LLM, Condition, HTTP, …) and connects them with edges.
+   Drag from the output dot on the right to the next node's input dot or the card itself. For a Condition, start from the **true** or **false** output. Wait for **Saved** before reloading the draft.
 4. Clicks a node → the **config panel** opens (form generated from the node's schema).
 5. Fills fields; uses `{{ }}` expressions with autocomplete to reference upstream outputs, e.g. `{{nodes.classify.output.label}}`, `{{trigger.body.email}}`.
 6. Selects a credential for nodes that need one (LLM, HTTP with auth, Slack, Email).

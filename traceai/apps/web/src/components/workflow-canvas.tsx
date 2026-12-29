@@ -11,6 +11,7 @@ import {
   useReactFlow,
   type Connection,
   type Edge,
+  type OnConnectEnd,
   type OnSelectionChangeParams,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -60,6 +61,25 @@ function Canvas() {
       useGraphStore.getState();
     return getConnectionError(connection, currentNodes, currentEdges) === null;
   }, []);
+
+  // React Flow only calls onConnect when the drag ends near a handle.
+  const handleConnectEnd: OnConnectEnd = (event, { fromHandle, toHandle, isValid }) => {
+    if (isValid || toHandle || fromHandle?.type !== 'source') return;
+
+    const point = 'changedTouches' in event ? event.changedTouches[0] : event;
+    if (!point) return;
+    const node = document.elementFromPoint(point.clientX, point.clientY)?.closest('.react-flow__node');
+    const target = node?.querySelector<HTMLElement>('.react-flow__handle.target.connectable.connectableend');
+    if (!target?.dataset.nodeid) return;
+
+    const connection = {
+      source: fromHandle.nodeId,
+      sourceHandle: fromHandle.id ?? null,
+      target: target.dataset.nodeid,
+      targetHandle: target.dataset.handleid ?? null,
+    };
+    if (isValidConnection(connection)) onConnect(connection);
+  };
 
   function handleDragOver(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
@@ -118,6 +138,7 @@ function Canvas() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        onConnectEnd={handleConnectEnd}
         isValidConnection={isValidConnection}
         onSelectionChange={handleSelectionChange}
         onDragOver={handleDragOver}
