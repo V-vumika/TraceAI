@@ -139,9 +139,12 @@ export function WorkflowEditor({
     <div className="relative flex h-screen w-full">
       <NodePalette />
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
-          <p role="status" className="min-w-0 break-words text-xs">
-            {query.data.workflow.name} · {statusText[status]}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card px-3 py-2.5">
+          <p role="status" className="min-w-0 break-words text-sm font-medium">
+            {query.data.workflow.name} ·{' '}
+            <span className={status === 'saved' ? 'text-blue-800' : status === 'error' ? 'text-destructive' : 'text-muted-foreground'}>
+              {statusText[status]}
+            </span>
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <VersionHistory key={workflowId} workflowId={workflowId} onRestore={restoreVersion} />

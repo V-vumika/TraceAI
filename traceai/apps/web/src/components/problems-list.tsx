@@ -28,18 +28,18 @@ export function ProblemsList() {
 
   return (
     <Panel position="top-right">
-      <div className="w-72 rounded-md border bg-background text-sm">
+      <div className="w-72 rounded-lg border bg-card text-sm shadow-md">
         <button
           type="button"
           onClick={() => setOpen((current) => !current)}
-          className="flex w-full items-center justify-between px-3 py-2 font-medium"
+          className="flex w-full items-center justify-between px-3 py-2 font-medium hover:text-primary"
         >
           <span>Problems</span>
           <span
             className={
               problems.length > 0
-                ? 'rounded-full bg-red-500 px-2 text-xs text-white'
-                : 'rounded-full bg-green-500/15 px-2 text-xs text-green-600 dark:text-green-400'
+                ? 'rounded-full bg-destructive px-2 text-xs font-semibold text-white'
+                : 'rounded-full bg-secondary px-2 text-xs text-foreground'
             }
           >
             {problems.length}
@@ -82,7 +82,7 @@ export function ProblemsList() {
                   key={key}
                   type="button"
                   onClick={() => focusNode(nodeId)}
-                  className="block w-full border-b px-3 py-2 text-left last:border-b-0 hover:bg-muted"
+                  className="block w-full border-b px-3 py-2 text-left last:border-b-0 hover:bg-accent"
                 >
                   {body}
                 </button>

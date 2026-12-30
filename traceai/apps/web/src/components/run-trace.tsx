@@ -47,7 +47,7 @@ function SpanStatus({ status }: { status: RunTraceSpan['status'] }) {
       'inline-flex items-center gap-1.5 whitespace-nowrap text-xs',
       error ? 'font-medium text-destructive' : 'text-muted-foreground',
     )}>
-      <span aria-hidden="true" className={cn('size-1.5 rounded-full', error ? 'bg-destructive' : 'bg-emerald-600 dark:bg-emerald-400')} />
+      <span aria-hidden="true" className={cn('size-1.5 rounded-full', error ? 'bg-destructive' : 'bg-sky-700')} />
       {error ? 'Error' : 'OK'}
     </span>
   );
@@ -86,7 +86,7 @@ function Waterfall({ spans, selection }: { spans: RunTraceSpan[]; selection: Spa
         </thead>
         <tbody className="divide-y">
           {rows.map(({ span, offsetMs, offsetPercent, widthPercent }) => (
-            <tr key={span.spanId} className={cn('hover:bg-muted/40', selection.selectedId === span.spanId && 'bg-muted/60')}>
+            <tr key={span.spanId} className={cn('hover:bg-muted/40', selection.selectedId === span.spanId && 'bg-accent')}>
               <th scope="row" className="px-4 py-2.5 font-normal"><SpanLabel span={span} selection={selection} /></th>
               <td className="px-3">
                 <span className="sr-only">Starts {timeLabel(offsetMs)} after trace start</span>
@@ -200,7 +200,7 @@ export function RunTrace({
           <div role="group" aria-label="Trace view" className="flex rounded-lg bg-muted p-0.5">
             {(['Waterfall', 'Tree'] as const).map((option) => (
               <Button key={option} type="button" size="sm" variant="ghost" aria-pressed={view === option}
-                className={cn(view === option && 'bg-background text-foreground shadow-sm hover:bg-background')}
+                className={cn(view === option && 'rounded-full bg-secondary text-foreground hover:bg-secondary/80')}
                 onClick={() => setView(option)}>
                 {option}
               </Button>

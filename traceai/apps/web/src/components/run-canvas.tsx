@@ -25,7 +25,7 @@ type RunCanvasNode = Node<
 function RunNode({ id, data }: NodeProps<RunCanvasNode>) {
   const description = useId();
   return (
-    <div className={cn('relative rounded-lg', data.linked && 'ring-2 ring-sky-600 ring-offset-2 dark:ring-sky-400')}>
+    <div className={cn('relative rounded-lg', data.linked && 'ring-2 ring-primary ring-offset-2 ring-offset-background')}>
       <WorkflowNodeCard data={data} selected={data.inspected} />
       {data.linked && <span id={description} className="sr-only">Linked to the selected span</span>}
       <button
@@ -105,7 +105,7 @@ export function RunCanvas({
         elementsSelectable={false}
         nodesFocusable={false}
         deleteKeyCode={null}
-        colorMode="system"
+        colorMode="light"
         minZoom={0.1}
         fitView
         onInit={setFlow}

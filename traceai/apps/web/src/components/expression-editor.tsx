@@ -1,27 +1,11 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
+import { useDarkMode } from '@/components/theme-toggle';
 import Editor, { type Monaco } from '@monaco-editor/react';
 import type { editor as MonacoEditor, Position } from 'monaco-editor';
 import { expressionFunctions, expressionVariables } from '@traceai/nodes';
 
 const LANGUAGE_ID = 'traceai-expr';
-const DARK_QUERY = '(prefers-color-scheme: dark)';
-
-function subscribe(callback: () => void) {
-  const query = window.matchMedia(DARK_QUERY);
-  query.addEventListener('change', callback);
-  return () => query.removeEventListener('change', callback);
-}
-
-function getSnapshot() {
-  return window.matchMedia(DARK_QUERY).matches;
-}
-
-function getServerSnapshot() {
-  return false;
-}
-
 // Runs before the editor is created. Registers our tiny "language" once.
 function registerExpressionLanguage(monaco: Monaco) {
   const alreadyDone = monaco.languages
@@ -124,7 +108,7 @@ export function ExpressionEditor({
   onChange,
   multiline = false,
 }: ExpressionEditorProps) {
-  const isDark = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const isDark = useDarkMode();
 
   return (
     <div className="overflow-hidden rounded-md border">
@@ -146,6 +130,7 @@ export function ExpressionEditor({
         }}
         onChange={(next) => onChange(next ?? '')}
         options={{
+          fontFamily: 'var(--font-jetbrains-mono), monospace',
           minimap: { enabled: false },
           lineNumbers: 'off',
           glyphMargin: false,

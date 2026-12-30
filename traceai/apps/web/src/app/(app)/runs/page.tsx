@@ -1,5 +1,6 @@
 'use client';
 
+import { WorkspaceNav } from '@/components/workspace-nav';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -13,9 +14,9 @@ import { fetchWorkflows, fetchWorkspaces } from '@/lib/workflows-api';
 
 const statuses: Record<string, { label: string; color: string }> = {
   queued: { label: 'Queued', color: 'bg-muted text-muted-foreground' },
-  running: { label: 'Running', color: 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200' },
-  waiting: { label: 'Waiting', color: 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200' },
-  succeeded: { label: 'Succeeded', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' },
+  running: { label: 'Running', color: 'bg-blue-100 text-blue-800' },
+  waiting: { label: 'Waiting', color: 'bg-amber-100 text-amber-900' },
+  succeeded: { label: 'Succeeded', color: 'bg-secondary text-primary' },
   failed: { label: 'Failed', color: 'bg-destructive/10 text-destructive' },
   cancelled: { label: 'Cancelled', color: 'bg-muted text-muted-foreground' },
   timed_out: { label: 'Timed out', color: 'bg-destructive/10 text-destructive' },
@@ -130,7 +131,7 @@ function WorkspaceRuns({ workspaceId, initialFilters }: { workspaceId: string; i
 
   return (
     <div className="space-y-5">
-      <form key={formDefaults} ref={form} onSubmit={apply} className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
+      <form key={formDefaults} ref={form} onSubmit={apply} className="space-y-4 rounded-2xl border bg-muted p-4 sm:p-5">
         <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="grid gap-1.5 text-sm font-medium">
             Workflow
@@ -208,9 +209,9 @@ function WorkspaceRuns({ workspaceId, initialFilters }: { workspaceId: string; i
               {filters ? 'No runs match these filters.' : 'No runs in this workspace yet.'}
             </p>
           ) : (
-            <div className="overflow-x-auto rounded-xl border bg-card">
+            <div className="overflow-x-auto rounded-2xl border bg-card">
               <table className="w-full min-w-[40rem] text-left text-sm">
-                <thead className="border-b bg-muted/60 text-muted-foreground">
+                <thead className="border-b bg-muted/60 text-xs uppercase tracking-wider text-muted-foreground">
                   <tr>
                     {['Workflow', 'Run ID', 'Status', 'Created', 'Duration', 'Est. cost'].map((column) => (
                       <th key={column} scope="col" className="whitespace-nowrap px-4 py-3 font-medium last:text-right">{column}</th>
@@ -219,26 +220,26 @@ function WorkspaceRuns({ workspaceId, initialFilters }: { workspaceId: string; i
                 </thead>
                 <tbody>
                   {runs.data.runs.map((run) => (
-                    <tr key={run.id} className="border-b transition-colors last:border-0 hover:bg-muted/40">
+                    <tr key={run.id} className="border-b transition-colors last:border-0 hover:bg-accent/60">
                       <td className="px-4 py-3 font-medium">{run.workflowName}</td>
                       <td className="px-4 py-3">
                         <Link href={`/runs/${run.id}`} title={run.id} aria-label={`Open run ${run.id}`}
-                          className="font-mono text-xs underline underline-offset-4 hover:text-muted-foreground">
+                          className="font-mono text-xs text-blue-800 hover:underline hover:underline-offset-4">
                           {run.id.slice(0, 8)}
                         </Link>
                       </td>
                       <td className="px-4 py-3">
-                        <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${statuses[run.status]?.color ?? 'bg-muted text-muted-foreground'}`}>
+                        <span className={`inline-flex whitespace-nowrap items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium before:size-1.5 before:rounded-full before:bg-current ${statuses[run.status]?.color ?? 'bg-muted text-muted-foreground'}`}>
                           {statuses[run.status]?.label ?? run.status}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
                         <time dateTime={run.createdAt}>{dateFormat.format(new Date(run.createdAt))}</time>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 tabular-nums" title={run.durationMs === null ? 'Run has not finished' : undefined}>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs tabular-nums" title={run.durationMs === null ? 'Run has not finished' : undefined}>
                         {durationLabel(run.durationMs)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums" title={run.costUsd === null ? 'No recorded estimate' : undefined}>
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs tabular-nums" title={run.costUsd === null ? 'No recorded estimate' : undefined}>
                         {costLabel(run.costUsd)}
                       </td>
                     </tr>
@@ -282,12 +283,13 @@ function RunsPageContent({ params }: { params: Pick<URLSearchParams, 'get'> }) {
 
   return (
     <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-7 sm:px-6">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+      <WorkspaceNav active="Runs" />
+      <header className="flex flex-wrap items-center justify-between gap-3 py-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Runs</h1>
+          <h1 className="text-4xl font-semibold tracking-tight">Runs</h1>
           {workspace && available.length === 1 && <p className="mt-1 text-sm text-muted-foreground">{workspace.name}</p>}
         </div>
-        <Button asChild variant="outline"><Link href="/workflows">Workflows</Link></Button>
+        <Button asChild variant="secondary"><Link href="/workflows">Workflows</Link></Button>
       </header>
       {available.length > 1 && (
         <label className="grid w-full max-w-xs gap-1.5 text-sm font-medium">

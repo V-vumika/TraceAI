@@ -156,7 +156,7 @@ function SettingsForm({
                 <input
                   id={id}
                   type="checkbox"
-                  className="h-4 w-4"
+                  className="h-4 w-4 accent-primary"
                   checked={value === 'true'}
                   onChange={(event) =>
                     handleChange(field.name, String(event.target.checked))
@@ -284,14 +284,14 @@ export function NodeConfigPanel() {
 
         <NodeForms node={selectedNode} />
 
-        <p className="text-xs text-muted-foreground">ID: {selectedNode.id}</p>
+        <p className="break-all font-mono text-xs text-muted-foreground">ID: {selectedNode.id}</p>
       </div>
     );
   }
 
   return (
-    <aside className="h-screen w-80 shrink-0 overflow-y-auto border-l bg-background p-4">
-      <h2 className="mb-4 text-sm font-semibold tracking-tight">Settings</h2>
+    <aside className="h-screen w-80 shrink-0 overflow-y-auto border-l bg-card p-4">
+      <h2 className="mb-4 border-b pb-3 text-sm font-semibold tracking-tight">Settings</h2>
       {content}
     </aside>
   );

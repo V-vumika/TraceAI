@@ -1,6 +1,6 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
+import { useDarkMode } from '@/components/theme-toggle';
 import Editor from '@monaco-editor/react';
 
 type CodeEditorProps = {
@@ -10,29 +10,13 @@ type CodeEditorProps = {
   height?: number;
 };
 
-const DARK_QUERY = '(prefers-color-scheme: dark)';
-
-function subscribe(callback: () => void) {
-  const query = window.matchMedia(DARK_QUERY);
-  query.addEventListener('change', callback);
-  return () => query.removeEventListener('change', callback);
-}
-
-function getSnapshot() {
-  return window.matchMedia(DARK_QUERY).matches;
-}
-
-function getServerSnapshot() {
-  return false;
-}
-
 export function CodeEditor({
   value,
   language,
   onChange,
   height = 180,
 }: CodeEditorProps) {
-  const isDark = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const isDark = useDarkMode();
 
   return (
     <div className="overflow-hidden rounded-md border">
@@ -43,6 +27,7 @@ export function CodeEditor({
         theme={isDark ? 'vs-dark' : 'light'}
         onChange={(next) => onChange(next ?? '')}
         options={{
+          fontFamily: 'var(--font-jetbrains-mono), monospace',
           minimap: { enabled: false },
           fontSize: 13,
           tabSize: 2,

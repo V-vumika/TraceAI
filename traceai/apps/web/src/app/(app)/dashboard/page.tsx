@@ -1,5 +1,6 @@
 'use client';
 
+import { WorkspaceNav } from '@/components/workspace-nav';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
@@ -20,7 +21,7 @@ const windowEndFormat = new Intl.DateTimeFormat('en', {
 
 function RefreshButton({ workspaceId, onRefresh }: { workspaceId: string; onRefresh: () => void }) {
   const isFetching = useIsFetching({ queryKey: ['dashboard-metric', workspaceId] }) > 0;
-  return <Button type="button" variant="outline" size="lg" disabled={isFetching} onClick={onRefresh}>Refresh</Button>;
+  return <Button type="button" variant="secondary" size="lg" disabled={isFetching} onClick={onRefresh}>Refresh</Button>;
 }
 
 function WorkspaceDashboard({ workspaceId, workspaceControl }: { workspaceId: string; workspaceControl: React.ReactNode }) {
@@ -51,7 +52,7 @@ function WorkspaceDashboard({ workspaceId, workspaceControl }: { workspaceId: st
 
   return (
     <>
-      <section aria-label="Dashboard filters" className="rounded-xl border bg-card p-4 shadow-sm sm:p-5">
+      <section aria-label="Dashboard filters" className="rounded-2xl border bg-muted p-4 sm:p-5">
         <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1.2fr_1fr_1fr_auto]">
           {workspaceControl}
           <label className="grid min-w-0 gap-1.5 text-sm font-medium">
@@ -103,8 +104,8 @@ function WorkspaceDashboard({ workspaceId, workspaceControl }: { workspaceId: st
         <p>Cost in USD</p>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <MetricsChart {...chartProps} title="Runs" metrics={['runs']} />
-        <MetricsChart {...chartProps} title="Success rate" metrics={['success_rate']} />
+        <MetricsChart {...chartProps} className="showcase-grid bg-showcase text-white" title="Runs" metrics={['runs']} />
+        <MetricsChart {...chartProps} className="showcase-grid bg-showcase text-white" title="Success rate" metrics={['success_rate']} />
         <MetricsChart {...chartProps} title="Run latency" metrics={['p50', 'p95', 'p99']} />
         <MetricsChart {...chartProps} title="Token usage" metrics={['input_tokens', 'output_tokens']} />
         <MetricsChart {...chartProps} title="Estimated cost" metrics={['cost_usd']}
@@ -139,12 +140,10 @@ export default function DashboardPage() {
 
   return (
     <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-7 sm:px-6">
-      <header className="flex flex-wrap items-center justify-between gap-3 pb-2">
-        <h1 className="text-3xl font-semibold tracking-tight">Dashboard</h1>
-        <nav aria-label="Workspace navigation" className="flex gap-2">
-          <Button asChild variant="outline"><Link href="/workflows">Workflows</Link></Button>
-          <Button asChild variant="outline"><Link href="/runs">Runs</Link></Button>
-        </nav>
+      <WorkspaceNav active="Dashboard" />
+      <header className="space-y-2 py-4">
+        <h1 className="text-4xl font-semibold tracking-tight">Dashboard</h1>
+        <p className="text-muted-foreground">Track workflow volume, latency and model costs.</p>
       </header>
       {unauthorized ? <p role="status">Redirecting to login…</p>
         : workspaces.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading workspaces…</p>

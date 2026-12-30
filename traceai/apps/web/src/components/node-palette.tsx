@@ -14,8 +14,8 @@ export function NodePalette() {
   }
 
   return (
-    <aside className="h-screen w-64 shrink-0 overflow-y-auto border-r bg-background p-4">
-      <h2 className="mb-4 text-sm font-semibold tracking-tight">Nodes</h2>
+    <aside className="h-screen w-64 shrink-0 overflow-y-auto border-r bg-sidebar p-4">
+      <h2 className="mb-4 border-b pb-3 text-sm font-semibold tracking-tight">Nodes</h2>
 
       <div className="space-y-6">
         {nodeCategories.map((category) => {
@@ -32,7 +32,7 @@ export function NodePalette() {
                     key={item.type}
                     draggable
                     onDragStart={(event) => handleDragStart(event, item.type)}
-                    className="cursor-grab rounded-md border bg-card px-3 py-2 active:cursor-grabbing"
+                    className="cursor-grab rounded-lg border bg-card px-3 py-2 transition-colors hover:border-primary/60 hover:bg-accent active:cursor-grabbing"
                   >
                     <p className="text-sm font-medium">{item.label}</p>
                     <p className="text-xs text-muted-foreground">

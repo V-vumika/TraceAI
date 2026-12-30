@@ -12,11 +12,13 @@ This document describes **how things flow**: what users do step by step, and wha
 ### A1. Onboarding
 
 1. Sign up with your name, email and password. Log in with the same account. The first visit to Workflows creates a workspace you own.
-2. In **Start from a template**, choose **Use Ticket triage**. You can also start a blank workflow. All three starters use a mock model, so no API key or seeded demo account is required. [Template picker](./first-run/starters.png)
+2. Under **Start from a template**, select **Ticket triage** to preview its nodes and connections. Choose **Use Ticket triage** to open an editable draft. You can also start a blank workflow. All three starters use a mock model, so no API key or seeded demo account is required. [Template picker](./first-run/starters.png)
 3. On the canvas choose **Test run**. Keep the example ticket or edit the sample JSON. The URL carries the starter slug only. Opening a draft directly without the template parameter starts the dialog with `{}`. [Sample input](./first-run/sample.png)
 4. Choose **Start test run**. Follow the run until it shows **Succeeded**, then inspect the completed branch. The other branch is skipped. The draft stays unpublished. [Successful run](./first-run/success.png)
 
 **Task 162 acceptance (PRD 8.5, B-12):** The target is under five minutes from signup. A Playwright check in Chrome against the local Next.js development server, Fastify API, PostgreSQL, Redis and worker used a fresh email and no seed. Timing started before opening /signup and stopped at the visible Succeeded heading, including signup, login, workspace creation, screenshots and navigation. Signup finished at 5.5 s, the empty workspace appeared at 7.2 s, all four edges were visible at 8.9 s, the prefilled dialog opened at 9.1 s and the run succeeded at 14.3 s. The development server was warm. A previous cold-page pass took 95.7 s. One earlier signup failed on a local PostgreSQL connection timeout. Treat these automated timings as a check of the path. Human reading time varies.
+
+If local `/workflows` shows “An unexpected error occurred.” and `GET /workspaces` returns 500, check PostgreSQL even when the API health check passes. From `traceai/`, run `docker compose up -d postgres redis` with Docker Desktop running. Wait for `docker compose exec -T postgres pg_isready -U traceai -d traceai` to report “accepting connections”, then reload the page.
 
 ### A2. Build a Workflow
 

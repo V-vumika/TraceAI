@@ -11,8 +11,8 @@ import { formatMetricValue, groupedCostRows, timeSeriesRows, type MetricRow, typ
 import { cn } from '@/lib/utils';
 
 const seriesStyle = {
-  runs: { label: 'Runs', color: '#2563eb', line: false },
-  success_rate: { label: 'Success rate', color: '#059669', line: true },
+  runs: { label: 'Runs', color: 'var(--chart-1)', line: false },
+  success_rate: { label: 'Success rate', color: 'var(--chart-2)', line: true },
   p50: { label: 'p50', color: '#0891b2', line: true },
   p95: { label: 'p95', color: '#2563eb', line: true },
   p99: { label: 'p99', color: '#7c3aed', line: true },
@@ -35,8 +35,8 @@ function MetricPlot({ rows, metrics, title, vertical }: {
     return label.length > 19 ? label.slice(0, 17) + '…' : label;
   };
   const axisFormat = (value: number) => formatMetricValue(primary, value, true);
-  const categoryAxis = { dataKey: 'key', tickFormatter: tickLabel, tickLine: false, axisLine: false, fontSize: 11 };
-  const valueAxis = { tickFormatter: axisFormat, tickLine: false, axisLine: false, fontSize: 11 };
+  const categoryAxis = { dataKey: 'key', tickFormatter: tickLabel, tickLine: false, axisLine: false, fontSize: 11, stroke: 'var(--muted-foreground)' };
+  const valueAxis = { tickFormatter: axisFormat, tickLine: false, axisLine: false, fontSize: 11, stroke: 'var(--muted-foreground)', fontFamily: 'var(--font-jetbrains-mono)' };
   return (
     <div className={cn('min-w-0', vertical && 'max-h-64 overflow-y-auto')}>
       <ResponsiveContainer width="100%" height={vertical ? Math.max(208, 35 * rows.length + 32) : 208} minWidth={0}>
@@ -65,7 +65,7 @@ function MetricPlot({ rows, metrics, title, vertical }: {
                   {metrics.map((metric) => (
                     <div key={metric} className="flex justify-between gap-4">
                       <span>{seriesStyle[metric].label}</span>
-                      <span className="font-medium tabular-nums">{formatMetricValue(metric, row.values[metric])}</span>
+                      <span className="font-mono font-medium tabular-nums">{formatMetricValue(metric, row.values[metric])}</span>
                     </div>
                   ))}
                 </div>
@@ -114,7 +114,7 @@ function MetricData({ rows, metrics, costGroup, title }: {
       </summary>
       {open && (
         <div className="mt-2 max-h-56 overflow-auto">
-          <table className="w-full text-left tabular-nums">
+          <table className="w-full text-left font-mono tabular-nums">
             <thead>
               <tr className="border-b">
                 <th scope="col" className="py-2">{costGroup === 'time' ? 'Time (UTC)' : costGroup === 'workflow' ? 'Workflow' : 'Model'}</th>
@@ -157,7 +157,7 @@ export function MetricsChart({
 
   return (
     <section aria-labelledby={heading} aria-busy={query.isFetching}
-      className={cn('min-w-0 rounded-xl border bg-card px-4 pb-3 pt-4 shadow-sm sm:px-5', className)}>
+      className={cn('min-w-0 rounded-2xl border bg-card px-4 pb-3 pt-4 sm:px-5', className)}>
       <div className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-2">
         <h2 id={heading} className="font-semibold tracking-tight">{title}</h2>
         {controls ?? (metrics.length > 1 && (

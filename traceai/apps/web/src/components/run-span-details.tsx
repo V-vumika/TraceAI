@@ -83,7 +83,7 @@ export function RunSpanDetails({ runId, span, focusDetails, linkedNode, close }:
               ].map(([label, value]) => (
                 <div key={label} className="min-w-0">
                   <dt className="text-xs text-muted-foreground">{label}</dt>
-                  <dd className="mt-1 text-sm font-medium break-words tabular-nums">{value ?? 'Not recorded'}</dd>
+                  <dd className="mt-1 break-words font-mono text-sm tabular-nums">{value ?? 'Not recorded'}</dd>
                 </div>
               ))}
             </dl>

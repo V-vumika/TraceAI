@@ -39,7 +39,7 @@ function NodeRanking({ workspaceId, workflowId, mode, window, workflowNames, met
 
   return (
     <section aria-labelledby={heading} aria-busy={query.isFetching}
-      className="min-w-0 rounded-xl border bg-card p-4 shadow-sm sm:p-5">
+      className="min-w-0 rounded-2xl border bg-muted p-4 sm:p-5">
       <h3 id={heading} className="font-semibold tracking-tight">{title}</h3>
       {query.isPending ? (
         <p role="status" className="mt-4 text-sm text-muted-foreground">Loading ranking…</p>
@@ -73,7 +73,7 @@ function NodeRanking({ workspaceId, workflowId, mode, window, workflowNames, met
                     {workflowId ? workflowNames.get(workflowId) ?? workflowId : 'No workflow'}
                   </span>
                 </th>
-                <td className="py-2.5 text-right align-top tabular-nums break-words">{formatMetricValue(metric, value)}</td>
+                <td className="py-2.5 text-right align-top font-mono tabular-nums break-words">{formatMetricValue(metric, value)}</td>
               </tr>
             ))}
           </tbody>

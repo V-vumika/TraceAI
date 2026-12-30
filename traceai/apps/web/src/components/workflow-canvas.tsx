@@ -145,7 +145,7 @@ function Canvas() {
         onDrop={handleDrop}
         snapToGrid
         snapGrid={[GRID, GRID]}
-        colorMode="system"
+        colorMode="light"
         fitView
       >
         <Background gap={GRID} />
@@ -153,8 +153,8 @@ function Canvas() {
         <MiniMap pannable zoomable />
         <ProblemsList />
         <Panel position="top-left">
-          <div className="space-y-1 rounded-md border bg-background px-3 py-2 text-sm">
-            <p>
+          <div className="space-y-1 rounded-lg border bg-card px-3 py-2 text-sm shadow-md">
+            <p className="font-mono text-xs">
               {nodes.length} nodes · {edges.length} edges ·{' '}
               {selectedNodeIds.length} selected
             </p>

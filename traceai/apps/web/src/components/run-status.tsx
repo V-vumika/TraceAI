@@ -129,7 +129,7 @@ export function RunStatus({ runId }: { runId: string }) {
         </p>
       ) : (
         <>
-          <p role="status" className="text-sm text-muted-foreground">
+          <p role="status" className={connection === 'live' ? 'text-sm font-medium text-blue-800' : 'text-sm text-muted-foreground'}>
             {connectionLabel[connection]}
           </p>
           {data && replaySource && (
