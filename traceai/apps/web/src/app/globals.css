@@ -195,3 +195,19 @@
     @apply font-sans;
   }
 }
+@utility fade-x {
+  mask-image: linear-gradient(to right, transparent, black 25%, black 75%, transparent);
+}
+@utility fade-bottom {
+  mask-image: linear-gradient(to top, transparent, black 35%);
+}
+@utility glass-1 {
+  @apply border-border from-card/80 to-card/40 dark:border-border/10 dark:border-b-border/5 dark:border-t-border/20 dark:from-card/5 dark:to-card/0 border bg-linear-to-b;
+}
+@utility glass-3 {
+  @apply border-border from-card/30 to-card/20 dark:border-border/10 dark:border-t-border/20 dark:border-b-border/5 dark:from-primary/5 dark:to-primary/2 border bg-linear-to-b;
+}
+@keyframes home-enter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}

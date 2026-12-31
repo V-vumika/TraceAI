@@ -117,7 +117,7 @@ The git root is `TraceAI/`. The project lives in `TraceAI/traceai/`. The CI file
 
 | Path | State |
 |---|---|
-| `apps/web` | **Built (editor part).** Login, signup, workflow list, workflow editor with autosave |
+| `apps/web` | **Built (editor part).** Public homepage, login, signup, workflow list, workflow editor with autosave |
 | `apps/api` | Fastify routes for auth, workflows, runs, credentials, API keys, and workspace metrics |
 | `packages/db` | **Built.** Drizzle schema, migrations, seed |
 | `packages/nodes` | **Built.** Node definitions, config schemas, shared graph validator, expression hints |

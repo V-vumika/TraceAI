@@ -8,7 +8,8 @@ const links = [
   { href: '/workflows', label: 'Workflows', icon: Workflow },
   { href: '/runs', label: 'Runs', icon: Activity },
   { href: '/dashboard', label: 'Dashboard', icon: ChartColumn },
-  { href: '/datasets', label: 'Datasets', icon: Database },
+  { href: '/datasets', label: 'Database', icon: Database },
+  { href: '/workflows/demo', label: 'Workflow demo', icon: Workflow },
 ];
 
 export function WorkspaceNav({ active }: { active: string }) {

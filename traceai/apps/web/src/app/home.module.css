@@ -1,0 +1,101 @@
+.home {
+  --space: clamp(6rem, 16vw, 14rem);
+  --light: color-mix(in srgb, var(--foreground) 54%, transparent);
+  overflow: clip;
+  --surface: var(--background);
+  background: var(--surface);
+  color: var(--foreground);
+}
+:global(.dark) .home {
+  --surface: color-mix(in srgb, var(--background) 52%, black);
+}
+.home section {
+  scroll-margin-top: 5rem;
+}
+.home h1, .home h2 {
+  background: linear-gradient(165deg, var(--foreground) 20%, var(--muted-foreground));
+  background-clip: text;
+  color: transparent;
+  font-weight: 600;
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+.home h2 {
+  font-size: clamp(1.85rem, 4.65vw, 3.75rem);
+  line-height: 1.18;
+}
+.home p {
+  color: var(--muted-foreground);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.band {
+  margin-block-start: var(--space);
+}
+.glow {
+  container-type: inline-size;
+  --silver: var(--foreground);
+  --rim: color-mix(in srgb, var(--silver) 68%, transparent);
+  --bloom: color-mix(in srgb, var(--silver) 24%, transparent);
+  --halo: color-mix(in srgb, var(--silver) 12%, transparent);
+  mask-image: linear-gradient(to bottom, black 20%, transparent 92%);
+}
+:global(.dark) .glow {
+  --silver: white;
+}
+.horizon {
+  height: clamp(14rem, 38vw, 32rem);
+  margin-top: calc(5rem - clamp(7rem, 19vw, 16rem));
+  z-index: -1;
+}
+.dome {
+  max-width: 64rem;
+  margin-inline: auto;
+  aspect-ratio: 1.5;
+}
+.planet {
+  top: 25%;
+  width: 96%;
+  border: 2px solid var(--rim);
+  background:
+    radial-gradient(ellipse 44cqw 40cqw at 50% 0, var(--bloom), transparent),
+    var(--surface);
+  box-shadow:
+    0 0 5px var(--rim),
+    0 -3px 2cqw var(--bloom),
+    0 -2cqw 10cqw var(--bloom),
+    inset 0 2px 2cqw var(--bloom),
+    inset 0 4cqw 12cqw var(--halo);
+}
+.horizon .planet {
+  top: 50%;
+  width: 360%;
+  border-width: 1px;
+  background:
+    radial-gradient(ellipse 48cqw 18cqw at 50% 0, var(--halo), transparent),
+    var(--surface);
+  box-shadow:
+    0 0 5px var(--bloom),
+    0 -2px 2cqw var(--halo),
+    0 -3cqw 11cqw var(--halo),
+    0 -6cqw 16cqw var(--halo),
+    inset 0 1px 2cqw var(--halo),
+    inset 0 3cqw 8cqw var(--halo);
+}
+.panel {
+  background: radial-gradient(ellipse at top, var(--muted), transparent 75%), var(--card);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px var(--border);
+}
+.cta {
+  box-shadow: inset 0 -40px 70px -42px var(--light);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hero { animation: rise 550ms ease-out; }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+}
+@media (forced-colors: active) {
+  .home h1, .home h2 { color: CanvasText; }
+}

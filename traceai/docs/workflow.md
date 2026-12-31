@@ -7,6 +7,8 @@ This document describes **how things flow**: what users do step by step, and wha
 
 ---
 
+Open `/` for the public overview. **Workflows** and **Open workflows** lead to `/workflows`. Sign in first if prompted. The workspace sidebar links to Runs, Dashboard, Database (datasets and evaluations), and the workflow demo.
+
 ## Part A — User Journeys
 
 ### A1. Onboarding
