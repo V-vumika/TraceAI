@@ -1,20 +1,16 @@
 'use client';
 
 import { workflowTemplates } from '@traceai/nodes';
-import { WorkspaceNav } from '@/components/workspace-nav';
+import { WorkflowSidebar } from '@/components/workspace-nav';
+import { ThemeToggle } from '@/components/theme-toggle';
+import { WorkflowList, WorkflowStats } from '@/components/workflow-list';
 import { TemplateShowcase } from '@/components/template-showcase';
-import { ArrowUpRight, Plus } from 'lucide-react';
-import Link from 'next/link';
+import { ChevronRight, LayoutTemplate, Plus, Workflow } from 'lucide-react';
+import { Tabs } from 'radix-ui';
 import { useRouter } from 'next/navigation';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import { ApiError } from '@/lib/api';
 import {
   createWorkflow,
@@ -24,15 +20,19 @@ import {
   type WorkspaceSummary,
 } from '@/lib/workflows-api';
 
-function Message({ text }: { text: string }) {
+const tabStyle = 'flex cursor-pointer items-center gap-2 border-b-2 border-transparent px-1 py-3 text-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:border-coral data-[state=active]:font-semibold data-[state=active]:text-foreground';
+
+function Message({ text, retry }: { text: string; retry?: () => void }) {
   return (
-    <main className="mx-auto w-full max-w-4xl p-6 text-sm text-muted-foreground">
-      {text}
+    <main className="mx-auto flex max-w-4xl items-center gap-4 p-6 text-sm">
+      <p role={retry ? 'alert' : 'status'} className={retry ? 'text-destructive' : 'text-muted-foreground'}>{text}</p>
+      {retry && <Button variant="outline" onClick={retry}>Try again</Button>}
     </main>
   );
 }
 
 export default function WorkflowsPage() {
+  const [tab, setTab] = useState('workflows');
   const router = useRouter();
   const queryClient = useQueryClient();
 
@@ -89,7 +89,7 @@ export default function WorkflowsPage() {
   if (unauthorized) return <Message text="Redirecting to login..." />;
 
   if (workspaceQuery.isError) {
-    return <Message text={workspaceQuery.error.message} />;
+    return <Message text={workspaceQuery.error.message} retry={() => void workspaceQuery.refetch()} />;
   }
 
   if (workspaceQuery.isPending || workflowsQuery.isPending) {
@@ -97,79 +97,53 @@ export default function WorkflowsPage() {
   }
 
   if (workflowsQuery.isError) {
-    return <Message text={workflowsQuery.error.message} />;
+    return <Message text={workflowsQuery.error.message} retry={() => void workflowsQuery.refetch()} />;
   }
 
   const workflows = workflowsQuery.data.workflows;
-  const blankLabel = workflows.length ? 'New workflow' : 'Blank workflow';
+  const pending = createMutation.isPending;
 
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-8 px-4 py-5 sm:px-6 sm:pb-16">
-      <WorkspaceNav active="Workflows" />
-      <header className="flex flex-col items-center gap-5 py-5 text-center sm:py-9">
-        <h1 className="relative text-5xl font-semibold tracking-[-0.065em] sm:text-7xl">
-          Workflows
-          <svg aria-hidden="true" viewBox="0 0 150 16" className="absolute -right-1 -bottom-3 w-1/2 text-[#e698bc]">
-            <path d="M3 13 Q60 -2 146 7" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="5" />
-          </svg>
-        </h1>
-        <p className="max-w-lg text-pretty text-base text-muted-foreground sm:text-lg">
-          Connect AI steps on a canvas and trace each decision in {workspace?.name}.
-        </p>
-        <div className="flex flex-wrap justify-center gap-3">
-          <Button className="h-11 px-5" onClick={() => createMutation.mutate()} disabled={createMutation.isPending}>
-            <Plus aria-hidden="true" /> {createMutation.isPending && !createMutation.variables ? 'Creating...' : blankLabel}
-          </Button>
-          <Button asChild variant="secondary" className="h-11 px-5">
-            <Link href="/runs">View runs <ArrowUpRight aria-hidden="true" /></Link>
-          </Button>
+    <div className="min-h-dvh bg-background text-sm md:pl-52">
+      <header className="flex min-h-16 flex-wrap items-center gap-2 border-b bg-card px-4 py-3 sm:gap-4 sm:px-8">
+        <WorkflowSidebar />
+        <div className="order-last flex min-w-0 basis-full items-center gap-2 sm:order-none sm:flex-1 sm:basis-auto sm:gap-3">
+          <span className="min-w-0 truncate text-muted-foreground">{workspace?.name}</span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <h1 className="shrink-0 text-base font-semibold tracking-tight">Workflows</h1>
         </div>
+        <ThemeToggle />
+        <Button
+          type="button"
+          onClick={() => createMutation.mutate()}
+          disabled={pending}
+          className="h-9 rounded-md px-3 text-sm font-semibold normal-case tracking-normal"
+        >
+          <Plus className="hidden sm:block" aria-hidden="true" /> {pending && !createMutation.variables ? 'Creating...' : 'New workflow'}
+        </Button>
       </header>
-
-      {createMutation.isError && (
-        <p role="alert" className="text-sm text-destructive">{createMutation.error.message}</p>
-      )}
-
-      {workflows.length > 0 && (
-        <section className="space-y-4" aria-labelledby="workspace-title">
-          <div className="flex items-center gap-3">
-            <h2 id="workspace-title" className="text-xl font-semibold tracking-tight">{workspace?.name}</h2>
-            <span className="rounded-full border bg-card px-3 py-1 font-mono text-xs">{workflows.length}</span>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {workflows.map((workflow) => (
-              <Link key={workflow.id} href={`/workflows/${workflow.id}`}>
-                <Card className="flex-row items-center justify-between bg-muted pr-5 transition-colors hover:bg-secondary">
-                  <CardHeader className="min-w-0">
-                    <CardTitle className="truncate text-base">{workflow.name}</CardTitle>
-                    <CardDescription>
-                      Updated {new Date(workflow.updatedAt).toLocaleString()}
-                    </CardDescription>
-                  </CardHeader>
-                  <ArrowUpRight aria-hidden="true" className="size-5 shrink-0" />
-                </Card>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <TemplateShowcase pending={createMutation.isPending} onCreate={(slug) => createMutation.mutate(slug)} />
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Link href="/dashboard" className="rounded-2xl border bg-muted p-6 hover:bg-secondary">
-          <h2 className="flex items-center justify-between text-lg font-semibold">
-            Dashboard <ArrowUpRight className="size-5" aria-hidden="true" />
-          </h2>
-          <p className="mt-2 text-sm text-muted-foreground">Compare run duration, cost and failure rates across workflows.</p>
-        </Link>
-        <Link href="/datasets" className="rounded-2xl border bg-muted p-6 hover:bg-secondary">
-          <h2 className="flex items-center justify-between text-lg font-semibold">
-            Datasets <ArrowUpRight className="size-5" aria-hidden="true" />
-          </h2>
-          <p className="mt-2 text-sm text-muted-foreground">Save inputs from past runs and check them against a new version.</p>
-        </Link>
-      </div>
-    </main>
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-8">
+        <WorkflowStats workflows={workflows} asOf={workflowsQuery.dataUpdatedAt} />
+        {createMutation.isError && (
+          <p role="alert" className="text-sm text-destructive">{createMutation.error.message}</p>
+        )}
+        <Tabs.Root value={tab} onValueChange={setTab}>
+          <Tabs.List aria-label="Workflow library" className="mb-4 flex gap-6 border-b">
+            <Tabs.Trigger value="workflows" className={tabStyle}>
+              <Workflow aria-hidden="true" className="size-4" /> Workflows
+            </Tabs.Trigger>
+            <Tabs.Trigger value="templates" className={tabStyle}>
+              <LayoutTemplate aria-hidden="true" className="size-4" /> Templates
+            </Tabs.Trigger>
+          </Tabs.List>
+          <Tabs.Content value="workflows" className="outline-ring">
+            <WorkflowList workflows={workflows} onTemplates={() => setTab('templates')} />
+          </Tabs.Content>
+          <Tabs.Content value="templates" className="outline-ring">
+            <TemplateShowcase pending={pending} onCreate={(slug) => createMutation.mutate(slug)} />
+          </Tabs.Content>
+        </Tabs.Root>
+      </main>
+    </div>
   );
 }

@@ -1,12 +1,14 @@
 import Link from 'next/link';
 import { ThemeToggle } from '@/components/theme-toggle';
-import { Menu, Workflow } from 'lucide-react';
+import { useRef } from 'react';
+import { Activity, ChartColumn, Database, Menu, Workflow, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 
 const links = [
-  { href: '/workflows', label: 'Workflows' },
-  { href: '/runs', label: 'Runs' },
-  { href: '/dashboard', label: 'Dashboard' },
-  { href: '/datasets', label: 'Datasets' },
+  { href: '/workflows', label: 'Workflows', icon: Workflow },
+  { href: '/runs', label: 'Runs', icon: Activity },
+  { href: '/dashboard', label: 'Dashboard', icon: ChartColumn },
+  { href: '/datasets', label: 'Datasets', icon: Database },
 ];
 
 export function WorkspaceNav({ active }: { active: string }) {
@@ -36,5 +38,49 @@ export function WorkspaceNav({ active }: { active: string }) {
         </details>
       </div>
     </nav>
+  );
+}
+
+export function WorkflowSidebar() {
+  const drawer = useRef<HTMLDialogElement>(null);
+  const destinations = (
+    <nav aria-label="Workspace navigation" className="grid gap-1 px-3">
+      {links.map(({ href, label, icon: Icon }) => (
+        <Link
+          key={href}
+          href={href}
+          aria-current={href === '/workflows' ? 'page' : undefined}
+          onClick={() => drawer.current?.close()}
+          className="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-coral/35 aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
+        >
+          <Icon aria-hidden="true" className="size-4" /> {label}
+        </Link>
+      ))}
+    </nav>
+  );
+
+  return (
+    <>
+      <aside className="fixed inset-y-0 left-0 hidden w-52 overflow-y-auto border-r bg-sidebar md:block">
+        <div className="flex h-16 items-center gap-2 px-6 text-lg font-bold tracking-tight">
+          <Workflow aria-hidden="true" className="size-6 -rotate-12" /> TraceAI
+        </div>
+        {destinations}
+      </aside>
+      <Button type="button" variant="outline" className="mr-auto rounded-md sm:mr-0 md:hidden" aria-haspopup="dialog"
+        onClick={() => drawer.current?.showModal()}>
+        <Menu aria-hidden="true" /> Menu
+      </Button>
+      <dialog ref={drawer} aria-label="TraceAI navigation"
+        className="m-0 h-dvh max-h-dvh w-64 border-r bg-sidebar text-foreground backdrop:bg-black/40">
+        <div className="flex h-16 items-center justify-between px-4 text-lg font-bold">
+          TraceAI
+          <Button type="button" variant="ghost" size="icon" aria-label="Close menu" onClick={() => drawer.current?.close()}>
+            <X aria-hidden="true" />
+          </Button>
+        </div>
+        {destinations}
+      </dialog>
+    </>
   );
 }

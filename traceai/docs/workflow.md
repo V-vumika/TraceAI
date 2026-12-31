@@ -12,7 +12,7 @@ This document describes **how things flow**: what users do step by step, and wha
 ### A1. Onboarding
 
 1. Sign up with your name, email and password. Log in with the same account. The first visit to Workflows creates a workspace you own.
-2. Under **Start from a template**, select **Ticket triage** to preview its nodes and connections. Choose **Use Ticket triage** to open an editable draft. You can also start a blank workflow. All three starters use a mock model, so no API key or seeded demo account is required. [Template picker](./first-run/starters.png)
+2. Open **Templates** on the Workflows page. Under **Start from a template**, select **Ticket triage** to preview its nodes and connections. Choose **Use Ticket triage** to open an editable draft. Choose **New workflow** in the header for a blank draft. All three starters use a mock model, so no API key or seeded demo account is required. [Template picker](./first-run/starters.png)
 3. On the canvas choose **Test run**. Keep the example ticket or edit the sample JSON. The URL carries the starter slug only. Opening a draft directly without the template parameter starts the dialog with `{}`. [Sample input](./first-run/sample.png)
 4. Choose **Start test run**. Follow the run until it shows **Succeeded**, then inspect the completed branch. The other branch is skipped. The draft stays unpublished. [Successful run](./first-run/success.png)
 

@@ -302,7 +302,7 @@ CORS allows `http://localhost:3000` with credentials and methods GET, POST, PUT,
 | Route | What it does |
 |---|---|
 | `/login`, `/signup` | Forms using `lib/api.ts` and TanStack Query mutations |
-| `/workflows` | Lists workflows of the user's workspace (creates a first workspace if none), **New workflow** button |
+| `/workflows` | Opens the first workspace or creates one for a new account. Search workflows by name, sort by name or update time, open a row, or choose **New workflow**. **Templates** opens the starter picker. Search and sort use the loaded workspace list. The summary shows the total, the count updated in the last seven days at fetch time, and the latest change. |
 | `/workflows/[workflowId]` | Editor: node palette, canvas, settings panel, autosave status |
 | `/workflows/demo` | Early demo canvas without persistence |
 | `/runs` | Workspace run table with filters and Previous / Next controls. Run IDs open the existing run detail view. |
