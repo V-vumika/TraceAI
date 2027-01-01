@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Activity, ArrowRight, Braces, GitBranch, Layers, ListChecks, Play, Timer, Workflow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Hero } from '@/components/ui/hero-1';
 import { Navbar } from './home-nav';
 import { Overview, SectionGrid } from './home-features';
 import styles from './home.module.css';
@@ -22,25 +23,6 @@ function HorizonGlow({ dome = false }: { dome?: boolean }) {
     >
       <div className={`absolute left-1/2 aspect-square -translate-x-1/2 rounded-full ${styles.planet}`} />
     </div>
-  );
-}
-
-function Hero() {
-  return (
-    <section className={`${styles.hero} relative isolate pt-12 text-center lg:pt-20`}>
-      <h1 className="mx-auto max-w-6xl text-[clamp(2rem,9.4vw,7.75rem)] leading-[1.12]">
-        Build AI workflows<br />and trace each<br />decision
-      </h1>
-      <p className="mx-auto mt-9 max-w-3xl px-6 text-base md:mt-14 md:text-xl">
-        Connect your code and AI models on a visual canvas. Follow the data through each run to see where a step failed and why.
-      </p>
-      <div className="mt-9 flex flex-wrap justify-center gap-2 px-3">
-        <Button asChild variant="outline" className={secondary}><Link href="/workflows">Open workflows</Link></Button>
-        <Button asChild className={primary}><Link href="/signup">Get started</Link></Button>
-      </div>
-      <Link href="#how" className="mt-4 inline-block text-sm text-muted-foreground hover:underline">See how it works</Link>
-      <HorizonGlow />
-    </section>
   );
 }
 
@@ -180,7 +162,17 @@ export default function Home() {
     <div className={styles.home}>
       <Navbar />
       <main>
-        <Hero />
+        <Hero
+          eyebrow="TraceAI workflow studio"
+          title="Build AI workflows and trace each decision"
+          subtitle="Connect your code and AI models on a visual canvas. Follow the data through each run to see where a step failed and why."
+          ctaLabel="Get Started"
+          ctaHref="/signup"
+        >
+          <Button asChild variant="outline" className={secondary}><Link href="/workflows">Open workflows</Link></Button>
+          <Link href="#how" className="basis-full pt-2 text-sm text-muted-foreground hover:underline">See how it works</Link>
+        </Hero>
+        <div className="pointer-events-none relative isolate -mt-32"><HorizonGlow /></div>
         <div className="mx-auto mt-16 max-w-7xl px-4 md:px-8 xl:px-12">
           <Overview />
           <SectionGrid />

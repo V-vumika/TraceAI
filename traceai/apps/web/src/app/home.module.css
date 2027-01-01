@@ -90,12 +90,6 @@
 .cta {
   box-shadow: inset 0 -40px 70px -42px var(--light);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .hero { animation: rise 550ms ease-out; }
-}
-@keyframes rise {
-  from { opacity: 0; transform: translateY(10px); }
-}
 @media (forced-colors: active) {
   .home h1, .home h2 { color: CanvasText; }
 }
