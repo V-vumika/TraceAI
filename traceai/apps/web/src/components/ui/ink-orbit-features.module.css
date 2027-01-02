@@ -1,0 +1,160 @@
+.root {
+  --ib-card: var(--card);
+  --ib-raise: var(--background);
+  --ib-ink: var(--foreground);
+  --ib-soft: var(--muted-foreground);
+  --ib-muted: var(--input);
+  --ib-line: var(--border);
+  --ib-line-strong: var(--canvas-dot);
+  --ib-accent: var(--chart-1);
+  --ib-mono: var(--font-jetbrains-mono), monospace;
+  width: min(100% - 2rem, 72rem);
+  margin: clamp(5rem, 10vw, 9rem) auto 0;
+  font-family: var(--font-inter), sans-serif;
+}
+.root[data-theme='dark'] {
+  --ib-raise: var(--muted);
+  --ib-line-strong: var(--input);
+}
+.tag {
+  display: inline-block;
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--ib-line);
+  background: var(--ib-card);
+  font: 500 0.75rem var(--ib-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.muted {
+  color: var(--ib-soft);
+}
+.grid,
+.captions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.grid {
+  gap: 1.25rem;
+}
+.grid article {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--ib-card);
+  border: 1px solid var(--ib-line);
+  border-radius: var(--radius);
+}
+.grid article::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: -6px;
+  background: repeating-linear-gradient(135deg, var(--ib-line) 0 1px, transparent 1px 4px);
+  border-radius: calc(var(--radius) + 6px);
+  padding: 5px;
+  mask:
+    linear-gradient(black 0 0) content-box,
+    linear-gradient(black 0 0);
+  mask-composite: exclude;
+}
+.wide {
+  grid-column: 1 / -1;
+}
+.captions > div + div {
+  border-left: 1px solid var(--ib-line);
+}
+.diagram,
+.flow {
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 18px 18px;
+  border-radius: var(--radius) var(--radius) 0 0;
+  border-bottom: 1px solid var(--ib-line);
+  color: var(--ib-ink);
+  fill: var(--ib-ink);
+}
+.flow {
+  width: 100%;
+  padding-block: 1rem;
+}
+.diagram {
+  display: grid;
+  align-content: center;
+  gap: 0.5rem;
+  height: clamp(16rem, 26vw, 20rem);
+  padding: 1.25rem;
+}
+.diagram svg {
+  width: 100%;
+  max-height: 14rem;
+}
+.diagram svg svg {
+  width: 16px;
+}
+.diagram:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -4px;
+}
+.tool {
+  color: var(--ib-soft);
+}
+.active {
+  color: var(--ib-accent);
+}
+.root :global(.ib-node) {
+  stroke: var(--ib-line-strong);
+  stroke-width: 1px;
+  fill: var(--ib-raise);
+}
+.root :global(.ib-flow) {
+  stroke: var(--ib-line-strong);
+  fill: none;
+}
+.root :global(.ib-dash) {
+  stroke-dasharray: 4 4;
+}
+.root :global(.ib-flow-on) {
+  stroke: var(--ib-accent);
+}
+.root :global(.ib-pkt) {
+  fill: var(--ib-accent);
+}
+.root :global(.ib-av-tip) {
+  opacity: 0;
+  pointer-events: none;
+}
+.root :global(.ib-av:hover .ib-av-tip) {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .print {
+    animation: printTrace 0.42s ease-out;
+  }
+  .tool,
+  .active {
+    transition: color 0.3s;
+  }
+}
+@keyframes printTrace {
+  from {
+    transform: translateY(-10px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@media (max-width: 46rem) {
+  .grid,
+  .captions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .captions > div + div {
+    border-left: 0;
+    border-top: 1px solid var(--ib-line);
+  }
+  .diagram {
+    padding: 0.875rem;
+  }
+}

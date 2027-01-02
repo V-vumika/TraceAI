@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Activity, ArrowRight, Braces, ChartColumn, GitBranch, Layers, ListChecks, MessageCircle, Play, Table2, Timer, Workflow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { HomeFeatures } from '@/components/ui/ink-orbit-features';
 import { Hero } from '@/components/ui/hero-1';
 import { Navbar } from './home-nav';
 import { Overview, SectionGrid } from './home-features';
@@ -210,6 +211,28 @@ export default function Home() {
         </Hero>
         <div className="pointer-events-none relative isolate -mt-32"><HorizonGlow /></div>
         <WorkflowBlueprint />
+        <HomeFeatures
+          brand="TraceAI"
+          tag="Features"
+          title={'AI *Workflow*\nObservability'}
+          collaboration={{
+            title: 'Visual Workflow Automation',
+            description: 'Build, test, and refine AI workflows on one canvas without switching tools.',
+          }}
+          reports={{
+            title: 'Live Trace Logs',
+            description: 'TraceAI automatically captures structured traces, inputs, outputs, and errors for every run.',
+          }}
+          integrations={{
+            title: 'Tools & HTTP Connectors',
+            description: 'Start with a webhook, call an HTTP endpoint, and pass the result to OpenAI or Gemini.',
+            tools: ['HTTP', 'OpenAI', 'Gemini', 'Webhooks'],
+          }}
+          insights={{
+            title: 'Latency & Evals',
+            description: 'Inspect run timing, token usage, and evaluation trends directly in TraceAI.',
+          }}
+        />
         <div className="mx-auto mt-16 max-w-7xl px-4 md:px-8 xl:px-12">
           <Overview />
           <SectionGrid />

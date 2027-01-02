@@ -125,7 +125,7 @@ return {
 
 export function SectionGrid() {
   return (
-    <section id="features" className={styles.band}>
+    <section id="workflow-tools" className={styles.band}>
       <h2 className="text-center">Workflow tools in TraceAI</h2>
       <p className="mx-auto mt-6 max-w-2xl text-center text-lg">Build your logic on the canvas, test it with a sample input and inspect the result. Here’s a preview of each step.</p>
       <div className="mt-12 grid gap-4 sm:grid-cols-2">
