@@ -1,0 +1,618 @@
+@font-face {
+  font-family: TraceHeroSans;
+  font-display: swap;
+  src: url('https://assets.21st.dev/42nd/studio/d1468f219dfbabbaf12b8a134da3903633101254d1dba2ef33fa90ac685451b6/assets/n8n-baumer-uniwidth-regular.woff2');
+}
+@font-face {
+  font-family: TraceHeroSans;
+  font-display: swap;
+  src: url('https://assets.21st.dev/42nd/studio/d1468f219dfbabbaf12b8a134da3903633101254d1dba2ef33fa90ac685451b6/assets/n8n-baumer-uniwidth-medium.woff2');
+  font-weight: 500;
+}
+@font-face {
+  font-family: TraceHeroMono;
+  font-display: swap;
+  src: url('https://assets.21st.dev/42nd/studio/d1468f219dfbabbaf12b8a134da3903633101254d1dba2ef33fa90ac685451b6/assets/n8n-baumer-mono-regular.woff2');
+}
+@keyframes tracehero-nodein {
+  from {
+    opacity: 0;
+    scale: 0.8;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+@keyframes tracehero-wire {
+  from {
+    opacity: 0;
+    stroke-dashoffset: 20;
+  }
+  to {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes tracehero-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes tracehero-headline {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes tracehero-morph {
+  to {
+    width: 58px;
+    height: 58px;
+    padding: 0;
+    top: 117px;
+    border-radius: 36px 8px 8px 36px;
+    opacity: 0.7;
+  }
+}
+@keyframes tracehero-hint {
+  0%,
+  100% {
+    opacity: 0;
+    translate: 0 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0;
+    translate: 0 -30px;
+  }
+}
+@keyframes tracehero-highlight {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  35%,
+  60% {
+    box-shadow: 0 0 0 1.5px #ff94af;
+  }
+}
+@scope (.hero-build-the-agent-root) {
+  :scope {
+    /* Offset the following blueprint's existing overlap with the old horizon. */
+    padding-bottom: clamp(3rem, 10vw, 9rem);
+    isolation: isolate;
+    color-scheme: light;
+  }
+  :where(ul, ol) {
+    list-style: revert;
+    margin: revert;
+    padding: revert;
+  }
+  :where(h1, h2, h3, p) {
+    font-size: revert;
+    font-weight: revert;
+    margin: revert;
+  }
+  :where(img, svg) {
+    max-width: none;
+    display: inline;
+    vertical-align: baseline;
+  }
+  :where(button, a) {
+    padding: 0;
+    line-height: normal;
+  }
+  :where(i) {
+    font-style: italic;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  :scope {
+    margin: 0;
+    color: #161616;
+    background: #fafafa;
+    font-family: TraceHeroSans, Arial, sans-serif;
+  }
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button {
+    font: inherit;
+    color: inherit;
+    border: 0;
+    cursor: pointer;
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid #ee7e9b;
+    outline-offset: 4px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
+    padding: 12px 16px;
+    border-radius: 30px;
+    text-transform: uppercase;
+    font:
+      14px/18px TraceHeroMono,
+      monospace;
+  }
+  .pink {
+    background: #ffb9cb;
+  }
+  .pink:hover {
+    background: #ff9bb6;
+  }
+  .grey {
+    background: #dadada;
+  }
+  .grey:hover {
+    background: #c8c8c8;
+  }
+  #hero {
+    min-height: 884.375px;
+    position: relative;
+    overflow: hidden;
+    background-color: #fafafa;
+    background-image: radial-gradient(circle, #d5d5d5 1.35px, transparent 1.5px);
+    background-size: 18px 18px;
+    background-position: -9px 36px;
+    padding-top: 120px;
+  }
+  .heading {
+    text-align: center;
+  }
+  .heading h1 {
+    font-size: 64px;
+    font-weight: 500;
+    line-height: 0.85;
+    letter-spacing: 0;
+    margin: 0;
+  }
+  .heading h1 span {
+    display: inline-block;
+    animation: tracehero-headline 0.7s both;
+  }
+  .heading h1 span:last-child {
+    animation-delay: 0.35s;
+  }
+  .heading > p {
+    font-size: 18px;
+    line-height: 22px;
+    margin: 24px 20px 0;
+    animation: tracehero-fade 0.5s 0.7s both;
+  }
+  .ctas {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 24px;
+    animation: tracehero-fade 0.5s 0.85s both;
+  }
+  .ctas .pill {
+    gap: 0;
+  }
+  .ctas .pill span {
+    display: inline-block;
+    overflow: hidden;
+    width: 0;
+    opacity: 0;
+    transition:
+      width 0.25s,
+      opacity 0.25s,
+      margin 0.25s;
+  }
+  .ctas .pill:hover span {
+    width: 20px;
+    margin-left: 8px;
+    opacity: 1;
+  }
+  .band {
+    margin-top: 48px;
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+    touch-action: pan-y;
+    user-select: none;
+    cursor: grab;
+  }
+  .band:active {
+    cursor: grabbing;
+  }
+  .stage {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    transition: transform 1s cubic-bezier(0.2, 0.7, 0.25, 1);
+  }
+  .stage.exit {
+    opacity: 0;
+    transition: opacity 0.6s;
+    pointer-events: none;
+  }
+  .wires {
+    position: absolute;
+    overflow: visible;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+  }
+  .wires path {
+    fill: none;
+    stroke: #d8d8d8;
+    stroke-width: 2;
+    animation: tracehero-wire 0.6s both;
+    transition: stroke 0.28s;
+  }
+  .wires .dashed {
+    stroke-dasharray: 6 3;
+  }
+  .wires .lit {
+    stroke: #ff9eb8;
+  }
+  .node {
+    position: absolute;
+    height: 72px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: tracehero-nodein 0.4s both;
+  }
+  .nodebox {
+    position: absolute;
+    inset: 0;
+    background: #f0f0f0;
+    border-radius: 8px;
+    transition: background 0.25s;
+  }
+  .node.trigger .nodebox {
+    border-radius: 40px 8px 8px 40px;
+  }
+  .node.tool .nodebox {
+    border-radius: 50%;
+  }
+  .nodeicon {
+    width: 38px;
+    height: 38px;
+    position: relative;
+    will-change: transform;
+    pointer-events: none;
+  }
+  .nodeicon[src$='webhook.svg'],
+  .nodeicon[src$='code.svg'],
+  .nodeicon[src$='ai-agent.svg'],
+  .nodeicon[src$='http-request.svg'],
+  .nodeicon[src$='merge.svg'],
+  .nodeicon[src$='track-time-saved.svg'] {
+    width: 32px;
+    height: 32px;
+  }
+  .tool .nodeicon {
+    width: 32px;
+    height: 32px;
+  }
+  .node.agent {
+    justify-content: flex-start;
+    padding-left: 16.8px;
+  }
+  .caption {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 120px;
+    text-align: center;
+    font-size: 14px;
+    line-height: 16.8px;
+    font-weight: 500;
+    color: #333;
+    margin: 10px 0 0;
+    pointer-events: none;
+  }
+  .agent .caption {
+    top: 50%;
+    left: 58px;
+    right: 16px;
+    transform: translateY(-50%);
+    width: auto;
+    margin: 0;
+    text-align: left;
+    color: #161616;
+  }
+  .socket {
+    position: absolute;
+    top: 32px;
+    width: 8px;
+    height: 8px;
+    background: #666;
+    border-radius: 100%;
+    z-index: 3;
+  }
+  .socket.left {
+    left: -4px;
+  }
+  .socket.right {
+    right: -4px;
+  }
+  .diamond {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    background: #666;
+    bottom: -4px;
+    transform: translateX(-50%) rotate(45deg);
+  }
+  .emptytool {
+    position: absolute;
+    left: 37.5%;
+    top: 72px;
+    height: 49px;
+    width: 2px;
+    background: #d8d8d8;
+  }
+  .emptytool::after {
+    content: '+';
+    position: absolute;
+    top: 49px;
+    left: -11px;
+    width: 24px;
+    height: 24px;
+    background: #f0f0f0;
+    text-align: center;
+    line-height: 24px;
+    font-size: 12px;
+  }
+  .terminal {
+    position: absolute;
+    right: 8.68%;
+    width: 30px;
+    height: 30px;
+    transform: translateY(-50%);
+    border-radius: 5px;
+    background: #161616;
+    color: #fafafa;
+    padding: 0;
+    animation: tracehero-fade 0.3s 1.5s both;
+  }
+  .terminal > span {
+    display: block;
+    font: 24px/30px Arial;
+    transition: transform 0.3s;
+  }
+  .terminal:hover > span {
+    transform: scale(1.15);
+  }
+  .terminal i {
+    position: absolute;
+    bottom: 35px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #ffb9cb;
+    padding: 4px 8px;
+    border-radius: 5px;
+    white-space: nowrap;
+    color: #161616;
+    font: 14px/18px TraceHeroMono;
+    text-transform: uppercase;
+    pointer-events: none;
+    animation: tracehero-hint 2s 2.5s infinite;
+    opacity: 0;
+  }
+  .prompt {
+    position: absolute;
+    z-index: 10;
+    left: 50%;
+    top: 32px;
+    transform: translateX(-50%);
+    background: #f0f0f0;
+    border-radius: 16px;
+    width: 588px;
+    height: 228px;
+    padding: 24px;
+    overflow: hidden;
+    animation: tracehero-fade 0.3s 1s both;
+  }
+  .field {
+    background: #fafafa;
+    border-radius: 8px;
+    padding: 24px 18px 18px;
+  }
+  .field p {
+    font-size: 18px;
+    line-height: 24px;
+    min-height: 72px;
+    margin: 0;
+    color: #666;
+  }
+  .promptactions {
+    text-align: right;
+    color: #666;
+    font-size: 18px;
+    height: 36px;
+    margin-top: 12px;
+  }
+  .promptactions span {
+    display: inline-block;
+    background: #ffb9cb;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    text-align: center;
+    line-height: 36px;
+    color: #161616;
+  }
+  .tags {
+    display: flex;
+    gap: 4px;
+    justify-content: center;
+    margin-top: 16px;
+    white-space: nowrap;
+  }
+  .tags span {
+    font: 14px/18px TraceHeroMono;
+    text-transform: uppercase;
+    padding: 8px;
+    background: #ddd;
+    border-radius: 20px;
+  }
+  .prompt.morph {
+    animation: tracehero-morph 0.65s steps(20) forwards;
+  }
+  @media (max-width: 767px) {
+    #hero {
+      padding-top: 92px;
+      min-height: 828px;
+    }
+    .heading h1 {
+      font-size: 42px;
+      line-height: 0.94;
+    }
+    #hero .heading > p {
+      font-size: 16px;
+      line-height: 21px;
+    }
+    .heading > p br {
+      display: none;
+    }
+    .prompt {
+      width: calc(100% - 32px);
+      padding: 16px;
+      height: 250px;
+      top: 16px;
+    }
+    .tags {
+      flex-wrap: wrap;
+    }
+    .tags span {
+      font-size: 10px;
+    }
+    .terminal {
+      right: 20px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+    }
+  }
+  :scope {
+    -webkit-font-smoothing: antialiased;
+  }
+  #hero {
+    background-image: none;
+  }
+  .dotgrid {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    pointer-events: none;
+  }
+  .heading,
+  .band {
+    position: relative;
+  }
+  .heading h1 {
+    letter-spacing: -0.64px;
+  }
+  .nodeicon[src$='webhook.svg'],
+  .nodeicon[src$='code.svg'],
+  .nodeicon[src$='ai-agent.svg'],
+  .nodeicon[src$='http-request.svg'],
+  .nodeicon[src$='merge.svg'],
+  .nodeicon[src$='track-time-saved.svg'],
+  .nodeicon[src$='email-trigger.svg'],
+  .nodeicon[src$='data-table.svg'],
+  .nodeicon[src$='send-mail.svg'],
+  .nodeicon[src$='wait.svg'] {
+    filter: brightness(0);
+  }
+  .nodebox {
+    animation: tracehero-highlight 1s calc(1.8s + var(--jolt, 0s)) both;
+  }
+  .node:nth-of-type(3n) {
+    --jolt: 0.16s;
+  }
+  .node:nth-of-type(3n + 1) {
+    --jolt: 0.32s;
+  }
+  .nodeicon {
+    object-fit: contain;
+  }
+  .pill {
+    letter-spacing: 0.28px;
+  }
+  .tool .nodeicon[src$='anthropic.svg'] {
+    height: 23px;
+  }
+  #hero .heading h1 {
+    background: none;
+    color: inherit;
+    text-wrap: initial;
+  }
+  #hero .heading p {
+    color: inherit;
+    text-wrap: initial;
+  }
+  #hero .band p {
+    text-wrap: initial;
+  }
+  #hero .node .caption {
+    color: #333;
+    line-height: 16.8px;
+  }
+  #hero .agent .caption {
+    color: #161616;
+  }
+  #hero .field p {
+    color: #666;
+    line-height: 24px;
+  }
+  #hero .ctas {
+    flex-wrap: wrap;
+  }
+  #hero .terminal {
+    touch-action: manipulation;
+  }
+
+  @media (max-width: 480px) {
+    #hero .heading h1 {
+      font-size: clamp(1.5rem, 9vw, 2.625rem);
+    }
+    #hero .pill {
+      padding-inline: 12px;
+      font-size: 12px;
+    }
+    #hero .field p {
+      font-size: 15px;
+      line-height: 20px;
+    }
+    #hero .tags span {
+      padding: 5px;
+    }
+  }
+}

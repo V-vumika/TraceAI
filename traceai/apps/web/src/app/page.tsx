@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { Activity, ArrowRight, Braces, ChartColumn, GitBranch, Layers, ListChecks, MessageCircle, Play, Table2, Timer, Workflow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { HomeFeatures } from '@/components/ui/ink-orbit-features';
-import { Hero } from '@/components/ui/hero-1';
+import HomepageHero from '@/sections/hero-build-the-agent/main.jsx';
 import { Navbar } from './home-nav';
 import { Overview, SectionGrid } from './home-features';
 import styles from './home.module.css';
@@ -199,17 +199,7 @@ export default function Home() {
     <div className={styles.home}>
       <Navbar />
       <main>
-        <Hero
-          eyebrow="TraceAI workflow studio"
-          title="Build AI workflows and trace each decision"
-          subtitle="Connect your code and AI models on a visual canvas. Follow the data through each run to see where a step failed and why."
-          ctaLabel="Get Started"
-          ctaHref="/signup"
-        >
-          <Button asChild variant="outline" className={secondary}><Link href="/workflows">Open workflows</Link></Button>
-          <Link href="#how" className="basis-full pt-2 text-sm text-muted-foreground hover:underline">See how it works</Link>
-        </Hero>
-        <div className="pointer-events-none relative isolate -mt-32"><HorizonGlow /></div>
+        <HomepageHero />
         <WorkflowBlueprint />
         <HomeFeatures
           brand="TraceAI"
