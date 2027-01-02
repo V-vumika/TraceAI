@@ -1,10 +1,46 @@
 import Link from 'next/link';
-import { Activity, ArrowRight, Braces, GitBranch, Layers, ListChecks, Play, Timer, Workflow } from 'lucide-react';
+import { Activity, ArrowRight, Braces, ChartColumn, GitBranch, Layers, ListChecks, MessageCircle, Play, Table2, Timer, Workflow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Hero } from '@/components/ui/hero-1';
 import { Navbar } from './home-nav';
 import { Overview, SectionGrid } from './home-features';
 import styles from './home.module.css';
+
+const blueprintSteps = [
+  { title: 'Plain-English question', detail: 'Ask about customers, open invoices, or monthly trends.', tag: 'trigger', icon: MessageCircle, color: 'var(--chart-1)' },
+  { title: 'Connect to sheet', detail: 'Read the data from a spreadsheet.', tag: 'idempotent', icon: Table2, color: 'var(--chart-2)' },
+  { title: 'Translate to query', detail: 'Build a calculation and check the result.', tag: '120ms', icon: Braces, color: 'var(--chart-4)' },
+  { title: 'Answer and chart', detail: 'Share the result with your team as a chart.', tag: '200 OK', icon: ChartColumn, color: 'var(--chart-3)' },
+];
+
+function WorkflowBlueprint() {
+  return (
+    <figure className={styles.blueprint}>
+      <figcaption className="flex flex-wrap items-center gap-3 border-b bg-card px-5 py-4">
+        <Workflow aria-hidden="true" className="size-5" />
+        <span className="font-semibold tracking-tight">Workflow Blueprint</span>
+        <span className="ml-auto text-xs text-muted-foreground">Sample run</span>
+      </figcaption>
+      <ol className={styles.steps}>
+        {blueprintSteps.map(({ title, detail, tag, icon: Icon, color }, index) => (
+          <li key={title} className={styles.step} style={{ borderColor: color }}>
+            <div className="flex items-center justify-between gap-2">
+              <Icon aria-hidden="true" className="size-6" style={{ color }} />
+              <span className="rounded-md border bg-muted px-2 py-1 font-mono text-xs">{tag}</span>
+            </div>
+            <h3 className="mt-4 font-semibold tracking-tight">{title}</h3>
+            <p className="mt-1 text-sm">{detail}</p>
+            {index < blueprintSteps.length - 1 && (
+              <svg aria-hidden="true" className={styles.connector} viewBox="0 0 48 80" preserveAspectRatio="none">
+                <path d="M0 0 C32 0 16 80 48 80" fill="none" stroke="currentColor" strokeWidth="2" />
+              </svg>
+            )}
+          </li>
+        ))}
+      </ol>
+    </figure>
+  );
+}
 
 const footerGroups = [
   ['Product', ['Features', '#features'], ['How it works', '#how'], ['Get started', '#start']],
@@ -173,6 +209,7 @@ export default function Home() {
           <Link href="#how" className="basis-full pt-2 text-sm text-muted-foreground hover:underline">See how it works</Link>
         </Hero>
         <div className="pointer-events-none relative isolate -mt-32"><HorizonGlow /></div>
+        <WorkflowBlueprint />
         <div className="mx-auto mt-16 max-w-7xl px-4 md:px-8 xl:px-12">
           <Overview />
           <SectionGrid />

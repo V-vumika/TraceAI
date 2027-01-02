@@ -93,3 +93,61 @@
 @media (forced-colors: active) {
   .home h1, .home h2 { color: CanvasText; }
 }
+
+.blueprint {
+  container-type: inline-size;
+  position: relative;
+  max-width: 72rem;
+  margin: clamp(-9rem, -10vw, -3rem) auto 0;
+  width: calc(100% - 2rem);
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+  overflow: hidden;
+  background: var(--card);
+}
+.steps {
+  display: grid;
+  gap: 2rem;
+  padding: 2rem 1rem;
+  background-image:
+    radial-gradient(var(--canvas-dot) 1px, transparent 1px),
+    radial-gradient(ellipse at top, color-mix(in srgb, var(--primary) 7%, transparent), transparent 68%);
+  background-size: 18px 18px, 100% 100%;
+}
+.step {
+  position: relative;
+  padding: 1rem;
+  border: 1px solid;
+  border-radius: 1rem;
+  background: var(--card);
+  box-shadow: 0 12px 28px -20px var(--foreground);
+}
+.step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  height: calc(2rem + 2px);
+  border-left: 1px solid var(--edge);
+}
+.connector { display: none; }
+
+@container (min-width: 56rem) {
+  .steps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3rem;
+    padding: 3rem 2rem 8rem;
+  }
+  .step:nth-child(even) { transform: translateY(5rem); }
+  .step:not(:last-child)::after { display: none; }
+  .connector {
+    display: block;
+    position: absolute;
+    top: 50%;
+    left: 100%;
+    width: calc(3rem + 2px);
+    height: 5rem;
+    color: var(--edge);
+  }
+  .step:nth-child(even) .connector { transform: translateY(-100%) scaleY(-1); }
+}

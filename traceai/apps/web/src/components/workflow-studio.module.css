@@ -1,0 +1,60 @@
+.studio {
+  --dots: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  min-height: 100dvh;
+  overflow-x: clip;
+  background: var(--background);
+}
+.intro {
+  background-image: linear-gradient(transparent 64%, var(--background)), var(--dots);
+  background-size: auto, 18px 18px;
+}
+.studio .canvas {
+  --background: #191b20;
+  --card: #272a31;
+  --foreground: #f3f4f6;
+  --muted-foreground: #b0b5c1;
+  --muted: #343841;
+  --accent: #40444e;
+  --border: #444954;
+  --primary: #f3d1e3;
+  --ring: var(--primary);
+  --primary-foreground: #15151a;
+  --secondary: #414654;
+  --canvas-dot: #383c45;
+  --edge: #9096a1;
+  --minimap-mask: rgb(12 13 17 / 65%);
+  color-scheme: dark;
+  color: var(--foreground);
+  background: var(--background);
+  background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+.canvas :global(.react-flow) {
+  --xy-background-color: transparent;
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-color: var(--foreground);
+  --xy-minimap-background-color: var(--card);
+  --xy-minimap-mask-background-color: var(--minimap-mask);
+  --xy-edge-stroke-width: 2;
+  --xy-edge-stroke: var(--edge);
+  --xy-handle-background-color: var(--edge);
+}
+.canvas :global(.react-flow__edge:hover path) { stroke: var(--primary); }
+.canvas :global(.react-flow__controls-button) { color: var(--foreground); background: var(--card); }
+.canvas :global(.react-flow__minimap) { background: var(--card); }
+.canvas :global(.react-flow__panel) { max-width: calc(100% - 2rem); }
+.canvas :global(.react-flow__node) { transition: filter .15s; }
+.canvas :global(.react-flow__node:hover) { filter: brightness(1.15); }
+
+.canvas :global(.react-flow__node) [data-state='succeeded'],
+.canvas :global(.react-flow__node) [data-state='success'] { color: #86efac; }
+.canvas :global(.react-flow__node) [data-state='failed'],
+.canvas :global(.react-flow__node) [data-state='error'] { color: #fda4af; }
+.canvas :global(.react-flow__node) [data-state='waiting'],
+.canvas :global(.react-flow__node) [data-state='retrying'] { color: #fcd34d; }
+.canvas :global(.react-flow__node) [data-state='running'],
+.canvas :global(.react-flow__node) [data-state='queued'] { color: #bae6fd; }
+.canvas :global(.react-flow__node) [data-state='idle'] { color: var(--muted-foreground); }
+.canvas :global(.react-flow__edge-textbg) { fill: var(--card); }
+.canvas :global(.react-flow__edge-text) { fill: var(--foreground); }
+.canvas :global(.react-flow__attribution) { background: var(--card); }
